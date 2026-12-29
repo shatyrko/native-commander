@@ -7,6 +7,19 @@
 #include <QSize>
 #include <QString>
 
+class Listing;
+
+/// The file in a folder that says what the folder is about.
+struct Readme {
+    QByteArray name; ///< Empty if there is none.
+    QString text;
+    bool isMarkdown = false;
+    bool isCut = false;
+    qint64 stamp = 0; ///< When it was changed, in nanoseconds.
+
+    explicit operator bool() const { return !text.isEmpty(); }
+};
+
 /// What Quick View shows of one file, made on a background thread.
 struct Preview {
     enum class Kind {
@@ -39,6 +52,7 @@ struct Preview {
     qsizetype lines = 0;
     size_t folders = 0;
     size_t files = 0;
+    Readme readme; ///< Of a folder.
 
     bool isPictureReduced() const { return picture.width() < pictureSize.width(); }
 };
@@ -48,5 +62,9 @@ struct Preview {
 /// archive has to be unpacked first, which `goOn` can end.
 Preview loadPreview(const QByteArray &path, bool wholePicture = false,
                     const Archives::GoOn &goOn = {});
+/// The name of the README in a folder; empty if there is none.
+QByteArray readmeIn(const Listing &listing);
+/// Reads its beginning. Slow, like every look into a file.
+Readme readReadme(const QByteArray &path, const QByteArray &name);
 /// Whether the file has changed since it was read. Asks the disk.
 bool isOutdated(const Preview &preview);

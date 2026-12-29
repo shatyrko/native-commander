@@ -2,6 +2,7 @@
 
 #include "icons.h"
 #include "listing.h"
+#include "pale_readme.h"
 #include "thumbnails.h"
 
 #include <QAbstractScrollArea>
@@ -73,6 +74,13 @@ public:
                     const QByteArray &cursor = {});
     /// Shows the same folder as it is now. The cursor, the marks and the place stay.
     void refresh(std::shared_ptr<Listing> listing);
+    /// The sizes of folders in the listing have changed. Those of these folders still grow.
+    void sizesChanged(const QSet<QByteArray> &growing);
+    /// Stands below the files if there is room.
+    void setReadme(const Readme &readme);
+    const Readme &readme() const { return m_readme.readme(); }
+    /// The place below the files.
+    QRect roomBelow() const;
     /// After folders were opened, closed or read again inside of the listing.
     void contentsChanged(const QByteArray &cursor);
     /// Shows a text instead of files: while reading, or why the folder cannot be shown.
@@ -296,6 +304,9 @@ private:
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
     QString m_filter;
     bool m_hiddenShown = false;
+    /// Folders whose sizes are being counted.
+    QSet<QByteArray> m_counted;
+    PaleReadme m_readme;
     bool m_striped = true;
     View m_view = View::List;
     int m_tile = usualTile;

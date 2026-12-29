@@ -3,6 +3,7 @@
 #include "controls.h"
 #include "file_facts.h"
 #include "file_view.h"
+#include "folder_digest.h"
 
 #include <QHash>
 #include <QScrollArea>
@@ -40,8 +41,10 @@ private:
 
     void present();
     void clearFacts();
-    void addFact(const QString &name, const QString &value);
+    Label *addFact(const QString &name, const QString &value);
     void place();
+    void count();
+    void sayCount();
 
     QByteArray m_path;
     FileFacts m_facts;
@@ -53,8 +56,11 @@ private:
     Sign *m_sign;
     Label *m_name;
     Label *m_kind;
+    Label *m_inside = nullptr; ///< How much is in a folder.
     QVBoxLayout *m_all;
     QGridLayout *m_rows;
     int m_rowCount = 0;
+    std::unique_ptr<FolderDigest> m_digest;
+    std::unique_ptr<FolderDigest> m_newDigest; ///< Of the same folder, until it is through.
     QHash<QString, QString> m_values;
 };

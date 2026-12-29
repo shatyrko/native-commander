@@ -65,6 +65,10 @@ row takes well below a microsecond, and a sort sends nothing across the border a
   took six times as long for each frame of scrolling.
 - **One list of commands** (`Commands`). The menus, the buttons, the palette and the page of the keys all come
   from it, so nothing can be reached in only one way.
+- **Counting folders.** `NcDigest` walks through a folder on several threads and can be asked at any time what it
+  knows by now. It stays on one disk, does not follow links, and counts a file with several names once. Whoever
+  looks away frees it, and it stops without anybody waiting for the disk. Folders that come over a network are
+  counted only if the person asks for that.
 - **Windows inside of the window.** Questions, Quick View and the palette are drawn over the panes and take
   the keys until they are closed.
 - **The list holds still** while a menu is open, files are dragged or a name is changed. Changes of the

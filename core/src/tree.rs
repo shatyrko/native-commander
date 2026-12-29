@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::digest::Digest;
 use crate::entry::Entry;
 use crate::listing::Listing;
 use crate::names::fold;
@@ -222,6 +223,7 @@ impl Tree {
         let first = &mut self.branches[0].listing;
         first.show_hidden(self.hidden_shown);
         first.filter(&self.filter);
+        first.keep_sizes(&old.branches[0].listing);
         if (self.key, self.direction) != (SortKey::Name, Direction::Ascending) {
             first.sort(self.key, self.direction);
         }
@@ -250,6 +252,12 @@ impl Tree {
             return false;
         }
         let own = self.path(id);
+        let mut listing = listing;
+        if let Some(index) = (self.find_branch(id))
+            .and_then(|(branch, local)| self.branches[branch].opened.get(&local).copied())
+        {
+            listing.keep_sizes(&self.branches[index].listing);
+        }
         let inside = |path: &PathBuf| path.starts_with(&own) && *path != own;
         let marks: Vec<PathBuf> = self
             .marked_ids()
@@ -541,14 +549,26 @@ impl Tree {
         chosen
     }
 
-    /// Stores the size of a folder and puts it in its place if the rows are sorted by size.
-    pub fn set_size(&mut self, id: u32, size: u64) {
-        if let Some((index, local)) = self.find_branch(id) {
-            self.branches[index].listing.set_size(local, size);
-            if self.key == SortKey::Size {
-                self.sort(self.key, self.direction);
+    /// Takes over how large folders are, from somebody who counts or has counted that for this folder. Returns
+    /// whether something is new. The rows stay where they are, also if they are sorted by size: nobody could
+    /// follow them while numbers grow. Sort again at the end.
+    pub fn take_sizes(&mut self, digest: &Digest) -> bool {
+        let mut is_new = false;
+        for index in 0..self.branches.len() {
+            if !self.branches[index].open {
+                continue;
             }
+            let folder = self.branches[index].folder.map(|id| self.path(id));
+            let size = |name: &OsStr| {
+                let sum = match &folder {
+                    Some(folder) => digest.sum_of(folder.join(name).as_os_str()),
+                    None => digest.sum_of(name),
+                };
+                Some(sum?.bytes)
+            };
+            is_new |= self.branches[index].listing.take_sizes(size);
         }
+        is_new
     }
 
     fn mark_where(&mut self, marked: bool, wanted: impl Fn(&Listing, u32) -> bool) -> usize {

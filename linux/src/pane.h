@@ -9,6 +9,7 @@
 #include <QWidget>
 
 class Columns;
+class FolderDigest;
 class PathBar;
 class SearchBar;
 class TabStrip;
@@ -36,6 +37,13 @@ public:
     /// Opens the folder of a file and puts the cursor on it.
     void reveal(const QByteArray &path);
     void reread();
+    /// Counts how large the selected folders are, or all if none is selected.
+    void countSizes();
+    bool canCountSizes() const;
+    /// Whether that happens in every folder without asking.
+    void setSizesCounted(bool always);
+    /// Whether the README of a small folder stands below its files.
+    void setReadmeShown(bool shown);
     /// Puts the cursor on this entry as soon as it can be seen.
     void expectCursor(const QByteArray &path);
 
@@ -158,6 +166,9 @@ private:
     void openInside(uint32_t id);
     void folderChangedOnDisk(const QByteArray &folder);
     void watchFolders();
+    void countSizesOf(const QList<QByteArray> &folders, bool otherDisks, bool far);
+    void countNewSizes();
+    void lookForReadme();
     void updateTabs();
     void updateCount();
     void place();
@@ -198,6 +209,9 @@ private:
     QColor m_tint;
     bool m_stripAlways = false;
     bool m_archivesOpened = true;
+    bool m_sizesCounted = false;
+    bool m_readmeShown = true;
+    std::unique_ptr<FolderDigest> m_sizes;
     bool m_reading = false;
     double m_readMilliseconds = 0;
     /// Counts the folders that were asked for, so that a slow answer to an older one is ignored.

@@ -47,12 +47,6 @@ typedef struct NcJobsView NcJobsView;
 typedef struct NcExpectedView NcExpectedView;
 typedef struct NcStepsView NcStepsView;
 
-/* bytes is never NULL in a text that was filled in, also if length is 0. */
-typedef struct NcText {
-    const uint8_t *bytes;
-    size_t length;
-} NcText;
-
 /* What a plan does. */
 typedef enum NcTransferKind {
     NC_TRANSFER_COPY = 0,

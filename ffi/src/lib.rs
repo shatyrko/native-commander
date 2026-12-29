@@ -3,6 +3,7 @@
 //! a module of their own.
 
 mod archive;
+mod digest;
 mod error;
 mod guard;
 mod marks;
@@ -22,6 +23,7 @@ use std::slice;
 use nc_core::{Direction, ReadOptions, SortKey, Tree};
 
 pub use archive::*;
+pub use digest::*;
 pub use error::{NcError, NcErrorCode};
 use guard::guarded;
 pub use marks::*;

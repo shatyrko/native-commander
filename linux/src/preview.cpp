@@ -25,6 +25,8 @@ constexpr qint64 mostBytes = 16 * 1024;
 constexpr qsizetype longestLine = 4000;
 /// Nobody wants to wait for a look at a larger file in an archive.
 constexpr quint64 mostUnpacked = quint64(512) * 1024 * 1024;
+/// A longer README is a book, and a folder shows only its beginning.
+constexpr qint64 mostReadme = 128 * 1024;
 /// Bigger pictures are first read at about this size.
 constexpr int reducedSide = 3000;
 
@@ -177,6 +179,13 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         preview.kind = Preview::Kind::Folder;
         preview.folders = listing.totalFolders();
         preview.files = listing.total() - preview.folders;
+        if (const QByteArray name = readmeIn(listing); !name.isEmpty()) {
+            const QByteArray readme = joined(path, name);
+            preview.readme = readReadme(listing.archive().isEmpty()
+                                            ? readme
+                                            : Archives::takeOut(readme, mostReadme, goOn).file,
+                                        name);
+        }
         return preview;
     };
 
@@ -269,10 +278,42 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
     return preview;
 }
 
+QByteArray readmeIn(const Listing &listing) {
+    for (const char *name : {"README.md", "Readme.md", "readme.md", "README.markdown", "README",
+                             "README.txt", "Readme.txt", "readme.txt", "README.rst"}) {
+        const auto id = listing.find(name);
+        if (const auto row = id ? listing.entry(*id) : std::nullopt; row && !isFolderLike(*row))
+            return name;
+    }
+    return {};
+}
+
+Readme readReadme(const QByteArray &path, const QByteArray &name) {
+    Readme readme;
+    readme.name = name;
+    struct stat info{};
+    if (::stat(path.constData(), &info) != 0 || !S_ISREG(info.st_mode))
+        return readme;
+    readme.stamp = stampOf(info);
+    QFile file(readable(path));
+    if (!file.open(QIODevice::ReadOnly) || !looksLikeText(file.peek(8192)))
+        return readme;
+    readme.isCut = info.st_size > mostReadme;
+    readme.text = decoded(file.read(mostReadme), readme.isCut);
+    readme.text.replace("\r\n"_L1, "\n"_L1);
+    readme.isMarkdown = name.endsWith(".md") || name.endsWith(".markdown");
+    return readme;
+}
+
 bool isOutdated(const Preview &preview) {
     struct stat info{};
     const bool packed = !preview.archive.isEmpty();
     if (::stat((packed ? preview.archive : preview.path).constData(), &info) != 0)
         return preview.stamp != 0;
-    return stampOf(info) != preview.stamp || (!packed && info.st_size != preview.size);
+    if (stampOf(info) != preview.stamp || (!packed && info.st_size != preview.size))
+        return true;
+    // A folder does not change when something is written into one of its files.
+    return !packed && preview.readme.stamp != 0 &&
+           (::stat(joined(preview.path, preview.readme.name).constData(), &info) != 0 ||
+            stampOf(info) != preview.readme.stamp);
 }

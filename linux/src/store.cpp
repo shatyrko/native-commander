@@ -112,6 +112,8 @@ void Store::load() {
     settings.askBeforeTrash = flag("askBeforeTrash", usual.askBeforeTrash);
     settings.showDone = flag("showDone", usual.showDone);
     settings.archivesOpened = flag("archivesOpened", usual.archivesOpened);
+    settings.sizesCounted = flag("sizesCounted", usual.sizesCounted);
+    settings.readmeShown = flag("readmeShown", usual.readmeShown);
     settings.checkCopies = qBound(0, from.value("checkCopies"_L1).toInt(usual.checkCopies), 2);
     settings.leaveOut = from.value("leaveOut"_L1).toString(usual.leaveOut);
     settings.packFormat = from.value("packFormat"_L1).toInt(usual.packFormat);
@@ -207,6 +209,8 @@ void Store::saveNow() {
         {u"askBeforeTrash"_s, settings.askBeforeTrash},
         {u"showDone"_s, settings.showDone},
         {u"archivesOpened"_s, settings.archivesOpened},
+        {u"sizesCounted"_s, settings.sizesCounted},
+        {u"readmeShown"_s, settings.readmeShown},
         {u"checkCopies"_s, settings.checkCopies},
         {u"leaveOut"_s, settings.leaveOut},
         {u"packFormat"_s, settings.packFormat},

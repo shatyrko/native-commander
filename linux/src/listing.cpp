@@ -168,8 +168,8 @@ QList<uint32_t> Listing::chosen() const {
     return ids;
 }
 
-void Listing::setSize(uint32_t id, uint64_t size) {
-    nc_listing_set_size(m_handle.get(), id, size);
+bool Listing::takeSizes(const NcDigest *digest) {
+    return nc_listing_take_sizes(m_handle.get(), digest);
 }
 
 QString displayName(const NcRow &row) {

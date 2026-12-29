@@ -2,8 +2,10 @@
 
 #include "archives.h"
 #include "columns.h"
+#include "folder_digest.h"
 #include "format.h"
 #include "path_bar.h"
+#include "preview.h"
 #include "search_bar.h"
 #include "tab_strip.h"
 #include "theme.h"
@@ -29,6 +31,8 @@ constexpr int searchesKept = 3;
 constexpr int typingPause = 120;
 /// Reading that is shorter is not mentioned: a text that flashes up says nothing.
 constexpr int slowReading = 300;
+/// With more entries there is no room for a README in any window.
+constexpr size_t mostForReadme = 100;
 
 /// Reads a folder on another thread; the answer comes on the thread of `context`, and not at all if
 /// that is gone by then.
@@ -290,6 +294,7 @@ void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
     applyView();
     m_reading = false;
     m_slow.stop();
+    m_sizes.reset();
     m_readMilliseconds = result.milliseconds;
     m_list->setListing(result.listing, folder, m_wantedCursor);
     if (m_wantedScroll >= 0)
@@ -300,6 +305,8 @@ void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
         m_list->setMessage(reasonOf(result, folder));
     watchFolders();
     updateCount();
+    countNewSizes();
+    lookForReadme();
     emit opened(result.error);
     if (m_refreshAgain.remove(folder))
         refresh(folder);
@@ -317,6 +324,98 @@ void Pane::reread() {
     folderChangedOnDisk(folder());
     for (const uint32_t id : m_list->listing()->openedFolders())
         folderChangedOnDisk(joined(folder(), m_list->listing()->path(id)));
+}
+
+// ---- What the folder is about ----
+
+void Pane::setReadmeShown(bool shown) {
+    if (shown == m_readmeShown)
+        return;
+    m_readmeShown = shown;
+    lookForReadme();
+}
+
+void Pane::lookForReadme() {
+    const Listing *listing = m_list->listing();
+    const bool wanted = m_readmeShown && listing && !m_shown && archive().isEmpty() &&
+                        listing->total() <= mostForReadme;
+    const QByteArray name = wanted ? readmeIn(*listing) : QByteArray();
+    if (name.isEmpty()) {
+        m_list->setReadme({});
+        return;
+    }
+    auto promise = std::make_shared<QPromise<Readme>>();
+    promise->future().then(this, [this, request = m_request](const Readme &readme) {
+        if (request == m_request && m_readmeShown)
+            m_list->setReadme(readme);
+    });
+    QThreadPool::globalInstance()->start([promise, path = joined(folder(), name), name] {
+        promise->start();
+        promise->addResult(readReadme(path, name));
+        promise->finish();
+    });
+}
+
+// ---- How large folders are ----
+
+bool Pane::canCountSizes() const {
+    const Listing *listing = m_list->listing();
+    return listing && listing->totalFolders() > 0 && archive().isEmpty();
+}
+
+void Pane::countSizes() {
+    if (!canCountSizes())
+        return;
+    const Listing &listing = *m_list->listing();
+    QList<QByteArray> folders;
+    const auto add = [&](const std::optional<NcRow> &row) {
+        if (row && row->kind == NC_KIND_FOLDER)
+            folders << listing.path(row->id);
+    };
+    for (const uint32_t id : listing.marks().folders > 0 ? listing.chosen() : QList<uint32_t>())
+        add(listing.entry(id));
+    const bool chosen = !folders.isEmpty();
+    for (size_t row = 0; !chosen && row < listing.count(); ++row)
+        add(listing.row(row));
+    countSizesOf(folders, chosen, true);
+}
+
+void Pane::countSizesOf(const QList<QByteArray> &folders, bool otherDisks, bool far) {
+    m_sizes.reset();
+    m_list->sizesChanged({});
+    if (folders.isEmpty())
+        return;
+    m_sizes = std::make_unique<FolderDigest>(
+        folder(), far ? FolderDigest::Reach::Everywhere : FolderDigest::Reach::NotFar,
+        FolderDigest::Inside{folders, otherDisks});
+    connect(m_sizes.get(), &FolderDigest::progressed, this,
+            [this, growing = QSet<QByteArray>(folders.cbegin(), folders.cend())] {
+                if (!m_list->listing())
+                    return;
+                const bool isNew = m_sizes->takeInto(*m_list->listing());
+                if (isNew || m_sizes->isDone())
+                    m_list->sizesChanged(m_sizes->isDone() ? QSet<QByteArray>() : growing);
+            });
+}
+
+void Pane::setSizesCounted(bool always) {
+    if (always == m_sizesCounted)
+        return;
+    m_sizesCounted = always;
+    countNewSizes();
+}
+
+/// All folders whose size is not known yet, if the person wants that everywhere.
+void Pane::countNewSizes() {
+    if (!m_sizesCounted || !canCountSizes() || tab().search || (m_sizes && !m_sizes->isDone()))
+        return;
+    const Listing &listing = *m_list->listing();
+    QList<QByteArray> folders;
+    for (size_t row = 0; row < listing.count(); ++row)
+        if (const auto entry = listing.row(row); entry->kind == NC_KIND_FOLDER && !entry->has_size)
+            folders << listing.path(entry->id);
+    if (!folders.isEmpty())
+        countSizesOf(folders, false, false);
 }
 
 void Pane::expectCursor(const QByteArray &path) {
@@ -381,6 +480,9 @@ void Pane::refresh(const QByteArray &changed) {
             expectCursor(m_expectedCursor);
         watchFolders();
         updateCount();
+        countNewSizes();
+        if (changed == folder())
+            lookForReadme();
         if (m_refreshAgain.remove(changed))
             refresh(changed);
     });
@@ -590,6 +692,8 @@ void Pane::presentFound(const std::shared_ptr<Listing> &listing) {
                                          : QRegularExpression::CaseInsensitiveOption);
         }
         m_shown = search;
+        m_sizes.reset();
+        m_list->setReadme({});
         applyView();
         m_reading = false;
         m_list->setRows(

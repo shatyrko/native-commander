@@ -73,7 +73,8 @@ public:
     NcMarks marks() const { return nc_listing_marks(m_handle.get()); }
     QList<uint32_t> chosen() const;
 
-    void setSize(uint32_t id, uint64_t size);
+    /// How large folders are, as far as it was counted. The rows stay where they are.
+    bool takeSizes(const NcDigest *digest);
 
 private:
     struct Free {

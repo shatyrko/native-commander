@@ -130,6 +130,7 @@ private:
     void openPath(const QByteArray &path);
     void editFile(const QByteArray &path);
     void showQuickView(std::unique_ptr<ViewedFiles> files);
+    void goTo(const QByteArray &path);
 
     void addShelfCommands();
     void setUpShelf();

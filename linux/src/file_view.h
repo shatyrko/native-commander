@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 
+class FolderView;
 class Highlighter;
 class Label;
 class PictureView;
@@ -17,8 +18,9 @@ class QPdfView;
 class QPlainTextEdit;
 class QTextBrowser;
 
-/// Shows what is in one file: a picture, a text, a finished page of Markdown, a PDF, or a few words
-/// about it. It has no buttons and never takes the keys. Files are read in the background.
+/// Shows what is in one file: a picture, a text, a finished page of Markdown, a PDF, what fills a
+/// folder, or a few words about it. It has no buttons and never takes the keys. Files are read in
+/// the background.
 class FileView : public QWidget {
     Q_OBJECT
 
@@ -32,6 +34,10 @@ public:
     void showNothing(const QString &text = {});
     /// Reads a file that will probably be wanted next.
     void readAhead(const QByteArray &path);
+
+    /// Whether folders that come over a network are counted too.
+    void setCountsFarFolders(bool counts);
+    FolderView *folderView() const { return m_folder; }
 
     /// What is shown now; it may still be the file before.
     const Preview *shown() const { return m_shown.get(); }
@@ -58,6 +64,8 @@ signals:
     void changed();
     /// It is the same file, but for example the zoom is different.
     void factsChanged();
+    /// Somebody wants to go to something inside of the folder.
+    void pathWanted(const QByteArray &path);
 
 private:
     using Loaded = std::shared_ptr<const Preview>;
@@ -70,7 +78,6 @@ private:
     void presentText();
     void presentPdf();
     void showOnly(QWidget *widget);
-    void styleMarkdown();
     void applyLooks();
 
     int m_request = 0;
@@ -86,10 +93,11 @@ private:
     QPlainTextEdit *m_text;
     Highlighter *m_highlighter;
     QTextBrowser *m_page;
+    FolderView *m_folder;
     Label *m_message;
     QPdfDocument *m_document = nullptr;
     QPdfView *m_pages = nullptr;
-    QWidget *m_content = nullptr; ///< The one of the five that is shown.
+    QWidget *m_content = nullptr; ///< The one of these that is shown.
     bool m_asSource = false;
     int m_textZoom = 0;
 };

@@ -419,16 +419,6 @@ pub unsafe extern "C" fn nc_listing_chosen(
     unsafe { write_ids(&ids, out, capacity) }
 }
 
-/// Stores the size of a folder.
-///
-/// # Safety
-/// `listing` is null or a living listing that no other thread uses during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nc_listing_set_size(listing: *mut NcListing, id: u32, size: u64) {
-    // SAFETY: the same promise.
-    unsafe { change(listing, |tree| tree.set_size(id, size)) }
-}
-
 /// # Safety
 /// `out` is null or has room for `capacity` numbers.
 unsafe fn write_ids(ids: &[u32], out: *mut u32, capacity: usize) -> usize {

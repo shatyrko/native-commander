@@ -1,5 +1,6 @@
 //! One folder in memory, with the order and the filter in which it is shown.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -168,10 +169,35 @@ impl Listing {
         self.hidden_shown || !self.entries[id as usize].hidden
     }
 
-    /// Stores the size of a folder, which only somebody who has walked through it knows.
-    pub(crate) fn set_size(&mut self, id: u32, size: u64) {
-        if let Some(entry) = self.entries.get_mut(id as usize) {
-            entry.size = Some(size);
+    /// Stores the sizes of folders, which only somebody who has walked through them knows. `size` is asked for
+    /// each folder and may not know it. Returns whether something is new. The order stays.
+    pub(crate) fn take_sizes(&mut self, size: impl Fn(&OsStr) -> Option<u64>) -> bool {
+        let mut is_new = false;
+        for entry in &mut self.entries[..self.folders] {
+            let known = size(entry.name());
+            if known.is_some() && known != entry.size {
+                entry.size = known;
+                is_new = true;
+            }
+        }
+        is_new
+    }
+
+    /// Takes the sizes of the folders over from a listing that was read earlier, except of folders in which
+    /// something came or went since.
+    pub(crate) fn keep_sizes(&mut self, old: &Listing) {
+        let sizes: HashMap<&OsStr, _> = (old.entries[..old.folders].iter())
+            .filter_map(|entry| Some((entry.name(), (entry.size?, entry.modified))))
+            .collect();
+        if sizes.is_empty() {
+            return;
+        }
+        for entry in &mut self.entries[..self.folders] {
+            if let Some(&(size, modified)) = sizes.get(entry.name()) {
+                if modified == entry.modified {
+                    entry.size = Some(size);
+                }
+            }
         }
     }
 

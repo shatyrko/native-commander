@@ -297,13 +297,3 @@ fn typing_the_start_of_a_name() {
     assert_eq!(tree.find_start("x", 0), None);
     assert_eq!(tree.find_start("n", 99), Some(5));
 }
-
-#[test]
-fn the_size_of_a_folder_can_be_told() {
-    let mut tree = example();
-    tree.sort(SortKey::Size, Direction::Descending);
-    let music = id(&tree, "music");
-    tree.set_size(music, 1_000);
-    assert_eq!(tree.row(0).unwrap().entry.size, Some(1_000));
-    assert_eq!(tree.row_of(music), Some(0));
-}

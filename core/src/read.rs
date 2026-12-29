@@ -153,7 +153,7 @@ pub fn kind_of(file_type: FileType) -> Kind {
     }
 }
 
-fn modified(metadata: &Metadata) -> Timestamp {
+pub fn modified(metadata: &Metadata) -> Timestamp {
     Timestamp {
         seconds: metadata.mtime(),
         nanos: u32::try_from(metadata.mtime_nsec()).unwrap_or(0),

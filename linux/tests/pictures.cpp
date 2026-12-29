@@ -239,6 +239,71 @@ int main(int argc, char *argv[]) {
         if (film.open(QIODevice::WriteOnly))
             film.write(QByteArray(200 << 20, 'x'));
     }
+    // What a folder says about itself.
+    const QTemporaryDir projects;
+    const auto place = [&](const QString &name, qint64 megabytes, int age) {
+        const QString path = projects.filePath(name);
+        QDir().mkpath(QFileInfo(path).path());
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly) && file.resize(megabytes * 1'000'000 + 34'000))
+            file.setFileTime(QDateTime::currentDateTime().addSecs(-age),
+                             QFileDevice::FileModificationTime);
+    };
+    place(u"Boats/film/regatta.mkv"_s, 3400, 86400 * 12);
+    place(u"Boats/film/harbour in the morning.mp4"_s, 1250, 86400 * 11);
+    for (int i = 1; i <= 40; ++i)
+        place(u"Boats/photos/2026/IMG_%1.jpg"_s.arg(1200 + i), 28 + i % 7, 86400 * 9 + i * 60);
+    place(u"Boats/photos/poster.psd"_s, 640, 4000);
+    for (int i = 1; i <= 12; ++i)
+        place(u"Boats/music/%1 Song of the Sea.flac"_s.arg(i), 31, 86400 * 30);
+    place(u"Boats/letters/invitation.docx"_s, 1, 700);
+    place(u"Boats/letters/harbour master.pdf"_s, 14, 86400);
+    place(u"Boats/website/index.html"_s, 0, 90);
+    place(u"Boats/website/assets/bundle.js"_s, 9, 200);
+    place(u"Boats/backup.tar.zst"_s, 820, 86400 * 5);
+    place(u"Boats/tools/converter.so"_s, 55, 86400 * 50);
+    place(u"Boats/scans.raw3"_s, 210, 86400 * 60);
+    place(u"Boats/plan.xlsx"_s, 0, 86400 * 2);
+    place(u"Cars/one.jpg"_s, 2, 60);
+    {
+        QFile readme(projects.filePath(u"Boats/README.md"_s));
+        if (readme.open(QIODevice::WriteOnly))
+            readme.write("# Regatta 2026\n\nEverything for the **summer regatta**: films, photos "
+                         "and the letters to the harbour.\n\n- `film` is cut, the sound is still "
+                         "missing\n- the poster goes to print on Friday\n\n```sh\n./tools/convert "
+                         "film/regatta.mkv --size 1080 --to website/assets\n```\n");
+    }
+    window.pane(0)->open(QFile::encodeName(projects.path()), "Boats");
+    window.activate(0);
+    wait();
+    for (const auto &[name, mode] : {std::pair(u"folder"_s, Theme::Mode::Dark),
+                                     std::pair(u"folder-light"_s, Theme::Mode::Light)}) {
+        Theme::the().setMode(mode);
+        picture(name, [&] {
+            window.commands().run(u"file.view"_s);
+            QTest::qWait(900);
+        });
+        for (auto *view : window.findChildren<QuickView *>())
+            view->done();
+        QTest::qWait(200);
+    }
+    Theme::the().setMode(Theme::Mode::Dark);
+    window.pane(0)->open(QFile::encodeName(projects.filePath(u"Boats"_s)));
+    wait();
+    picture(u"readme"_s, [&] {
+        window.commands().run(u"file.sizes"_s);
+        QTest::qWait(300);
+    });
+    window.pane(0)->open(QFile::encodeName(projects.path()), "Boats");
+    wait();
+    picture(u"folder-beside"_s, [&] {
+        window.commands().run(u"view.inspector"_s);
+        window.setPreviewShown(true);
+        QTest::qWait(900);
+    });
+    window.setPreviewShown(false);
+    store.settings.inspectorShown = true;
+    window.commands().run(u"view.inspector"_s);
     window.pane(0)->open(QFile::encodeName(own.filePath(u"Photos"_s)));
     window.pane(1)->open(QFile::encodeName(own.filePath(u"Backup"_s)));
     window.activate(0);

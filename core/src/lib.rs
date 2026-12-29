@@ -8,6 +8,7 @@
 //! shell and its screen.
 
 pub mod archive;
+mod digest;
 mod entry;
 mod listing;
 mod names;
@@ -22,6 +23,7 @@ pub mod terminal;
 mod tree;
 mod visits;
 
+pub use digest::{Digest, FileClass, FileFact, Part, Sum, Summary};
 pub use entry::{Entry, Kind, LineFound, Target, Timestamp};
 pub use listing::Listing;
 pub use order::{Direction, SortKey};

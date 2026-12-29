@@ -322,6 +322,10 @@ void MainWindow::addFileCommands() {
              [this] { showQuickView(viewedIn(list())); })
         .possible = [this] { return list()->cursor().has_value(); };
     m_commands
+        .add(u"file.sizes"_s, file, tr("Calculate Folder Sizes"), Icon::Disk, u"Ctrl+Alt+S"_s,
+             [this] { active()->countSizes(); })
+        .possible = [this] { return active()->canCountSizes(); };
+    m_commands
         .add(u"file.edit"_s, file, tr("Open in Editor"), Icon::Pencil, u"F4"_s,
              [this] { editFile(joined(active()->folder(), list()->cursorPath())); })
         .possible = onFile;
@@ -791,6 +795,8 @@ void MainWindow::applySettings() {
         pane->looksChanged();
         pane->setTabStripAlways(m_store.settings.tabStripAlways);
         pane->setArchivesOpened(m_store.settings.archivesOpened);
+        pane->setSizesCounted(m_store.settings.sizesCounted);
+        pane->setReadmeShown(m_store.settings.readmeShown);
     }
     m_places->rebuild();
     m_terminal->applySettings();
@@ -880,6 +886,13 @@ void MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
             openFromShelf(path);
     });
     connect(view, &QuickView::editWanted, this, &MainWindow::editFile);
+    connect(view, &QuickView::pathWanted, this, [this, view](const QByteArray &path) {
+        if (!view->followsPane())
+            view->done();
+        goTo(path);
+    });
+    if (view->followsPane())
+        connect(list(), &FileList::cursorChanged, view, &QuickView::catchUp);
     connect(view, &QuickView::unlockWanted, this, [this, view](const QByteArray &path) {
         unlock(path, [view = QPointer(view), path] {
             if (view)
@@ -887,6 +900,11 @@ void MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
         });
     });
     view->open();
+}
+
+/// Shows the folder around something, with the cursor on it.
+void MainWindow::goTo(const QByteArray &path) {
+    active()->open(parentOf(path), nameOf(path));
 }
 
 /// A folder opens in the pane, a file in its program.
@@ -1241,6 +1259,8 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
             addAll(ids << "go.reveal" << "file.view" << "file.edit" << "tab.newFromFolder"
                        << "go.inOther");
         }
+        if (marks.folders > 0 || (marks.count == 0 && row && row->kind == NC_KIND_FOLDER))
+            add({"file.sizes"});
         add({"edit.copy", "edit.cut", "edit.paste"});
         add({"file.copy", "file.move", "file.copyHere", "shelf.add"});
         add({"archive.extractHere", "archive.extract", "archive.create"});

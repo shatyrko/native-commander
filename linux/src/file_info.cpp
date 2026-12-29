@@ -112,6 +112,7 @@ void FileInfo::showFile(const QByteArray &path) {
         if (request != m_request)
             return;
         m_facts = facts;
+        count();
         if (m_contentsShown && !facts.isFolder && facts.exists) {
             m_view->showFile(facts.path);
             // The name must not wait for a picture that takes long.
@@ -132,6 +133,8 @@ void FileInfo::showWords(const QString &title, const QStringList &lines, Icon ic
     ++m_request;
     m_path.clear();
     m_facts = {};
+    m_digest.reset();
+    m_newDigest.reset();
     m_view->hide();
     m_sign->setIcon(icon);
     m_sign->setVisible(icon != Icon::None);
@@ -173,6 +176,8 @@ void FileInfo::present() {
     if (!m_facts.leadsTo.isEmpty())
         addFact(tr("Link to"), breakable(readableShort(m_facts.leadsTo)));
     addFact(tr("Where"), breakable(readableShort(parentOf(m_path))));
+    if (m_digest)
+        m_inside = addFact(tr("Inside"), {});
     if (!m_facts.isFolder && m_facts.size >= 1024)
         addFact(tr("Bytes"), formatCount(static_cast<qint64>(m_facts.size)));
     if (m_facts.modified != 0 || !m_facts.isPacked)
@@ -185,7 +190,54 @@ void FileInfo::present() {
         addFact(tr("Access"), permissionLetters(m_facts.mode) + u"  "_s +
                                   QString::number(m_facts.mode, 8).rightJustified(3, u'0'));
     }
+    sayCount();
     place();
+}
+
+/// Counts what is in a folder, but not on a network, where nobody has asked for it.
+void FileInfo::count() {
+    m_newDigest.reset();
+    if (!m_facts.isFolder || !m_facts.exists || m_facts.isPacked) {
+        m_digest.reset();
+        return;
+    }
+    if (m_digest && m_digest->folder() == m_path) {
+        // While files come and go, the old numbers stay until there are new ones.
+        if (!m_digest->isDone())
+            return;
+        m_newDigest = std::make_unique<FolderDigest>(m_path, FolderDigest::Reach::NotFar);
+        connect(m_newDigest.get(), &FolderDigest::progressed, this, [this] {
+            if (!m_newDigest || !m_newDigest->isDone())
+                return;
+            m_digest = std::move(m_newDigest);
+            sayCount();
+        });
+        return;
+    }
+    m_digest = std::make_unique<FolderDigest>(m_path, FolderDigest::Reach::NotFar);
+    connect(m_digest.get(), &FolderDigest::progressed, this, &FileInfo::sayCount);
+}
+
+void FileInfo::sayCount() {
+    if (!m_digest || !m_inside)
+        return;
+    const FolderFacts &facts = m_digest->facts();
+    QString kind = tr("Folder");
+    QString inside = m_digest->isLeftOut() ? tr("not counted, it is on a network") : u"…"_s;
+    if (facts.isKnown) {
+        const auto files = static_cast<qint64>(facts.total.files);
+        const auto folders = static_cast<qint64>(facts.folders);
+        kind += u"  ·  "_s + formatSize(facts.total.bytes);
+        inside = files == 1 ? tr("1 file") : tr("%1 files").arg(formatCount(files));
+        if (folders > 0)
+            inside += u", "_s +
+                      (folders == 1 ? tr("1 folder") : tr("%1 folders").arg(formatCount(folders)));
+        if (facts.isRunning)
+            inside += u"…"_s;
+    }
+    m_kind->setText(kind);
+    m_inside->setText(inside);
+    m_values.insert(tr("Inside"), inside);
 }
 
 void FileInfo::clearFacts() {
@@ -195,9 +247,10 @@ void FileInfo::clearFacts() {
     }
     m_rowCount = 0;
     m_values.clear();
+    m_inside = nullptr;
 }
 
-void FileInfo::addFact(const QString &name, const QString &value) {
+Label *FileInfo::addFact(const QString &name, const QString &value) {
     auto *left = new Label(name, 13, Weight::Normal, Ink::Second);
     auto *right = new Label(value, 13);
     left->setAlignment(Qt::AlignTop | Qt::AlignLeft);
@@ -210,6 +263,7 @@ void FileInfo::addFact(const QString &name, const QString &value) {
     m_rows->addWidget(right, m_rowCount, 1);
     ++m_rowCount;
     m_values.insert(name, QString(value).remove(QChar(0x200B)));
+    return right;
 }
 
 QString FileInfo::factNamed(const QString &name) const {

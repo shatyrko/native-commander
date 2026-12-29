@@ -60,6 +60,7 @@ public:
                    : QString();
     }
     bool go(int by) override { return m_list && m_list->moveCursor(by); }
+    bool isPane() const override { return true; }
     QByteArray beside(int direction) const override {
         if (!m_list || !m_list->listing())
             return {};
@@ -85,6 +86,7 @@ public:
         return m_view ? positionOf(m_view->position(), m_view->visibleCount()) : QString();
     }
     bool go(int by) override { return m_view && m_view->moveCursor(by); }
+    bool isPane() const override { return false; }
     QByteArray beside(int direction) const override {
         return m_view ? m_view->beside(direction) : QByteArray();
     }
@@ -117,13 +119,14 @@ QuickView::QuickView(QWidget *window, std::unique_ptr<ViewedFiles> files)
     all->addWidget(m_panel);
     m_card->hide();
     m_panel->addButton(m_wideButton);
-    m_panel->setHint(tr("←  →  next file     O  open     F  fill the window"));
+    updateHint();
 
     connect(m_panel, &FilePanel::closeWanted, this, &QuickView::done);
     connect(m_panel, &FilePanel::openWanted, this, &QuickView::openIt);
     connect(m_panel, &FilePanel::unlockWanted, this, [this] { emit unlockWanted(m_path); });
     connect(m_wideButton, &IconButton::clicked, this, [this] { setWide(!m_wide); });
     connect(m_panel->view(), &FileView::changed, this, &QuickView::presented);
+    connect(m_panel->view(), &FileView::pathWanted, this, &QuickView::pathWanted);
     window->installEventFilter(this);
 
     m_wait.setSingleShot(true);
@@ -181,8 +184,23 @@ void QuickView::openIt() {
     emit openWanted(path);
 }
 
+void QuickView::updateHint() {
+    const bool folder = shown() && shown()->kind == Preview::Kind::Folder;
+    m_panel->setHint(folder && followsPane()
+                         ? tr("←  →  next file     Backspace  the folder around it     O  open")
+                         : tr("←  →  next file     O  open     F  fill the window"));
+}
+
+void QuickView::catchUp() {
+    if (!m_going && !m_closing && !m_files->path().isEmpty() && m_files->path() != m_path)
+        look();
+}
+
 void QuickView::go(int by, bool repeated) {
-    if (!m_files->go(by))
+    m_going = true;
+    const bool moved = m_files->go(by);
+    m_going = false;
+    if (!moved)
         return;
     m_direction = by;
     // A key that is held down goes past files without reading each of them.
@@ -213,6 +231,7 @@ void QuickView::nameIt() {
 void QuickView::presented() {
     if (m_closing)
         return;
+    updateHint();
     place();
     if (!m_opened)
         move(true);
@@ -316,6 +335,10 @@ void QuickView::keyPressEvent(QKeyEvent *event) {
     case Qt::Key_Enter:
     case Qt::Key_O:
         openIt();
+        return;
+    case Qt::Key_Backspace:
+        if (followsPane() && m_path != "/")
+            emit pathWanted(parentOf(m_path));
         return;
     case Qt::Key_F4: {
         const QByteArray path = m_path;

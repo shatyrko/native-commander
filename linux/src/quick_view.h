@@ -20,6 +20,8 @@ public:
     /// Which one it is, for example "3 of 12".
     virtual QString position() const = 0;
     virtual bool go(int by) = 0;
+    /// Whether these are the files of a pane, which goes along to other folders.
+    virtual bool isPane() const = 0;
     /// The next file in this direction, if it is quick to read.
     virtual QByteArray beside(int direction) const = 0;
     /// The icon of the current file in the coordinates of the window.
@@ -40,6 +42,9 @@ public:
 
     void open();
     void done();
+    /// Shows the current file if another one was shown.
+    void catchUp();
+    bool followsPane() const { return m_files->isPane(); }
 
     const Preview *shown() const { return m_panel->view()->shown(); }
     FilePanel *panel() const { return m_panel; }
@@ -48,6 +53,8 @@ signals:
     void openWanted(const QByteArray &path);
     void editWanted(const QByteArray &path);
     void unlockWanted(const QByteArray &path);
+    /// Something inside of a folder, or the folder around the current file.
+    void pathWanted(const QByteArray &path);
     void closed();
 
 protected:
@@ -65,6 +72,7 @@ private:
     void look();
     void presented();
     void nameIt();
+    void updateHint();
     void openIt();
     void place();
     QRect cardRect() const;
@@ -86,6 +94,7 @@ private:
     QPoint m_moved;
     QPoint m_grabbedAt;
     bool m_grabbed = false;
+    bool m_going = false;
     bool m_opened = false;
     bool m_closing = false;
 

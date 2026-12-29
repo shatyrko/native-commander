@@ -59,6 +59,8 @@ add_library(window STATIC
     src/file_list.cpp
     src/file_panel.cpp
     src/file_view.cpp
+    src/folder_digest.cpp
+    src/folder_view.cpp
     src/folder_watcher.cpp
     src/format.cpp
     src/highlighter.cpp
@@ -74,9 +76,11 @@ add_library(window STATIC
     src/main_window_files.cpp
     src/main_window_shelf.cpp
     src/main_window_terminal.cpp
+    src/markdown.cpp
     src/menu.cpp
     src/notice.cpp
     src/operations.cpp
+    src/pale_readme.cpp
     src/palette.cpp
     src/palette_list.h
     src/pane.cpp
@@ -140,7 +144,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations away search panes grid columns beside archive terminal shelf
+    foreach(name window operations away folder search panes grid columns beside archive terminal shelf
         toolbar)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)

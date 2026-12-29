@@ -106,6 +106,12 @@ typedef struct NcRow {
     uint8_t depth;               /* 0 in the folder itself, 1 in a folder opened in it, ... */
 } NcRow;
 
+/* bytes is never NULL in a text that was filled in, also if length is 0. */
+typedef struct NcText {
+    const uint8_t *bytes;
+    size_t length;
+} NcText;
+
 /* Bytes that the caller frees with nc_bytes_free. data is NULL if there are none. */
 typedef struct NcBytes {
     uint8_t *data; /* not zero-terminated */
@@ -253,9 +259,6 @@ NcMarks nc_listing_marks(const NcListing *listing);
  */
 size_t nc_listing_chosen(const NcListing *listing, uint32_t *out, size_t capacity);
 
-/* Stores the size of a folder, which the library does not know by itself. */
-void nc_listing_set_size(NcListing *listing, uint32_t id, uint64_t size);
-
 /* ---- Looking for files ---- */
 
 /*
@@ -345,6 +348,85 @@ void nc_search_renamed(const NcSearch *search, const uint8_t *old_path, size_t o
 
 /* Tells where the entry of a listing was found; false, with an empty NcFound, without such an entry. */
 bool nc_listing_found(const NcListing *listing, uint32_t id, NcFound *out);
+
+/* ---- What is in a folder ---- */
+
+/* Counts what is in a folder and everything below it, on threads of its own. */
+typedef struct NcDigest NcDigest;
+
+/* What a file is for, as far as the ending of its name tells. */
+typedef enum NcFileClass {
+    NC_CLASS_PICTURES = 0,
+    NC_CLASS_VIDEO = 1,
+    NC_CLASS_AUDIO = 2,
+    NC_CLASS_DOCUMENTS = 3,
+    NC_CLASS_CODE = 4,
+    NC_CLASS_ARCHIVES = 5,
+    NC_CLASS_PROGRAMS = 6,
+    NC_CLASS_OTHER = 7
+} NcFileClass;
+
+typedef struct NcSum {
+    uint64_t files; /* everything except folders */
+    uint64_t bytes; /* the sizes of the files; one with several names counts once */
+} NcSum;
+
+typedef struct NcDigestEntry {
+    const uint8_t *below; /* the path from the folder, in the exact bytes */
+    size_t below_length;
+    NcSum sum;
+    int64_t modified;     /* seconds since 1970-01-01 UTC; 0 for a part */
+    bool is_folder;       /* only a part can be one */
+} NcDigestEntry;
+
+/* What was known at one moment. The arrays and texts belong to it. */
+typedef struct NcDigestView {
+    NcSum total;
+    uint64_t on_disk;     /* what the files take there */
+    uint64_t folders;
+    uint64_t unreadable;  /* folders and files that could not be read, so there may be more */
+    uint64_t other_disks; /* folders inside that belong to another disk and are not counted */
+    NcSum classes[8];     /* by NcFileClass */
+    const NcDigestEntry *parts;   /* the largest things that lie directly in the folder */
+    size_t part_count;
+    const NcDigestEntry *largest; /* the largest files at any depth */
+    size_t largest_count;
+    const NcDigestEntry *latest;  /* the files that were changed last, without hidden ones */
+    size_t latest_count;
+    bool running;         /* still counting; until then the numbers only grow */
+} NcDigestView;
+
+/* Returns at once. NULL, with a sentence for the person in error, if the folder cannot be read. */
+NcDigest *nc_digest_start(const uint8_t *folder, size_t folder_length, NcError *error);
+
+/*
+ * Counts only how large some folders inside are, which nc_digest_sum_of and nc_listing_take_sizes then
+ * tell. They are paths from the folder. Links are left out, and folders that belong to another disk
+ * too, unless other_disks is set. Of a view of it only running and total.files have a meaning.
+ */
+NcDigest *nc_digest_start_of(const uint8_t *folder, size_t folder_length, const NcText *inside,
+                             size_t inside_count, bool other_disks, NcError *error);
+
+/* Ends the counting too, without waiting for the disk. Views live on. */
+void nc_digest_free(NcDigest *digest);
+
+/* What is known so far, with at most so many parts. The caller frees it. */
+NcDigestView *nc_digest_view(const NcDigest *digest, size_t parts);
+void nc_digest_view_free(NcDigestView *view);
+
+/*
+ * How much is in one folder that lies directly in this one, or in one of those that were named at the
+ * start; false if nothing is known about it.
+ */
+bool nc_digest_sum_of(const NcDigest *digest, const uint8_t *name, size_t name_length, NcSum *out);
+
+/*
+ * Puts what is known by now into the sizes of the folders of a listing. The digest has to be about the
+ * same folder. Returns whether something is new. The rows stay where they are, also if they are sorted
+ * by size: sort again at the end. A listing that is refreshed keeps the sizes of its folders, except of
+ * those in which something came or went.
+ */
+bool nc_listing_take_sizes(NcListing *listing, const NcDigest *digest);
 
 /* ---- The folders a person goes to ---- */
 

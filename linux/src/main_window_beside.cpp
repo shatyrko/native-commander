@@ -23,6 +23,8 @@ void MainWindow::setUpBeside() {
     m_preview = new FilePanel(m_previewCard);
     m_previewCard->hide();
     connect(m_preview, &FilePanel::closeWanted, this, [this] { setPreviewShown(false); });
+    m_preview->view()->setCountsFarFolders(false);
+    connect(m_preview->view(), &FileView::pathWanted, this, &MainWindow::goTo);
     connect(m_preview, &FilePanel::openWanted, this,
             [this] { openPath(QByteArray(m_preview->path())); });
 

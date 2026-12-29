@@ -91,6 +91,7 @@ FileList::FileList(QWidget *parent) : QAbstractScrollArea(parent), m_header(new 
 }
 
 void FileList::updateFonts() {
+    m_readme.forgetPicture();
     m_font = uiFont(14);
     m_folderFont = uiFont(14, Weight::Medium);
     m_smallFont = uiFont(13);
@@ -162,6 +163,19 @@ void FileList::refresh(std::shared_ptr<Listing> listing) {
     m_listing = std::move(listing);
     m_message.clear();
     contentsChanged(cursor);
+}
+
+void FileList::sizesChanged(const QSet<QByteArray> &growing) {
+    m_counted = growing;
+    // Nobody could follow rows that change their places while the numbers grow.
+    if (growing.isEmpty() && m_sortColumn == Column::Size) {
+        sortBy(m_sortColumn, m_sortOrder);
+    } else {
+        forgetTexts();
+        viewport()->update();
+    }
+    if (m_listing && m_listing->marks().folders > 0)
+        emit marksChanged();
 }
 
 void FileList::contentsChanged(const QByteArray &cursor) {
@@ -552,6 +566,17 @@ void FileList::updateScrollBar() {
     bar->setRange(0, qMax(0, length - viewport()->height()));
 }
 
+QRect FileList::roomBelow() const {
+    const int lines = lineCount() + static_cast<int>(m_expected.size());
+    const int top = listTop() + rowsFor(lines) * rowHeight() + px(18);
+    return {px(20), top, viewport()->width() - px(40), viewport()->height() - top};
+}
+
+void FileList::setReadme(const Readme &readme) {
+    m_readme.set(readme);
+    viewport()->update();
+}
+
 void FileList::ensureVisible(int line) {
     QScrollBar *bar = verticalScrollBar();
     const int row = line / across();
@@ -610,6 +635,8 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
     }
     if (row.has_size)
         texts.size = formatSize(row.size);
+    if (folder && !m_counted.isEmpty() && m_counted.contains(m_listing->path(row.id)))
+        texts.size += u'…';
     if (row.has_modified)
         texts.modified = formatDate(row.modified_seconds);
     switch (row.kind) {
@@ -705,6 +732,8 @@ void FileList::paintEvent(QPaintEvent *event) {
         else
             drawExpected(painter, line - count, lineRect(line), places);
     }
+    if (m_message.isEmpty())
+        m_readme.draw(painter, roomBelow());
     drawBand(painter);
 
     if (!m_message.isEmpty() || (m_listing && m_listing->count() == 0 && m_expected.isEmpty())) {

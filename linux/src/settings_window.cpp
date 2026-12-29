@@ -380,6 +380,11 @@ QWidget *SettingsWindow::filesPage() {
     addSwitch(all, tr("Open archives like folders"),
               tr("Otherwise they open in their application. Ctrl+PageDown always looks inside."),
               &Settings::archivesOpened);
+    addSwitch(all, tr("README below the files"),
+              tr("In pale ink, if a small folder leaves room for it."), &Settings::readmeShown);
+    addSwitch(all, tr("Always calculate folder sizes"),
+              tr("Not on network drives. Otherwise only when asked, with Ctrl+Alt+S."),
+              &Settings::sizesCounted);
     addSwitch(all, tr("Always show tabs"), tr("Otherwise the tab bar appears with the second tab."),
               &Settings::tabStripAlways);
     addSwitch(all, tr("Reopen last tabs at startup"), {}, &Settings::restoreTabs);

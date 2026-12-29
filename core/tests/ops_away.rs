@@ -186,6 +186,9 @@ fn cleaning_up_removes_the_beginning_of_a_large_file() {
 #[test]
 fn a_file_with_holes_goes_on_too() {
     let mut world = slow_world();
+    // Most of the file is quickly done, and yet it must not be finished before it is interrupted.
+    world.rest = Duration::from_millis(25);
+    world.restart();
     let source = world.path("a/holes");
     let bytes = contents(8 * MIB);
     fs::create_dir_all(source.parent().unwrap()).unwrap();

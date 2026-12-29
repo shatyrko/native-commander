@@ -1,9 +1,11 @@
 #include "file_view.h"
 
 #include "controls.h"
+#include "folder_view.h"
 #include "format.h"
 #include "highlighter.h"
 #include "latin_key.h"
+#include "markdown.h"
 #include "picture_view.h"
 #include "theme.h"
 #include "thin_scroll_bar.h"
@@ -14,7 +16,6 @@
 #include <QPlainTextEdit>
 #include <QPromise>
 #include <QScrollBar>
-#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QThreadPool>
@@ -40,17 +41,9 @@ public:
 
 protected:
     QVariant loadResource(int type, const QUrl &name) override {
-        if (type != QTextDocument::ImageResource || folder.isEmpty() ||
-            !(name.isRelative() || name.isLocalFile()))
+        if (type != QTextDocument::ImageResource)
             return {};
-        const QString path = name.isLocalFile() ? name.toLocalFile()
-                                                : QUrl::fromPercentEncoding(name.path().toUtf8());
-        const Preview picture =
-            loadPreview(path.startsWith(u'/') ? path.toUtf8() : joined(folder, path.toUtf8()));
-        const int most = qMax(px(200), viewport()->width() - px(80));
-        return picture.picture.width() > most
-                   ? picture.picture.scaledToWidth(most, Qt::SmoothTransformation)
-                   : picture.picture;
+        return pictureForPage(folder, name, qMax(px(200), viewport()->width() - px(80)));
     }
 };
 
@@ -59,6 +52,7 @@ protected:
 FileView::FileView(QWidget *parent)
     : QWidget(parent), m_picture(new PictureView(this)), m_text(new QPlainTextEdit(this)),
       m_highlighter(new Highlighter(m_text->document())), m_page(new Page(this)),
+      m_folder(new FolderView(this)),
       m_message(new Label({}, 14, Weight::Normal, Ink::Second, this)) {
     setFocusPolicy(Qt::NoFocus);
     auto *all = new QVBoxLayout(this);
@@ -67,6 +61,7 @@ FileView::FileView(QWidget *parent)
     all->addWidget(m_picture);
     all->addWidget(m_text);
     all->addWidget(m_page);
+    all->addWidget(m_folder);
     all->addWidget(m_message);
     m_message->setAlignment(Qt::AlignCenter);
     m_message->setWordWrap(true);
@@ -108,6 +103,8 @@ FileView::FileView(QWidget *parent)
         });
     });
     connect(&Theme::the(), &Theme::changed, this, &FileView::applyLooks);
+    connect(m_folder, &FolderView::wanted, this, &FileView::pathWanted);
+    connect(m_folder, &FolderView::counted, this, &FileView::factsChanged);
 
     m_slow.setSingleShot(true);
     m_slow.setInterval(350);
@@ -156,12 +153,16 @@ void FileView::applyLooks() {
 
 void FileView::showFile(const QByteArray &path) {
     stopReading();
+    if (path != m_path)
+        m_folder->leave();
     m_path = path;
     ++m_request;
     for (const Loaded &kept : std::as_const(m_kept)) {
         if (kept->path == path) {
             const Loaded before = kept;
-            if (before != m_shown)
+            // A folder may have been left before it was counted.
+            if (before != m_shown ||
+                (before->kind == Preview::Kind::Folder && m_folder->isInterrupted()))
                 present(before);
             checkAgain(before);
             return;
@@ -196,6 +197,7 @@ void FileView::checkAgain(const Loaded &kept) {
 
 void FileView::showNothing(const QString &text) {
     stopReading();
+    m_folder->leave();
     ++m_request;
     m_slow.stop();
     m_path.clear();
@@ -235,6 +237,19 @@ void FileView::readAhead(const QByteArray &path) {
 // ---- Showing ----
 
 void FileView::present(const Loaded &preview) {
+    m_folder->leave();
+    if (preview->kind == Preview::Kind::Folder) {
+        // What was shown stays until the first things are counted.
+        disconnect(m_folder, &FolderView::ready, this, nullptr);
+        connect(m_folder, &FolderView::ready, this, [this, preview] {
+            m_slow.stop();
+            m_shown = preview;
+            showOnly(m_folder);
+            emit changed();
+        });
+        m_folder->showFolder(preview);
+        return;
+    }
     m_slow.stop();
     m_shown = preview;
     switch (preview->kind) {
@@ -251,11 +266,6 @@ void FileView::present(const Loaded &preview) {
         presentPdf();
         break;
     case Preview::Kind::Folder:
-        m_message->setText(tr("%1 folders and %2 files")
-                               .arg(formatCount(static_cast<qint64>(preview->folders)),
-                                    formatCount(static_cast<qint64>(preview->files))));
-        showOnly(m_message);
-        break;
     case Preview::Kind::Problem:
         m_message->setText(preview->text);
         showOnly(m_message);
@@ -266,7 +276,7 @@ void FileView::present(const Loaded &preview) {
 
 void FileView::showOnly(QWidget *widget) {
     m_content = widget;
-    for (QWidget *one : QList<QWidget *>{m_picture, m_text, m_page, m_message})
+    for (QWidget *one : QList<QWidget *>{m_picture, m_text, m_page, m_folder, m_message})
         one->setVisible(one == widget);
 #ifdef NC_PDF
     m_pages->setVisible(m_pages == widget);
@@ -280,7 +290,7 @@ void FileView::presentText() {
         static_cast<Page *>(m_page)->folder =
             preview.archive.isEmpty() ? parentOf(preview.path) : QByteArray();
         m_page->document()->setMarkdown(preview.text);
-        styleMarkdown();
+        styleMarkdown(m_page->document(), m_textZoom);
         showOnly(m_page);
         // The page scrolls to its text cursor, which stands at the end of what was put in.
         m_page->setTextCursor(QTextCursor(m_page->document()));
@@ -295,73 +305,6 @@ void FileView::presentText() {
                                 : QPlainTextEdit::NoWrap);
     m_text->setPlainText(preview.text);
     showOnly(m_text);
-}
-
-/// Air between the lines, coloured headings, plates behind code.
-void FileView::styleMarkdown() {
-    const Colors &colors = Theme::the().colors();
-    const CodeColors code = codeColors(colors.dark);
-    const std::array<QColor, 6> headings{code.name,   code.keyword, code.string,
-                                         code.number, code.name,    code.comment};
-    QTextDocument *document = m_page->document();
-    document->setDocumentMargin(px(12));
-    QTextCursor cursor(document);
-    const auto isCodeBlock = [](const QTextBlock &block) {
-        const QTextBlockFormat format = block.blockFormat();
-        return block.isValid() &&
-               (format.hasProperty(QTextFormat::BlockCodeFence) ||
-                format.hasProperty(QTextFormat::BlockCodeLanguage) || format.nonBreakableLines());
-    };
-    cursor.beginEditBlock();
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        cursor.setPosition(block.position());
-        QTextBlockFormat format = block.blockFormat();
-        const int level = format.headingLevel();
-        const bool isCode = isCodeBlock(block);
-        if (level > 0) {
-            format.setTopMargin(px(level <= 2 ? 22 : 16));
-            format.setBottomMargin(px(8));
-            QTextCharFormat text;
-            constexpr std::array sizes{28, 23, 19, 17, 16, 15};
-            const auto index = static_cast<size_t>(qBound(1, level, 6) - 1);
-            text.setProperty(QTextFormat::FontPixelSize, px(sizes.at(index) + m_textZoom));
-            text.setForeground(headings.at(index));
-            text.setFontWeight(QFont::DemiBold);
-            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-            cursor.mergeCharFormat(text);
-        } else if (isCode) {
-            format.setBackground(colors.tint(0.06));
-            format.setLeftMargin(px(8));
-            format.setBottomMargin(isCodeBlock(block.next()) ? 0 : px(14));
-            QTextCharFormat text;
-            text.setFont(monoFont(13 + m_textZoom));
-            text.setForeground(code.string);
-            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-            cursor.mergeCharFormat(text);
-        } else {
-            if (!block.textList())
-                format.setBottomMargin(px(10));
-            format.setLineHeight(140, QTextBlockFormat::ProportionalHeight);
-        }
-        cursor.setPosition(block.position());
-        cursor.setBlockFormat(format);
-    }
-    // Code inside of a line.
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment part = it.fragment();
-            if (!part.charFormat().fontFixedPitch() || block.blockFormat().nonBreakableLines())
-                continue;
-            cursor.setPosition(part.position());
-            cursor.setPosition(part.position() + part.length(), QTextCursor::KeepAnchor);
-            QTextCharFormat text;
-            text.setFontFamilies(monoFont(13).families());
-            text.setForeground(code.string);
-            text.setBackground(colors.tint(0.08));
-            cursor.mergeCharFormat(text);
-        }
-    }
-    cursor.endEditBlock();
 }
 
 void FileView::presentPdf() {
@@ -447,6 +390,10 @@ QSize FileView::wantedSize(const QSize &room) const {
             picture.scale(room, Qt::KeepAspectRatio);
         return picture.toSize();
     }
+    if (m_content == m_folder) {
+        const int width = qMin(px(780), room.width());
+        return {width, m_folder->heightFor(width)};
+    }
     QSize wanted(px(874), room.height());
     if (m_content == m_text) {
         const int line = QFontMetrics(m_text->font()).lineSpacing();
@@ -464,7 +411,11 @@ QSize FileView::wantedSize(const QSize &room) const {
 // ---- Keys ----
 
 bool FileView::canZoom() const {
-    return m_content != m_message;
+    return m_content != m_message && (m_content != m_folder || m_shown->readme);
+}
+
+void FileView::setCountsFarFolders(bool counts) {
+    m_folder->setReach(counts ? FolderDigest::Reach::Everywhere : FolderDigest::Reach::NotFar);
 }
 
 void FileView::zoom(int by) {
@@ -487,6 +438,7 @@ void FileView::zoom(int by) {
     } else if (m_content != m_message) {
         m_textZoom = by == 0 ? 0 : qBound(-5, m_textZoom + by, 24);
         applyLooks();
+        m_folder->setZoom(m_textZoom);
         if (m_content == m_page)
             presentText();
     }
