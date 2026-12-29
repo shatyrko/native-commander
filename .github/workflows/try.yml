@@ -24,3 +24,25 @@ jobs:
       - run: swift --version
       - name: Compile without the core
         run: cd macos && swift build --target NativeCommander
+  test:
+    name: Test (${{ matrix.system }})
+    needs: compile
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build
+        run: macos/build.sh
+      - name: Tests
+        run: cd macos && swift test
+      - name: Measure
+        if: always()
+        timeout-minutes: 8
+        run: macos/test.sh

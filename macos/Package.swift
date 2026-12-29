@@ -17,5 +17,6 @@ let package = Package(
                 .linkedLibrary("native_commander"),
             ]
         ),
+        .testTarget(name: "NativeCommanderTests", dependencies: ["NativeCommander"]),
     ]
 )
