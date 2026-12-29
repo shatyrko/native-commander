@@ -106,8 +106,12 @@ QAction *Menu::addEntry(const QString &title, Icon icon, std::function<void()> r
     text.replace(u'&', "&&"_L1);
     QAction *action = addAction(keys.isEmpty() ? text : text + u'\t' + keys);
     setIcon(action, icon);
-    // After the menu is gone and the keys belong to the window again.
-    connect(action, &QAction::triggered, this, std::move(run), Qt::QueuedConnection);
+    // After the menu is gone and the keys belong to the window again. The menu deletes itself
+    // before that, so it belongs to whoever opened it.
+    QObject *owner = this;
+    while (qobject_cast<Menu *>(owner) && owner->parent())
+        owner = owner->parent();
+    connect(action, &QAction::triggered, owner, std::move(run), Qt::QueuedConnection);
     return action;
 }
 

@@ -6,6 +6,7 @@
 #include "quick_view.h"
 
 #include <QClipboard>
+#include <QMenu>
 #include <QSignalSpy>
 
 #include <sys/stat.h>
@@ -43,6 +44,60 @@ private slots:
         key(Qt::Key_Return);
         ready();
         QCOMPARE(names(), QStringList({u"inner"_s, u"a"_s}));
+    }
+
+private:
+    /// Chooses an entry of the menu that opens next, from the event loop like a person does.
+    void chooseNext(const QString &title, bool withMouse) {
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [timer, title, withMouse] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu)
+                return;
+            timer->deleteLater();
+            timer->stop();
+            for (QAction *action : menu->actions()) {
+                if (action->text().section(u'\t', 0, 0) != title)
+                    continue;
+                if (withMouse) {
+                    const QPoint place = menu->actionGeometry(action).center();
+                    QTest::mouseMove(menu, place);
+                    QTest::mouseClick(menu, Qt::LeftButton, {}, place);
+                } else {
+                    menu->setActiveAction(action);
+                    QTest::keyClick(menu, Qt::Key_Return);
+                }
+                return;
+            }
+            menu->close();
+        });
+        timer->start(10);
+    }
+    void openMenu(const QPoint &at) const {
+        QContextMenuEvent event(QContextMenuEvent::Mouse, at, list()->viewport()->mapToGlobal(at));
+        QCoreApplication::sendEvent(list()->viewport(), &event);
+    }
+
+private slots:
+    void whatIsChosenInAMenuHappens_data() {
+        QTest::addColumn<bool>("withMouse");
+        QTest::newRow("keys") << false;
+        QTest::newRow("mouse") << true;
+    }
+    void whatIsChosenInAMenuHappens() {
+        QFETCH(const bool, withMouse);
+        write(u"a"_s);
+        write(u"b"_s);
+        open();
+        QGuiApplication::clipboard()->clear();
+        chooseNext(u"Copy Name"_s, withMouse);
+        openMenu(pointOf(u"b"_s));
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), u"b"_s);
+
+        openMenu(pointOf(u"b"_s));
+        chooseNext(u"Select All"_s, withMouse);
+        QTRY_COMPARE(marked(), 2);
+        QTRY_VERIFY(!QApplication::activePopupWidget());
     }
 
     void aFolderOpensInItsPlace() {
