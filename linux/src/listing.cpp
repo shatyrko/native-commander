@@ -28,8 +28,7 @@ Listing::Opened Listing::open(const QByteArray &path) {
     NcListing *handle = nc_listing_open(bytes(path), length(path), 0, &error);
     Opened opened;
     if (handle) {
-        opened.listing = adopt(handle);
-        opened.listing->m_archive = Archives::of(path);
+        opened.listing = adopt(handle, path);
     } else {
         opened.error = QString::fromUtf8(error.message);
     }
@@ -38,8 +37,17 @@ Listing::Opened Listing::open(const QByteArray &path) {
     return opened;
 }
 
-std::shared_ptr<Listing> Listing::adopt(NcListing *handle) {
-    return handle ? std::shared_ptr<Listing>(new Listing(handle)) : nullptr;
+std::shared_ptr<Listing> Listing::adopt(NcListing *handle, const QByteArray &folder) {
+    if (!handle)
+        return nullptr;
+    const std::shared_ptr<Listing> listing(new Listing(handle));
+    listing->m_archive = Archives::of(folder);
+    return listing;
+}
+
+bool Listing::isQuick(uint32_t id) const {
+    return !isPacked(id) ||
+           Archives::isQuick(m_archive.isEmpty() ? Archives::namedIn(path(id)) : m_archive);
 }
 
 Listing::Hit Listing::hit(uint32_t id) const {

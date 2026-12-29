@@ -130,6 +130,21 @@ bool Archives::contains(const QByteArray &archive, const QByteArray &path) {
            path.at(archive.size()) == '/';
 }
 
+bool Archives::isInside(const QByteArray &path) {
+    return contains(of(path), path);
+}
+
+QByteArray Archives::namedIn(const QByteArray &path) {
+    for (qsizetype start = 0; start < path.size();) {
+        const qsizetype slash = path.indexOf('/', start);
+        const qsizetype end = slash < 0 ? path.size() : slash;
+        if (isName(path.sliced(start, end - start)))
+            return path.first(end);
+        start = end + 1;
+    }
+    return {};
+}
+
 bool Archives::isQuick(const QByteArray &archive) {
     const QByteArray name = archive.toLower();
     return name.endsWith(".zip") || name.endsWith(".cbz");

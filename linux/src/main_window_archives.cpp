@@ -73,7 +73,7 @@ QByteArray MainWindow::folderForCopies() const {
 QList<QByteArray> MainWindow::chosenArchives() const {
     const Listing *listing = list()->listing();
     // Of an archive in an archive nothing can be read before it is taken out.
-    if (!listing || !listing->archive().isEmpty())
+    if (!listing || list()->isChoicePacked())
         return {};
     const auto isArchive = [listing](uint32_t id) {
         const auto row = listing->entry(id);
@@ -128,7 +128,7 @@ void MainWindow::unlock(const QByteArray &path, std::function<void()> unlocked) 
 /// Calls `run` with a file that other programs can read: the file itself, or a copy of one that is
 /// in an archive.
 void MainWindow::withFile(const QByteArray &path, std::function<void(const QByteArray &)> run) {
-    if (!Archives::contains(active()->archive(), path)) {
+    if (!Archives::isInside(path)) {
         run(path);
         return;
     }

@@ -32,7 +32,8 @@ public:
     /// May take long; call it on a background thread.
     static Opened open(const QByteArray &path);
     /// Takes over a listing of the core; null stays null.
-    static std::shared_ptr<Listing> adopt(NcListing *handle);
+    /// `folder` is what the paths in it begin with. Asks the disk whether that is in an archive.
+    static std::shared_ptr<Listing> adopt(NcListing *handle, const QByteArray &folder);
 
     bool sort(NcSortKey key, NcDirection direction);
     bool filter(const QString &text);
@@ -45,6 +46,10 @@ public:
     /// The archive in which the folder is, or which is shown as a folder; empty for all others.
     /// Nothing can be changed in there.
     const QByteArray &archive() const { return m_archive; }
+    /// Whether an entry lies in an archive. A search can find such entries in any folder.
+    bool isPacked(uint32_t id) const { return nc_listing_is_packed(m_handle.get(), id); }
+    /// Whether the contents of an entry can be read without unpacking much that is before it.
+    bool isQuick(uint32_t id) const;
 
     /// The texts in the row belong to this listing.
     std::optional<NcRow> row(size_t row) const;

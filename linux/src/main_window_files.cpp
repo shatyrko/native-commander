@@ -120,14 +120,11 @@ void MainWindow::addOperationCommands() {
     });
     m_commands
         .add(u"edit.copy"_s, edit, tr("Copy"), Icon::Copy, u"Ctrl+C Ctrl+Ins"_s,
-             [this] {
-                 putOnClipboard(list()->chosenPaths(), false, !active()->archive().isEmpty());
-             })
+             [this] { putOnClipboard(list()->chosenPaths(), false, list()->isChoicePacked()); })
         .possible = chosen;
     m_commands
-        .add(
-            u"edit.cut"_s, edit, tr("Cut"), Icon::Cut, u"Ctrl+X"_s,
-            [this] { putOnClipboard(list()->chosenPaths(), true, !active()->archive().isEmpty()); })
+        .add(u"edit.cut"_s, edit, tr("Cut"), Icon::Cut, u"Ctrl+X"_s,
+             [this] { putOnClipboard(list()->chosenPaths(), true, list()->isChoicePacked()); })
         .possible = chosen;
     m_commands
         .add(u"edit.paste"_s, edit, tr("Paste"), Icon::Paste, u"Ctrl+V Shift+Ins"_s,
@@ -136,6 +133,7 @@ void MainWindow::addOperationCommands() {
 
     addArchiveCommands();
     // Nothing can be changed in an archive.
+    const auto chosenHere = [this] { return list()->isChoicePacked(); };
     const auto here = [this] { return !active()->archive().isEmpty(); };
     const auto there = [this] { return other() != active() && !other()->archive().isEmpty(); };
     const auto keepOut = [this](const QString &id, const std::function<bool()> &isPacked) {
@@ -149,10 +147,11 @@ void MainWindow::addOperationCommands() {
                               : QString();
         };
     };
+    for (const QString &id : {u"file.move"_s, u"file.rename"_s, u"file.trash"_s, u"file.delete"_s,
+                              u"edit.cut"_s, u"archive.create"_s, u"file.permissions"_s})
+        keepOut(id, chosenHere);
     for (const QString &id :
-         {u"file.move"_s, u"file.copyHere"_s, u"file.rename"_s, u"file.newFolder"_s,
-          u"file.newFile"_s, u"file.trash"_s, u"file.delete"_s, u"edit.cut"_s, u"edit.paste"_s,
-          u"archive.create"_s, u"file.permissions"_s})
+         {u"file.copyHere"_s, u"file.newFolder"_s, u"file.newFile"_s, u"edit.paste"_s})
         keepOut(id, here);
     for (const QString &id :
          {u"file.copy"_s, u"file.move"_s, u"file.newFolderInOther"_s, u"archive.extract"_s})

@@ -159,6 +159,7 @@ void SearchBar::updateChips() {
     add(now.onlyHere, tr("Not in the folders below"),
         [](SearchQuery &query) { query.onlyHere = false; });
     add(now.hidden, tr("With hidden files"), [](SearchQuery &query) { query.hidden = false; });
+    add(now.archives, tr("In archives too"), [](SearchQuery &query) { query.archives = false; });
     add(now.skipIgnored, tr("Without what git ignores"),
         [](SearchQuery &query) { query.skipIgnored = false; });
     add(now.caseSensitive, tr("Match case"),
@@ -263,6 +264,8 @@ void SearchBar::showFilters() {
     menu->addSeparator();
     add(menu, tr("Hidden Files Too"), m_query.hidden,
         [](SearchQuery &query) { query.hidden = !query.hidden; });
+    add(menu, tr("In Archives Too"), m_query.archives,
+        [](SearchQuery &query) { query.archives = !query.archives; });
     add(menu, tr("Without What Git Ignores"), m_query.skipIgnored,
         [](SearchQuery &query) { query.skipIgnored = !query.skipIgnored; });
     add(menu, tr("Match Case"), m_query.caseSensitive,

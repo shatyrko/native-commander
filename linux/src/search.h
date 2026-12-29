@@ -23,6 +23,7 @@ struct SearchQuery {
     bool onlyHere = false;
     bool hidden = false;
     bool skipIgnored = false;
+    bool archives = false;
 
     bool operator==(const SearchQuery &) const = default;
     /// Whether there is nothing to look for yet.

@@ -73,8 +73,8 @@ Pane::Pane(QWidget *parent)
             return;
         const QByteArray path = joined(folder(), m_list->listing()->path(id));
         // An archive in an archive has to be taken out first, so it goes to its program.
-        const bool archive =
-            m_archivesOpened && this->archive().isEmpty() && Archives::isName(exactName(*row));
+        const bool archive = m_archivesOpened && !m_list->listing()->isPacked(id) &&
+                             Archives::isName(exactName(*row));
         if (isFolderLike(*row) || archive)
             open(path);
         else
@@ -176,7 +176,7 @@ Pane::~Pane() {
 
 QByteArray Pane::archive() const {
     const Listing *listing = m_list->listing();
-    return listing && !m_shown ? listing->archive() : QByteArray();
+    return listing ? listing->archive() : QByteArray();
 }
 
 // ---- Opening folders ----
@@ -369,7 +369,7 @@ void Pane::countSizes() {
     const Listing &listing = *m_list->listing();
     QList<QByteArray> folders;
     const auto add = [&](const std::optional<NcRow> &row) {
-        if (row && row->kind == NC_KIND_FOLDER)
+        if (row && row->kind == NC_KIND_FOLDER && !listing.isPacked(row->id))
             folders << listing.path(row->id);
     };
     for (const uint32_t id : listing.marks().folders > 0 ? listing.chosen() : QList<uint32_t>())
@@ -612,7 +612,7 @@ void Pane::openSearch(const SearchQuery &query) {
 void Pane::toggleFlat() {
     if (isFlat())
         closeSearch();
-    else if (archive().isEmpty())
+    else
         openSearch(SearchQuery::flat(m_list->isHiddenShown()));
 }
 

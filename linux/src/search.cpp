@@ -91,6 +91,7 @@ std::shared_ptr<Search> Search::start(const QByteArray &folder, const SearchQuer
     wanted.only_here = query.onlyHere;
     wanted.hidden = query.hidden;
     wanted.skip_ignored = query.skipIgnored;
+    wanted.archives = query.archives;
 
     NcError error;
     NcSearch *handle = nc_search_start(bytes(folder), length(folder), &wanted, &error);
@@ -134,8 +135,9 @@ void Search::list() {
     m_listedVersion = progress().version;
     QElapsedTimer timer;
     timer.start();
-    QThreadPool::globalInstance()->start([timer, handle = m_handle, self = QPointer<Search>(this)] {
-        std::shared_ptr<Listing> listing = Listing::adopt(nc_search_listing(handle.get()));
+    QThreadPool::globalInstance()->start([timer, handle = m_handle, folder = m_folder,
+                                          self = QPointer<Search>(this)] {
+        std::shared_ptr<Listing> listing = Listing::adopt(nc_search_listing(handle.get()), folder);
         // Only the thread of the window may ask whether the search still exists.
         QMetaObject::invokeMethod(qApp, [self, timer, listing] {
             if (!self)

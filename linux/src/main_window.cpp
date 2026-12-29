@@ -241,7 +241,7 @@ void MainWindow::addNavigationCommands() {
                        // programs.
                        const auto id = list()->cursor();
                        const auto row = id ? list()->listing()->entry(*id) : std::nullopt;
-                       if (row && (isFolderLike(*row) || active()->archive().isEmpty()))
+                       if (row && (isFolderLike(*row) || !list()->listing()->isPacked(*id)))
                            active()->open(joined(active()->folder(), list()->listing()->path(*id)));
                    });
     m_commands.add(u"go.root"_s, go, tr("File System Root"), Icon::Disk, u"Ctrl+\\"_s,
@@ -261,14 +261,6 @@ void MainWindow::addNavigationCommands() {
                    });
     m_commands.add(u"go.searchText"_s, go, tr("Search Text in Files…"), Icon::Text,
                    u"Ctrl+Shift+F"_s, [this] { active()->startSearch(true); });
-    for (const QString &id : {u"go.search"_s, u"go.searchText"_s}) {
-        Command *search = m_commands.find(id);
-        search->possible = [this] { return active()->archive().isEmpty(); };
-        search->reason = [this] {
-            return active()->archive().isEmpty() ? QString()
-                                                 : tr("Search does not look inside archives yet");
-        };
-    }
     m_commands
         .add(u"go.reveal"_s, go, tr("Show in Its Folder"), Icon::Go, u"Ctrl+Shift+O"_s,
              [this] { active()->reveal(joined(active()->folder(), list()->cursorPath())); })
@@ -451,7 +443,6 @@ void MainWindow::addViewCommands() {
         .add(u"view.flat"_s, view, tr("Flat View: Files of All Folders"), Icon::Sheet,
              u"Ctrl+Alt+F"_s, [this] { active()->toggleFlat(); })
         .on = [this] { return active()->isFlat(); };
-    m_commands.find(u"view.flat"_s)->possible = [this] { return active()->archive().isEmpty(); };
     const auto addPictureSize = [&](const QString &id, const QString &title, Icon icon,
                                     const QString &keys, int step) {
         m_commands
@@ -945,7 +936,7 @@ void MainWindow::editFile(const QByteArray &path) {
         return;
     }
     const QString program = command.takeFirst();
-    const bool packed = Archives::contains(active()->archive(), path);
+    const bool packed = Archives::isInside(path);
     withFile(path, [=, this](const QByteArray &file) {
         if (!QProcess::startDetached(program, command + QStringList{readable(file)},
                                      readable(parentOf(file))))
@@ -1267,7 +1258,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         const auto row = files->cursor() ? files->listing()->entry(*files->cursor()) : std::nullopt;
         if (marks.count <= 1) {
             QList<const char *> ids{"go.open"};
-            if (row && !isFolderLike(*row) && active()->archive().isEmpty()) {
+            if (row && !isFolderLike(*row) && !files->listing()->isPacked(row->id)) {
                 // An archive can be opened in two ways.
                 if (Archives::mayBeArchive(displayName(*row)) ||
                     (Archives::isName(exactName(*row)) && !m_store.settings.archivesOpened))

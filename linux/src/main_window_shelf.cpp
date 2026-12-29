@@ -123,7 +123,7 @@ void MainWindow::setShelfShown(bool shown) {
 // ---- Putting in and taking out ----
 
 void MainWindow::addToShelf(const QList<QByteArray> &paths) {
-    if (!active()->archive().isEmpty()) {
+    if (list()->isChoicePacked()) {
         m_notice->show(tr("Files in an archive have to be copied out first"));
         return;
     }

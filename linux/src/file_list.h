@@ -156,6 +156,8 @@ public:
 
     /// Changes the name in its row. Doing it again selects the next part of the name.
     void startRename();
+    /// Whether something of `chosenPaths` lies in an archive, where nothing can be changed.
+    bool isChoicePacked() const;
     bool isRenaming() const { return m_rename != nullptr; }
 
     int lineCount() const;

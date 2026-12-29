@@ -20,7 +20,7 @@ public:
     static void setDanger(QAction *action);
     static void setIcon(QAction *action, Icon icon);
 
-    /// Opens at a place of the screen and waits until the person has chosen.
+    /// Opens at a place of the screen and returns at once. It deletes itself when it is closed.
     void openAt(const QPoint &globalPosition);
     /// Opens below a button.
     void openBelow(const QWidget *button);

@@ -65,9 +65,9 @@ public:
         if (!m_list || !m_list->listing())
             return {};
         const QByteArray next = m_list->pathBeside(direction);
-        const QByteArray archive = m_list->listing()->archive();
-        const bool quick = archive.isEmpty() || Archives::isQuick(archive);
-        return next.isEmpty() || !quick ? QByteArray() : joined(m_list->folder(), next);
+        const auto id = m_list->listing()->find(next);
+        const bool quick = id && m_list->listing()->isQuick(*id);
+        return quick ? joined(m_list->folder(), next) : QByteArray();
     }
     QRect icon(const QWidget *window) const override {
         return m_list ? inWindow(m_list, m_list->cursorIconRect(), window) : QRect();

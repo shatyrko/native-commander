@@ -653,9 +653,8 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
         texts.kind = tr("Device");
     }
     texts.icon = iconForName(name);
-    const QByteArray &archive = m_listing->archive();
     texts.pictured = !folder && row.has_size && row.size > 0 && Thumbnails::isPossible(name) &&
-                     (archive.isEmpty() || Archives::isQuick(archive));
+                     m_listing->isQuick(row.id);
     return *m_texts.insert(row.id, texts);
 }
 
@@ -1227,7 +1226,7 @@ void FileList::startDrag() {
         return;
 
     holdStill(true);
-    dragFiles(this, paths, m_listing->archive().isEmpty() ? DragFrom::Folder : DragFrom::Archive);
+    dragFiles(this, paths, isChoicePacked() ? DragFrom::Archive : DragFrom::Folder);
     holdStill(false);
 }
 
@@ -1253,11 +1252,27 @@ QByteArray FileList::dropFolderAt(const QPoint &position, int *line) const {
     return m_folder;
 }
 
+/// Whether something of what is marked, or the entry at the cursor, lies in an archive.
+bool FileList::isChoicePacked() const {
+    if (!m_listing || !m_listing->archive().isEmpty())
+        return m_listing != nullptr;
+    // An ordinary folder has nothing like that, but a search finds it.
+    if (m_rows == Rows::Folder)
+        return false;
+    const NcMarks marks = m_listing->marks();
+    return marks.count > 0 ? marks.packed > 0 : m_cursor && m_listing->isPacked(*m_cursor);
+}
+
 /// Nothing can be put into an archive.
 bool FileList::canChange(const QByteArray &folder) const {
-    const QByteArray archive = m_listing ? m_listing->archive() : QByteArray();
-    return m_listing &&
-           (archive.isEmpty() || (folder != archive && !Archives::contains(archive, folder)));
+    if (!m_listing)
+        return false;
+    if (const QByteArray &archive = m_listing->archive(); !archive.isEmpty())
+        return folder != archive && !Archives::contains(archive, folder);
+    if (m_rows == Rows::Folder || folder == m_folder)
+        return true;
+    const auto found = m_listing->find(folder.sliced(joined(m_folder, "x").size() - 1));
+    return !found || !m_listing->isPacked(*found);
 }
 
 /// Ctrl and Alt copy, Shift moves. Without a key files are moved on the same disk and copied to
@@ -1358,7 +1373,7 @@ void FileList::startRename() {
         return;
     }
     const auto row = m_cursor && m_listing ? m_listing->entry(*m_cursor) : std::nullopt;
-    if (!row || !canChange(m_folder))
+    if (!row || m_listing->isPacked(row->id))
         return;
     ensureVisible(lineOf(m_cursor));
     const Colors &colors = Theme::the().colors();

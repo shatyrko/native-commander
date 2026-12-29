@@ -23,6 +23,10 @@ bool mayBeArchive(const QString &name);
 QByteArray of(const QByteArray &path);
 /// Whether `path` is something in this archive. An empty archive contains nothing.
 bool contains(const QByteArray &archive, const QByteArray &path);
+/// Whether the path leads to something in an archive. Asks the disk.
+bool isInside(const QByteArray &path);
+/// The beginning of a path that has the name of an archive, or nothing. Does not ask the disk.
+QByteArray namedIn(const QByteArray &path);
 /// Whether one file can be read without unpacking all that is before it.
 bool isQuick(const QByteArray &archive);
 

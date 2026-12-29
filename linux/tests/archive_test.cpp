@@ -9,9 +9,11 @@
 #include "file_panel.h"
 #include "notice.h"
 #include "quick_view.h"
+#include "search_bar.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
+#include <QMenu>
 #include <QMimeData>
 
 /// Archives in the window: they open like folders, files come out of them, and new ones are made.
@@ -192,9 +194,6 @@ private slots:
             QVERIFY(!list()->isRenaming());
             QCOMPARE(m_window->notice()->text(), u"Files inside an archive cannot be changed"_s);
         }
-        key(Qt::Key_F7, Qt::AltModifier);
-        QCOMPARE(m_window->notice()->text(), u"Search does not look inside archives yet"_s);
-        QVERIFY(!m_window->active()->showsFound());
         // Nor can anything be put into it from the other pane.
         fill(u"to/new.txt"_s, "new");
         key(Qt::Key_Tab);
@@ -203,6 +202,89 @@ private slots:
         key(Qt::Key_F5);
         QVERIFY(!dialog<Dialog>());
         QCOMPARE(m_window->notice()->text(), u"Files inside an archive cannot be changed"_s);
+    }
+
+    void aSearchInsideLooksThere() {
+        openTrip();
+        goInside();
+        key(Qt::Key_F7, Qt::AltModifier);
+        type(u"first"_s);
+        Pane *pane = m_window->active();
+        QTRY_VERIFY(pane->showsFound() && !pane->isReading() && list()->listing()->count() == 1);
+        QCOMPARE(list()->listing()->path(list()->listing()->row(0)->id), "days/first.txt");
+        // It is still an archive.
+        key(Qt::Key_Down);
+        m_window->notice()->show(u"nothing yet"_s);
+        key(Qt::Key_F8);
+        QCOMPARE(m_window->notice()->text(), u"Files inside an archive cannot be changed"_s);
+        key(Qt::Key_F5);
+        QVERIFY(dialog<CopyDialog>());
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/first.txt"_s), "rain");
+        // The flat view shows all of it, and Escape comes back.
+        run("view.flat");
+        QTRY_COMPARE(list()->listing()->count(), 3U);
+        key(Qt::Key_Escape);
+        QTRY_COMPARE(names(), (QStringList{u"days"_s, u"notes.txt"_s}));
+    }
+
+    void aSearchLooksIntoArchivesToo() {
+        openTrip();
+        fill(u"from/notes.md"_s, "on the disk");
+        key(Qt::Key_F7, Qt::AltModifier);
+        type(u"notes"_s);
+        Pane *pane = m_window->active();
+        const auto count = [&] { return pane->showsFound() ? list()->listing()->count() : 0; };
+        QTRY_COMPARE(count(), 1U);
+        // As a person finds it: in the menu of the search bar.
+        for (IconButton *button : pane->searchBar()->findChildren<IconButton *>())
+            if (button->toolTip() == u"Narrow Down"_s)
+                QTest::mouseClick(button, Qt::LeftButton);
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        for (QAction *action : menu->actions())
+            if (action->text() == u"In Archives Too"_s)
+                action->trigger();
+        menu->close();
+        QTRY_VERIFY(pane->searchBar()->query().archives);
+        QTRY_COMPARE(count(), 2U);
+        const Listing *listing = list()->listing();
+        const auto packed = listing->find("trip.zip/notes.txt");
+        QVERIFY(packed && listing->isPacked(*packed) && listing->isQuick(*packed));
+        QVERIFY(!listing->isPacked(*listing->find("notes.md")));
+        // Without a real desktop nobody gives the keys back after a menu.
+        m_window->activateWindow();
+        list()->setFocus();
+        QTRY_VERIFY(list()->hasFocus());
+        const auto refuses = [&](int pressed) {
+            m_window->notice()->show(u"nothing yet"_s);
+            key(pressed);
+            return m_window->notice()->text() == u"Files inside an archive cannot be changed"_s;
+        };
+        // Only what is in the archive cannot be changed.
+        list()->setCursorPath("trip.zip/notes.txt");
+        QVERIFY(refuses(Qt::Key_F2));
+        QVERIFY(!list()->isRenaming());
+        QVERIFY(refuses(Qt::Key_F8));
+        list()->setCursorPath("notes.md");
+        QVERIFY(m_window->commands().find(u"file.trash"_s)->possible());
+        // Both at once can be copied, but not moved.
+        list()->changeMarks([](Listing &all) { all.markAll(NC_MARK_ALL); });
+        QVERIFY(refuses(Qt::Key_F6));
+        key(Qt::Key_F5);
+        QVERIFY(dialog<CopyDialog>());
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/notes.txt"_s), "pack the tent");
+        QTRY_COMPARE(read(u"to/notes.md"_s), "on the disk");
+        // A file from the archive opens as a copy.
+        list()->changeMarks([](Listing &all) { all.markAll(NC_UNMARK_ALL); });
+        list()->setCursorPath("trip.zip/notes.txt");
+        key(Qt::Key_Return);
+        QTRY_COMPARE(m_opened.size(), 1);
+        QVERIFY(m_opened.constFirst() != at(u"from/trip.zip/notes.txt"_s));
+        QFile copy(m_opened.constFirst());
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), "pack the tent");
     }
 
     void theClipboardCopiesOutOfIt() {
