@@ -441,7 +441,9 @@ extension MainWindowController {
 
 // MARK: - Quick Look
 
-extension MainWindowController: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
+    @preconcurrency QLPreviewPanelDelegate
+{
     private var isQuickLookOpen: Bool {
         QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
     }

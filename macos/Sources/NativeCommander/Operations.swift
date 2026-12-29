@@ -239,7 +239,7 @@ final class Operations {
         let (list, there, name) = (bytes(sources), Array(destination.utf8), Array(newName.utf8))
         let plan = nc_plan_new(
             engine, kind.rawValue, list, list.count, there, there.count, name, name.count, &error)
-        problem = plan == 0 ? text(of: error) : ""
+        problem = plan == 0 ? message(of: error) : ""
         return plan
     }
 
@@ -252,7 +252,7 @@ final class Operations {
         let done =
             nc_plan_set_destination(engine, plan, there, there.count, &error)
             && nc_plan_set_new_name(engine, plan, name, name.count, &error)
-        problem = done ? "" : text(of: error)
+        problem = done ? "" : message(of: error)
         return done
     }
 
@@ -354,7 +354,7 @@ final class Operations {
         var error = NcError()
         let (path, name) = (Array(path.utf8), Array(newName.utf8))
         let job = nc_engine_rename(engine, path, path.count, name, name.count, &error)
-        return job == 0 ? text(of: error) : nil
+        return job == 0 ? message(of: error) : nil
     }
 
     /// `inside` may name folders in folders: a/b/c. Returns why it is impossible.
@@ -363,14 +363,14 @@ final class Operations {
         let (parent, inside) = (Array(parent.utf8), Array(inside.utf8))
         let job = nc_engine_make_folder(
             engine, parent, parent.count, inside, inside.count, &error)
-        return job == 0 ? text(of: error) : nil
+        return job == 0 ? message(of: error) : nil
     }
 
     func makeFile(in parent: String, _ name: String) -> String? {
         var error = NcError()
         let (parent, name) = (Array(parent.utf8), Array(name.utf8))
         let job = nc_engine_make_file(engine, parent, parent.count, name, name.count, &error)
-        return job == 0 ? text(of: error) : nil
+        return job == 0 ? message(of: error) : nil
     }
 
     @discardableResult
@@ -538,7 +538,7 @@ final class Operations {
 }
 
 /// The message of an error of the core.
-func text(of error: NcError) -> String {
+func message(of error: NcError) -> String {
     withUnsafeBytes(of: error.message) { bytes in
         String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
     }

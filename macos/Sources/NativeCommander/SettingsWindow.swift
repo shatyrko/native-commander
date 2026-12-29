@@ -9,9 +9,11 @@ final class SettingsWindow: NSWindowController {
         case general, looks, questions, keys
     }
 
-    private let pages = NSTabViewController()
+    private let pages: NSTabViewController
 
     init(store: Store, commands: Commands) {
+        let pages = NSTabViewController()
+        self.pages = pages
         pages.tabStyle = .toolbar
         func add(_ title: String, _ symbol: String, _ view: some View) {
             let controller = NSHostingController(rootView: view)

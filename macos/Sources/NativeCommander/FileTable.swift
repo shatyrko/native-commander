@@ -541,7 +541,7 @@ final class FileTable: NSObject {
 
 // MARK: - The table asks and tells
 
-extension FileTable: NSTableViewDataSource, NSTableViewDelegate {
+extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int {
         (listing?.count ?? 0) + expected.count
     }
