@@ -228,6 +228,8 @@ const char *drawing(Icon icon) {
         return "M7 4.5L19 12L7 19.5Z";
     case Icon::Plus:
         return "M12 5V19M5 12H19";
+    case Icon::Preview:
+        return "R3 4 18 16 2.5M9.5 4V20M12 16.5L15 12.5L18 16.5M17.3 8.6V8.5";
     case Icon::Redo:
         return "M15.5 5L20 9.5L15.5 14M20 9.5H9.5C6.5 9.5 4 11.8 4 14.7C4 17.6 6.5 20 9.5 20H13";
     case Icon::Refresh:

@@ -149,15 +149,37 @@ void FileView::showFile(const QByteArray &path) {
     ++m_request;
     for (const Loaded &kept : std::as_const(m_kept)) {
         if (kept->path == path) {
-            present(kept);
+            const Loaded before = kept;
+            if (before != m_shown)
+                present(before);
+            checkAgain(before);
             return;
         }
     }
     m_slow.start();
+    readNow();
+}
+
+void FileView::readNow() {
     const int request = m_request;
-    read(path, false, [this, request](const Loaded &preview) {
+    read(m_path, false, [this, request](const Loaded &preview) {
         if (request == m_request)
             present(preview);
+    });
+}
+
+/// Somebody may have changed the file since it was read. What is known stays until then.
+void FileView::checkAgain(const Loaded &kept) {
+    const int request = m_request;
+    auto promise = std::make_shared<QPromise<bool>>();
+    promise->future().then(this, [this, request](bool outdated) {
+        if (outdated && request == m_request)
+            readNow();
+    });
+    QThreadPool::globalInstance()->start([promise, kept] {
+        promise->start();
+        promise->addResult(isOutdated(*kept));
+        promise->finish();
     });
 }
 

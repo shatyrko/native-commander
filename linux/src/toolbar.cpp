@@ -38,6 +38,7 @@ Toolbar::Toolbar(Commands &commands, QWidget *parent)
     button("view.list", 28);
     button("view.grid", 29);
     button("view.columns", 27);
+    button("view.preview", 26);
     line();
     button("view.hidden", 20);
     button("go.refresh", 10);
@@ -50,6 +51,7 @@ Toolbar::Toolbar(Commands &commands, QWidget *parent)
     line();
     button("view.onePane", 25);
     button("view.layouts", 70);
+    button("view.inspector", 42);
     button("view.jobs", 85);
     button("app.palette", 35);
     button("app.menu", 98);

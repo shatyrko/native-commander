@@ -26,6 +26,10 @@ constexpr qsizetype longestLine = 4000;
 /// Bigger pictures are first read at about this size.
 constexpr int reducedSide = 3000;
 
+qint64 stampOf(const struct stat &info) {
+    return static_cast<qint64>(info.st_mtim.tv_sec) * 1'000'000'000 + info.st_mtim.tv_nsec;
+}
+
 QString translated(const char *text) {
     return QCoreApplication::translate("QuickView", text);
 }
@@ -179,6 +183,7 @@ Preview loadPreview(const QByteArray &path, bool wholePicture) {
     }
     preview.size = info.st_size;
     preview.modified = info.st_mtime;
+    preview.stamp = stampOf(info);
     QFile file;
     if (!file.open(descriptor, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         ::close(descriptor);
@@ -229,4 +234,11 @@ Preview loadPreview(const QByteArray &path, bool wholePicture) {
         preview.text = withoutEndlessLines(preview.text);
     }
     return preview;
+}
+
+bool isOutdated(const Preview &preview) {
+    struct stat info{};
+    if (::stat(preview.path.constData(), &info) != 0)
+        return preview.stamp != 0;
+    return stampOf(info) != preview.stamp || info.st_size != preview.size;
 }

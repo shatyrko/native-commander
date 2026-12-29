@@ -200,6 +200,18 @@ int main(int argc, char *argv[]) {
     });
     window.setOnePane(false);
     window.commands().run(u"view.list"_s);
+    picture(u"preview"_s, [&] {
+        window.setPreviewShown(true);
+        key(Qt::Key_Down);
+        QTest::qWait(1500);
+    });
+    window.setPreviewShown(false);
+    picture(u"inspector"_s, [&] {
+        window.commands().run(u"view.inspector"_s);
+        key(Qt::Key_Down);
+        QTest::qWait(1500);
+    });
+    store.settings.inspectorShown = false;
     // Copying, in folders of its own.
     const QTemporaryDir own;
     const auto put = [&own](const QString &name, qint64 size, int age) {
@@ -276,6 +288,18 @@ int main(int argc, char *argv[]) {
     picture(u"painted"_s, [&] { Theme::the().setPaneStyle(Theme::PaneStyle::Painted); });
     picture(u"light"_s, [&] { Theme::the().setMode(Theme::Mode::Light); });
     picture(u"light-outline"_s, [&] { Theme::the().setPaneStyle(Theme::PaneStyle::Outline); });
+    picture(u"light-inspector"_s, [&] {
+        Theme::the().setMode(Theme::Mode::Light);
+        window.pane(0)->open(QFile::encodeName(folder));
+        wait();
+        window.activate(0);
+        window.commands().run(u"view.inspector"_s);
+        window.pane(1)->setView(FileList::View::Grid);
+        window.list()->setCursorPath("Lake at dawn.jpg");
+        QTest::qWait(1500);
+    });
+    window.pane(1)->setView(FileList::View::List);
+    store.settings.inspectorShown = false;
     picture(u"one-pane"_s, [&] { window.setOnePane(true); });
     window.setOnePane(false);
     picture(u"narrow"_s, [&] { window.resize(700, 600); });

@@ -8,6 +8,7 @@
 #include "notice.h"
 #include "palette.h"
 #include "quick_view.h"
+#include "side_card.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -30,29 +31,6 @@ constexpr int gap = 6;
 constexpr int border = 6;
 constexpr int paneLeast = 160;
 constexpr qsizetype recentMost = 8;
-
-/// The card behind Places.
-class SideCard : public QWidget {
-public:
-    using QWidget::QWidget;
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        const Colors &colors = Theme::the().colors();
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(colors.side);
-        const bool painted = Theme::the().paneStyle() == Theme::PaneStyle::Painted;
-        painter.setPen(painted ? QPen(colors.tint(0.08), 1)
-                               : QPen(withAlpha(colors.outline, 0.32), 1.5));
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), px(12), px(12));
-    }
-    void resizeEvent(QResizeEvent *) override {
-        for (QObject *child : children())
-            if (auto *widget = qobject_cast<QWidget *>(child))
-                widget->setGeometry(rect().adjusted(2, px(6), -2, -px(6)));
-    }
-};
 
 QByteArray visitsFile() {
     return QFile::encodeName(Store::folder() + "/visits"_L1);
@@ -78,6 +56,7 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     setMinimumSize(560, 360);
 
     addCommands();
+    setUpBeside();
     m_commands.setChangedKeys(store.settings.keys);
     m_toolbar = new Toolbar(m_commands, this);
     connect(m_toolbar, &Toolbar::closeWanted, this, &QWidget::close);
@@ -139,6 +118,12 @@ void MainWindow::connectPane(Pane *pane) {
     });
     connect(pane, &Pane::marksMenuWanted, this, &MainWindow::showMarksMenu);
     connect(pane->list(), &FileList::marksChanged, this, &MainWindow::updateFilterCount);
+    const auto follow = [this, pane] {
+        if (pane == active())
+            followCursor();
+    };
+    connect(pane->list(), &FileList::cursorChanged, this, follow);
+    connect(pane->list(), &FileList::marksChanged, this, follow);
     connect(pane->list(), &FileList::escaped, this, [this, pane] {
         if (filter()->text().isEmpty())
             pane->closeSearch();
@@ -157,6 +142,7 @@ void MainWindow::start(const QByteArray &left, const QByteArray &right) {
     m_places->setRecent(m_recent);
     m_onePane = m_store.state.value("onePane"_L1).toBool();
     m_placesWidth = qBound(160, m_store.state.value("placesWidth"_L1).toInt(250), 480);
+    m_inspectorWidth = qBound(200, m_store.state.value("inspectorWidth"_L1).toInt(290), 640);
     const QJsonArray size = m_store.state.value("size"_L1).toArray();
     if (size.size() == 2)
         resize(qBound(560, size.at(0).toInt(), 7680), qBound(360, size.at(1).toInt(), 4320));
@@ -178,10 +164,12 @@ void MainWindow::start(const QByteArray &left, const QByteArray &right) {
     for (int index = 0; index < paneCount(); ++index)
         begin(index, index == 0 ? left : index == 1 ? right : QByteArray());
     const int last = paneCount() - 1;
+    m_previewShown = last > 0 && m_store.state.value("preview"_L1).toBool();
     m_destination = qBound(0, before.value("destination"_L1).toInt(1), last);
     activate(left.isEmpty() ? qBound(0, before.value("active"_L1).toInt(), last) : 0);
     place();
     m_started = true;
+    lookBeside();
 }
 
 // ---- Commands ----
@@ -558,8 +546,9 @@ void MainWindow::activate(int index) {
     for (Pane *pane : std::as_const(m_panes))
         pane->setActive(pane == active());
     updateDestination();
-    if (m_onePane)
+    if (m_onePane || m_previewShown)
         place();
+    followCursor();
     // A field of the pane that has the keys already keeps them.
     const QWidget *keys = focusWidget();
     if (!Dialog::isAnyOpen() && !(keys && active()->isAncestorOf(keys)))
@@ -571,6 +560,7 @@ void MainWindow::activate(int index) {
 void MainWindow::setDestination(int index) {
     m_destination = index;
     updateDestination();
+    place();
 }
 
 /// Makes sure that the destination is another pane, and shows it if there is more than one other.
@@ -813,6 +803,8 @@ void MainWindow::saveState() {
         {u"view"_s, view()},
         {u"onePane"_s, m_onePane},
         {u"placesWidth"_s, m_placesWidth},
+        {u"inspectorWidth"_s, m_inspectorWidth},
+        {u"preview"_s, m_previewShown},
         {u"recent"_s, recent},
         {u"size"_s, QJsonArray{width(), height()}},
     };
@@ -889,7 +881,15 @@ void MainWindow::place() {
     m_toolbar->setGeometry(left, 0, width() - left, bar);
 
     const int top = bar;
-    const int room = width() - left - edge;
+    int right = width() - edge;
+    const bool inspector = m_store.settings.inspectorShown;
+    if (inspector) {
+        const int wide = qMin(px(m_inspectorWidth), width() / 3);
+        m_inspectorCard->setGeometry(right - wide, top, wide, height() - edge - top);
+        right -= wide + space;
+    }
+    m_inspectorCard->setVisible(inspector);
+    const int room = right - left;
     int bottom = height() - edge;
     m_jobBar->setVisible(m_jobBar->isUseful());
     if (m_jobBar->isUseful()) {
@@ -901,6 +901,8 @@ void MainWindow::place() {
     m_panesArea = QRect(left, top, room, bottom - top);
     for (Pane *pane : std::as_const(m_panes))
         pane->setVisible(!m_onePane || pane == active());
+    const bool preview = m_previewShown && !m_onePane && paneCount() > 1;
+    m_previewCard->setVisible(preview);
     if (m_onePane) {
         active()->setGeometry(m_panesArea);
         return;
@@ -908,6 +910,10 @@ void MainWindow::place() {
     const QList<QRect> where = m_arrangement.places(m_panesArea, space, px(paneLeast));
     for (qsizetype i = 0; i < qMin(where.size(), m_panes.size()); ++i)
         m_panes.at(i)->setGeometry(where.at(i));
+    if (preview) {
+        m_previewCard->setGeometry(other()->geometry());
+        other()->hide();
+    }
 }
 
 void MainWindow::resizeEvent(QResizeEvent *) {
@@ -952,6 +958,11 @@ MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges,
         if (position.x() > right && position.x() <= right + px(gap) + 1)
             return Grip::PlacesWidth;
     }
+    if (!m_inspectorCard->isHidden() && position.y() >= m_inspectorCard->y()) {
+        const int left = m_inspectorCard->x();
+        if (position.x() < left && position.x() >= left - px(gap) - 1)
+            return Grip::InspectorWidth;
+    }
     if (m_onePane)
         return Grip::None;
     for (const auto &one : m_arrangement.borders(m_panesArea, px(gap), px(paneLeast))) {
@@ -985,12 +996,18 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
         const int wanted = qRound((position.x() - px(border)) * 100.0 / Theme::the().zoom());
         m_placesWidth = qBound(160, wanted, 480);
         place();
+    } else if (m_grip == Grip::InspectorWidth) {
+        const int wanted =
+            qRound((width() - px(border) - position.x()) * 100.0 / Theme::the().zoom());
+        m_inspectorWidth = qBound(200, wanted, 640);
+        place();
     } else {
         Qt::Edges edges;
         Arrangement::Border between;
         const Grip grip = gripAt(position, &edges, &between);
         Qt::CursorShape shape = Qt::ArrowCursor;
-        if (grip == Grip::PlacesWidth || (grip == Grip::Panes && between.upright))
+        if (grip == Grip::PlacesWidth || grip == Grip::InspectorWidth ||
+            (grip == Grip::Panes && between.upright))
             shape = Qt::SplitHCursor;
         else if (grip == Grip::Panes)
             shape = Qt::SplitVCursor;
@@ -1022,6 +1039,10 @@ void MainWindow::mouseDoubleClickEvent(QMouseEvent *event) {
         saveState();
     } else if (grip == Grip::PlacesWidth) {
         m_placesWidth = 250;
+        place();
+        saveState();
+    } else if (grip == Grip::InspectorWidth) {
+        m_inspectorWidth = 290;
         place();
         saveState();
     }

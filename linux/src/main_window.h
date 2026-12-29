@@ -11,12 +11,17 @@
 #include "toolbar.h"
 #include "visits.h"
 
+#include <QElapsedTimer>
 #include <QPointer>
+#include <QTimer>
 #include <QWidget>
 
+class FileInfo;
+class FilePanel;
 class JobBar;
 class JobPanel;
 class Notice;
+class SideCard;
 
 /// The window: places at the left, the toolbar, and two panes. It knows all commands.
 class MainWindow : public QWidget {
@@ -54,6 +59,11 @@ public:
     QJsonObject view(bool allTabs = true) const;
     void showView(const QJsonObject &view);
     void setZoom(int percent);
+    /// Shows the file under the cursor in place of the destination.
+    void setPreviewShown(bool shown);
+    bool isPreviewShown() const { return m_previewShown; }
+    FilePanel *preview() const { return m_preview; }
+    FileInfo *inspector() const { return m_inspector; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -68,7 +78,7 @@ protected:
 
 private:
     /// What is below the pointer between the cards and at the border of the window.
-    enum class Grip { None, Panes, PlacesWidth, Border };
+    enum class Grip { None, Panes, PlacesWidth, InspectorWidth, Border };
 
     void addCommands();
     void addFileCommands();
@@ -77,6 +87,9 @@ private:
     void addMarkCommands();
     void addViewCommands();
     void connectPane(Pane *pane);
+    void setUpBeside();
+    void followCursor();
+    void lookBeside();
     void setPaneCount(int count);
     void updateDestination();
     void walkInStep(const Pane *leader, const QByteArray &from, const QByteArray &to);
@@ -137,11 +150,18 @@ private:
     Operations m_operations;
     Commands m_commands;
     Visits m_visits;
-    QWidget *m_placesCard;
+    SideCard *m_placesCard;
     Places *m_places;
     Toolbar *m_toolbar;
     QList<Pane *> m_panes;
     Arrangement m_arrangement;
+    SideCard *m_inspectorCard = nullptr;
+    FileInfo *m_inspector = nullptr;
+    SideCard *m_previewCard = nullptr;
+    FilePanel *m_preview = nullptr;
+    bool m_previewShown = false;
+    QTimer m_follow;
+    QElapsedTimer m_cursorMoved;
     JobBar *m_jobBar;
     Notice *m_notice;
     QPointer<JobPanel> m_jobPanel;
@@ -152,6 +172,7 @@ private:
     /// What was shown before the last change of the whole view.
     QJsonObject m_viewBefore;
     int m_placesWidth = 250;
+    int m_inspectorWidth = 290;
     QList<QByteArray> m_recent;
     Grip m_grip = Grip::None;
     Arrangement::Border m_border;

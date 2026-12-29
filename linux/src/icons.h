@@ -58,6 +58,7 @@ enum class Icon {
     Places,
     Play,
     Plus,
+    Preview,
     Redo,
     Refresh,
     Rename,

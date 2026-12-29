@@ -63,6 +63,8 @@ private:
     using Loaded = std::shared_ptr<const Preview>;
 
     void read(const QByteArray &path, bool whole, std::function<void(Loaded)> done);
+    void readNow();
+    void checkAgain(const Loaded &kept);
     void present(const Loaded &preview);
     void presentText();
     void presentPdf();

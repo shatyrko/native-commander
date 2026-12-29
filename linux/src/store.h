@@ -35,6 +35,7 @@ struct Settings {
     bool restoreTabs = true;
 
     bool placesShown = true;
+    bool inspectorShown = false;
     bool recentShown = true;
     QList<Favorite> favorites;
     QList<Workspace> workspaces;

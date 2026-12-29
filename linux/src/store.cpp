@@ -106,6 +106,7 @@ void Store::load() {
     settings.tabStripAlways = flag("tabStripAlways", usual.tabStripAlways);
     settings.restoreTabs = flag("restoreTabs", usual.restoreTabs);
     settings.placesShown = flag("placesShown", usual.placesShown);
+    settings.inspectorShown = flag("inspectorShown", usual.inspectorShown);
     settings.recentShown = flag("recentShown", usual.recentShown);
     settings.askBeforeCopy = flag("askBeforeCopy", usual.askBeforeCopy);
     settings.askBeforeTrash = flag("askBeforeTrash", usual.askBeforeTrash);
@@ -171,6 +172,7 @@ void Store::saveNow() {
         {u"tabStripAlways"_s, settings.tabStripAlways},
         {u"restoreTabs"_s, settings.restoreTabs},
         {u"placesShown"_s, settings.placesShown},
+        {u"inspectorShown"_s, settings.inspectorShown},
         {u"recentShown"_s, settings.recentShown},
         {u"askBeforeCopy"_s, settings.askBeforeCopy},
         {u"askBeforeTrash"_s, settings.askBeforeTrash},

@@ -57,7 +57,6 @@ FileInfo::FileInfo(QWidget *parent)
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     viewport()->setAutoFillBackground(false);
-    m_body->setAutoFillBackground(false);
     new ThinScrollBar(this);
 
     for (Label *label : {m_name, m_kind}) {
@@ -82,6 +81,8 @@ FileInfo::FileInfo(QWidget *parent)
     m_view->hide();
     m_sign->hide();
     setWidget(m_body);
+    // The scroll area has switched it on.
+    m_body->setAutoFillBackground(false);
 
     connect(m_view, &FileView::changed, this, &FileInfo::present);
     connect(&Theme::the(), &Theme::changed, this, &FileInfo::place);
