@@ -189,6 +189,10 @@ void FileInfo::present() {
         addFact(tr("Owner"), m_facts.owner + u"  ·  "_s + m_facts.group);
         addFact(tr("Access"), permissionLetters(m_facts.mode) + u"  "_s +
                                   QString::number(m_facts.mode, 8).rightJustified(3, u'0'));
+        auto *change = new IconButton(Icon::Pencil, tr("Change Permissions…"));
+        change->setFixedSize(px(24), px(20));
+        connect(change, &IconButton::clicked, this, [this] { emit permissionsWanted(m_path); });
+        m_rows->addWidget(change, m_rowCount - 1, 2, Qt::AlignTop);
     }
     sayCount();
     place();

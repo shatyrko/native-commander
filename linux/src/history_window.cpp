@@ -39,6 +39,8 @@ Icon iconOf(Kind kind) {
     case Kind::MakeFile:
     case Kind::WriteFile:
         return Icon::FilePlus;
+    case Kind::Mode:
+        return Icon::Lock;
     default:
         return Icon::Archive;
     }

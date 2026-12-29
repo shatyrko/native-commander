@@ -13,6 +13,7 @@
 #include "job_panel.h"
 #include "menu.h"
 #include "notice.h"
+#include "permissions_dialog.h"
 #include "shelf.h"
 #include "theme.h"
 
@@ -75,6 +76,10 @@ void MainWindow::addOperationCommands() {
         .add(u"file.rename"_s, file, tr("Rename"), Icon::Rename, u"F2 Shift+F6 Ctrl+M"_s,
              [this] { list()->startRename(); })
         .possible = [this] { return list()->cursor().has_value(); };
+    m_commands
+        .add(u"file.permissions"_s, file, tr("Permissions…"), Icon::Lock, {},
+             [this] { askForPermissions(this, m_operations, list()->chosenPaths()); })
+        .possible = chosen;
     m_commands.add(u"file.newFolder"_s, file, tr("New Folder…"), Icon::FolderPlus, u"F7"_s,
                    [this] { askForNewFolder(active()); });
     m_commands.add(u"file.newFolderInOther"_s, file, tr("New Folder in Other Pane…"),
@@ -147,7 +152,7 @@ void MainWindow::addOperationCommands() {
     for (const QString &id :
          {u"file.move"_s, u"file.copyHere"_s, u"file.rename"_s, u"file.newFolder"_s,
           u"file.newFile"_s, u"file.trash"_s, u"file.delete"_s, u"edit.cut"_s, u"edit.paste"_s,
-          u"archive.create"_s})
+          u"archive.create"_s, u"file.permissions"_s})
         keepOut(id, here);
     for (const QString &id :
          {u"file.copy"_s, u"file.move"_s, u"file.newFolderInOther"_s, u"archive.extract"_s})
@@ -464,6 +469,7 @@ void MainWindow::jobFinished(const Operations::Job &job) {
     m_shelf->look();
     if (failed)
         markFailed(job.failedSources);
+    lookBeside();
     if (job.kind == Kind::Pack)
         archiveMade(job);
     switch (job.kind) {
@@ -520,7 +526,7 @@ void MainWindow::jobFinished(const Operations::Job &job) {
         return;
     const bool canUndo = job.kind == Kind::Copy || job.kind == Kind::Move ||
                          job.kind == Kind::Trash || job.kind == Kind::Unpack ||
-                         job.kind == Kind::Pack;
+                         job.kind == Kind::Pack || job.kind == Kind::Mode;
     m_notice->show(describe(job), canUndo && m_operations.undoLabel() ? tr("Undo") : QString(),
                    [this] { m_operations.undo(); });
 }

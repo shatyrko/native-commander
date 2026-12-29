@@ -6,6 +6,7 @@
 #include "file_info.h"
 #include "file_panel.h"
 #include "format.h"
+#include "permissions_dialog.h"
 #include "side_card.h"
 
 using namespace Qt::StringLiterals;
@@ -19,6 +20,8 @@ void MainWindow::setUpBeside() {
     m_inspectorCard = new SideCard(this);
     m_inspector = new FileInfo(m_inspectorCard);
     m_inspectorCard->hide();
+    connect(m_inspector, &FileInfo::permissionsWanted, this,
+            [this](const QByteArray &path) { askForPermissions(this, m_operations, {path}); });
     m_previewCard = new SideCard(this);
     m_preview = new FilePanel(m_previewCard);
     m_previewCard->hide();

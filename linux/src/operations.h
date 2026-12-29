@@ -142,6 +142,7 @@ public:
         Unpack = 9,
         Pack = 10,
         WriteFile = 11, ///< A file with contents from the memory.
+        Mode = 12,      ///< Permissions.
     };
     enum class JobState {
         Waiting = 0,
@@ -234,6 +235,22 @@ public:
         State state = State::Final;
     };
 
+    /// What the permissions of several files have in common, with the bits of chmod.
+    struct Modes {
+        uint all = 0; ///< Bits that all of them have.
+        uint any = 0; ///< Bits that at least one of them has.
+        quint64 files = 0;
+        quint64 folders = 0;
+        quint64 links = 0;   ///< They have no permissions of their own.
+        quint64 foreign = 0; ///< Those of somebody else.
+    };
+    /// Which permissions to give and which to take. All others stay as they are.
+    struct ModeChange {
+        uint give = 0;
+        uint take = 0;
+        bool inside = false; ///< Also for everything in the folders.
+    };
+
     enum class PackFormat { Zip = 0, SevenZip = 1, TarGz = 2, TarXz = 3, TarZst = 4, Tar = 5 };
     enum class PackLevel { Fast = 0, Normal = 1, Best = 2 };
     struct PackOrder {
@@ -289,6 +306,10 @@ public:
     JobId writeFile(const QByteArray &parent, const QByteArray &name, const QByteArray &contents,
                     QString *problem = nullptr);
     JobId pack(const PackOrder &order, QString *problem = nullptr);
+    JobId changeModes(const QList<QByteArray> &paths, const ModeChange &change,
+                      QString *problem = nullptr);
+    /// Asks the disk.
+    static Modes modesOf(const QList<QByteArray> &paths);
     /// A name for a new archive, without an ending. Asks the disk.
     static QByteArray proposedName(const QList<QByteArray> &sources);
     JobId undo();

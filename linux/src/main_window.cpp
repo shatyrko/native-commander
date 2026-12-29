@@ -1,6 +1,8 @@
 #include "main_window.h"
 
+#include "columns.h"
 #include "dialog.h"
+#include "file_info.h"
 #include "format.h"
 #include "job_panel.h"
 #include "key_set_dialog.h"
@@ -9,6 +11,7 @@
 #include "menu.h"
 #include "notice.h"
 #include "palette.h"
+#include "permissions_dialog.h"
 #include "quick_view.h"
 #include "shelf_edge.h"
 #include "shelf_panel.h"
@@ -153,6 +156,8 @@ void MainWindow::connectPane(Pane *pane) {
     connect(
         pane->list(), &FileList::renameWanted, this,
         [this, pane](const QByteArray &path, const QString &name) { rename(pane, path, name); });
+    connect(pane->columns()->info(), &FileInfo::permissionsWanted, this,
+            [this](const QByteArray &path) { askForPermissions(this, m_operations, {path}); });
 }
 
 void MainWindow::start(const QByteArray &left, const QByteArray &right) {
@@ -1279,9 +1284,9 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         add({"file.copy", "file.move", "file.copyHere", "shelf.add"});
         add({"archive.extractHere", "archive.extract", "archive.create"});
         if (marks.count > 1)
-            add({"edit.copyName", "edit.copyPath"});
+            add({"edit.copyName", "edit.copyPath", "file.permissions"});
         else
-            add({"file.rename", "edit.copyName", "edit.copyPath"});
+            add({"file.rename", "edit.copyName", "edit.copyPath", "file.permissions"});
         Menu *select = menu->addSubmenu(tr("Select"), Icon::CheckCircle);
         for (const QString &id :
              {u"mark.all"_s, u"mark.opposite"_s, u"mark.extension"_s, u"mark.none"_s})

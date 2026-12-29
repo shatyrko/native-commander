@@ -89,6 +89,7 @@ add_library(window STATIC
     src/palette_list.h
     src/pane.cpp
     src/path_bar.cpp
+    src/permissions_dialog.cpp
     src/picture_view.cpp
     src/places.cpp
     src/preview.cpp

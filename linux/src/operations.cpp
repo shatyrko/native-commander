@@ -470,6 +470,26 @@ Operations::JobId Operations::pack(const PackOrder &order, QString *problem) {
     return job;
 }
 
+Operations::JobId Operations::changeModes(const QList<QByteArray> &paths, const ModeChange &change,
+                                          QString *problem) {
+    const QByteArray list = paths.join('\0');
+    const NcModeChange wanted{change.give, change.take, change.inside};
+    NcError error;
+    const JobId job =
+        nc_engine_change_mode(m_engine->handle, bytesOf(list), lengthOf(list), &wanted, &error);
+    if (job == 0 && problem)
+        *problem = QString::fromUtf8(error.message);
+    return job;
+}
+
+Operations::Modes Operations::modesOf(const QList<QByteArray> &paths) {
+    const QByteArray list = paths.join('\0');
+    NcModeSummary found;
+    if (!nc_mode_summary(bytesOf(list), lengthOf(list), &found))
+        return {};
+    return {found.all, found.any, found.files, found.folders, found.links, found.foreign};
+}
+
 QByteArray Operations::proposedName(const QList<QByteArray> &sources) {
     const QByteArray list = sources.join('\0');
     const NcBytes name = nc_pack_proposed_name(bytesOf(list), lengthOf(list));
@@ -646,6 +666,9 @@ QString describe(const Operations::Job &job) {
         return (over ? tr("Extracted %1") : tr("Extracting %1")).arg(what);
     case Kind::Pack:
         return (over ? tr("Packed %1") : tr("Packing %1")).arg(what);
+    case Kind::Mode:
+        return (over ? tr("Changed the permissions of %1") : tr("Changing the permissions of %1"))
+            .arg(what);
     case Kind::Undo:
         return (over ? tr("Undone: %1") : tr("Undoing: %1")).arg(what);
     case Kind::Redo:

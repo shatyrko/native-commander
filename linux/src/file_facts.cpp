@@ -69,7 +69,11 @@ QString permissionLetters(uint mode) {
     for (int shift = 6; shift >= 0; shift -= 3) {
         letters += mode >> shift & 4 ? u'r' : u'-';
         letters += mode >> shift & 2 ? u'w' : u'-';
-        letters += mode >> shift & 1 ? u'x' : u'-';
+        // The special bits are written in place of the x, as `ls` does it.
+        const bool runs = mode >> shift & 1;
+        const bool special = mode >> (9 + shift / 3) & 1;
+        const QChar mark = shift == 0 ? u't' : u's';
+        letters += special ? (runs ? mark : mark.toUpper()) : (runs ? u'x' : u'-');
     }
     return letters;
 }

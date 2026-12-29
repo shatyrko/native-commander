@@ -33,6 +33,9 @@ public:
     /// What the lines say, for tests.
     QString factNamed(const QString &name) const;
 
+signals:
+    void permissionsWanted(const QByteArray &path);
+
 protected:
     void resizeEvent(QResizeEvent *event) override;
 

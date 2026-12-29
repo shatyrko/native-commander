@@ -6,6 +6,7 @@
 #include "layout_menu.h"
 #include "main_window.h"
 #include "menu.h"
+#include "permissions_dialog.h"
 #include "quick_view.h"
 #include "search_bar.h"
 #include "shelf_edge.h"
@@ -564,6 +565,20 @@ int main(int argc, char *argv[]) {
         window.commands().run(u"terminal.toggle"_s);
         QTest::qWait(250);
     }
+    picture(u"permissions"_s, [&] {
+        window.list()->setCursorPath("Family");
+        window.commands().run(u"file.permissions"_s);
+        QTest::qWait(200);
+        auto *shown = window.findChild<PermissionsDialog *>();
+        QTest::mouseClick(shown->findChild<Switch *>(), Qt::LeftButton);
+        QTest::mouseClick(shown->grid(), Qt::LeftButton, {}, shown->grid()->box(1, 1).center());
+    });
+    picture(u"permissions-many"_s, [&] {
+        window.commands().run(u"mark.all"_s);
+        window.commands().run(u"file.permissions"_s);
+        QTest::qWait(200);
+        window.commands().run(u"mark.none"_s);
+    });
     picture(u"history"_s, [&] {
         window.commands().run(u"edit.history"_s);
         QTest::qWait(150);

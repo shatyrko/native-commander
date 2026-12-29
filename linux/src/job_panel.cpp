@@ -59,6 +59,8 @@ Icon iconOf(const Operations::Job &job) {
     case Kind::Unpack:
     case Kind::Pack:
         return Icon::Archive;
+    case Kind::Mode:
+        return Icon::Lock;
     case Kind::Undo:
         return Icon::Undo;
     case Kind::Redo:

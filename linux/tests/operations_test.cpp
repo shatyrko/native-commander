@@ -3,9 +3,11 @@
 #include "clipboard.h"
 #include "conflicts_dialog.h"
 #include "copy_dialog.h"
+#include "file_info.h"
 #include "history_window.h"
 #include "job_panel.h"
 #include "notice.h"
+#include "permissions_dialog.h"
 
 #include <QClipboard>
 #include <QMimeData>
@@ -23,6 +25,22 @@ private:
     QStringList trashed() const {
         return QDir(m_home->filePath(u"data/Trash/files"_s))
             .entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
+    }
+
+    void setMode(const QString &name, uint mode) const {
+        QCOMPARE(::chmod(QFile::encodeName(at(name)).constData(), mode), 0);
+    }
+    uint modeOf(const QString &name) const {
+        struct stat found{};
+        return ::stat(QFile::encodeName(at(name)).constData(), &found) == 0 ? found.st_mode & 07777U
+                                                                            : ~0U;
+    }
+    /// A button of the open dialog.
+    Button *buttonOf(const QString &text) const {
+        for (Button *button : dialog<Dialog>()->findChildren<Button *>())
+            if (button->text() == text)
+                return button;
+        return nullptr;
     }
 
 private slots:
@@ -395,6 +413,153 @@ private slots:
         key(Qt::Key_Escape);
         QVERIFY(!dialog<JobPanel>());
         QVERIFY(list()->hasFocus());
+    }
+
+    void permissionsAreChangedAndComeBack() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        setMode(u"from/a.txt"_s, 0644);
+        setMode(u"from/b.txt"_s, 0600);
+        openTwo();
+        put(u"a.txt"_s);
+        run("file.permissions");
+        QTRY_VERIFY(dialog<PermissionsDialog>());
+        auto *grid = dialog<PermissionsDialog>()->grid();
+        QCOMPARE(grid->on(), 0644U);
+        QVERIFY(!buttonOf(u"Change"_s)->isEnabled());
+        // The others may not read it any more: two lines down.
+        key(Qt::Key_Down);
+        key(Qt::Key_Down);
+        key(Qt::Key_Space);
+        QCOMPARE(grid->on(), 0640U);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(modeOf(u"from/a.txt"_s), 0640U);
+        QTRY_VERIFY(quiet() && !dialog<PermissionsDialog>());
+        QTRY_VERIFY(m_window->commands().find(u"edit.undo"_s)->possible());
+
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(modeOf(u"from/a.txt"_s), 0644U);
+        QTRY_VERIFY(quiet());
+
+        // Two that are not alike: only what is clicked is changed.
+        key(Qt::Key_A, Qt::ControlModifier);
+        run("file.permissions");
+        QTRY_VERIFY(dialog<PermissionsDialog>());
+        grid = dialog<PermissionsDialog>()->grid();
+        QCOMPARE(grid->on(), 0600U);
+        QCOMPARE(grid->mixed(), 0044U);
+        const auto click = [&](int row, int column) {
+            QTest::mouseClick(grid, Qt::LeftButton, {}, grid->box(row, column).center());
+        };
+        click(1, 1);
+        QCOMPARE(grid->on(), 0620U);
+        for (int time = 0; time < 3; ++time)
+            click(2, 0);
+        QCOMPARE(grid->mixed(), 0044U);
+        QTest::mouseClick(buttonOf(u"Change"_s), Qt::LeftButton);
+        QTRY_COMPARE(modeOf(u"from/a.txt"_s), 0664U);
+        QTRY_COMPARE(modeOf(u"from/b.txt"_s), 0620U);
+        QTRY_VERIFY(quiet());
+    }
+
+    void aNumberIsAnExactMode() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        setMode(u"from/a.txt"_s, 0755);
+        setMode(u"from/b.txt"_s, 0600);
+        openTwo();
+        key(Qt::Key_A, Qt::ControlModifier);
+        run("file.permissions");
+        QTRY_VERIFY(dialog<PermissionsDialog>());
+        auto *made = dialog<PermissionsDialog>();
+        auto *number = made->findChild<TextField *>();
+        QCOMPARE(number->text(), QString());
+        number->setFocus();
+        type(u"64"_s);
+        QVERIFY(!buttonOf(u"Change"_s)->isEnabled());
+        type(u"0"_s);
+        QCOMPARE(made->grid()->on(), 0640U);
+        QCOMPARE(made->change().take, 07137U);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(modeOf(u"from/a.txt"_s), 0640U);
+        QTRY_COMPARE(modeOf(u"from/b.txt"_s), 0640U);
+        QTRY_VERIFY(quiet());
+    }
+
+    void aFolderGivesItsPermissionsToWhatIsInIt() {
+        fill(u"from/f/a.txt"_s, "a");
+        setMode(u"from/f/a.txt"_s, 0600);
+        setMode(u"from/f"_s, 0755);
+        openTwo();
+        put(u"f"_s);
+        run("file.permissions");
+        QTRY_VERIFY(dialog<PermissionsDialog>());
+        auto *inside = dialog<PermissionsDialog>()->findChild<Switch *>();
+        QVERIFY(inside->isVisible());
+        QTest::mouseClick(inside, Qt::LeftButton);
+        QTest::mouseClick(buttonOf(u"Change"_s), Qt::LeftButton);
+        // But the text does not become a program.
+        QTRY_COMPARE(modeOf(u"from/f/a.txt"_s), 0644U);
+        QCOMPARE(modeOf(u"from/f"_s), 0755U);
+        QTRY_VERIFY(quiet());
+        run("edit.undo");
+        QTRY_COMPARE(modeOf(u"from/f/a.txt"_s), 0600U);
+        QTRY_VERIFY(quiet());
+    }
+
+    void ofALinkTheFileIsMeant() {
+        fill(u"from/a.txt"_s, "a");
+        setMode(u"from/a.txt"_s, 0644);
+        QVERIFY(QFile::link(at(u"from/a.txt"_s), at(u"from/link"_s)));
+        QVERIFY(QFile::link(u"nowhere"_s, at(u"from/lost"_s)));
+        openTwo();
+        put(u"link"_s);
+        run("file.permissions");
+        QTRY_VERIFY(dialog<PermissionsDialog>());
+        QCOMPARE(dialog<PermissionsDialog>()->grid()->on(), 0644U);
+        key(Qt::Key_Space);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(modeOf(u"from/a.txt"_s), 0244U);
+        QTRY_VERIFY(quiet() && !dialog<Dialog>());
+        put(u"lost"_s);
+        run("file.permissions");
+        QTRY_VERIFY(dialog<Dialog>());
+        QVERIFY(!dialog<PermissionsDialog>());
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!dialog<Dialog>());
+    }
+
+    void theInspectorChangesPermissionsToo() {
+        fill(u"from/a.txt"_s, "a");
+        setMode(u"from/a.txt"_s, 0644);
+        openTwo();
+        put(u"a.txt"_s);
+        run("view.inspector");
+        const auto access = [this] {
+            for (const FileInfo *info : m_window->findChildren<FileInfo *>())
+                if (info->isVisible())
+                    return info->factNamed(u"Access"_s);
+            return QString();
+        };
+        QTRY_COMPARE(access(), u"rw-r--r--  644"_s);
+        IconButton *change = nullptr;
+        for (FileInfo *info : m_window->findChildren<FileInfo *>())
+            if (info->isVisible())
+                change = info->findChild<IconButton *>();
+        QVERIFY(change);
+        QTest::mouseClick(change, Qt::LeftButton);
+        QTRY_VERIFY(dialog<PermissionsDialog>());
+        // As `ls` writes it: the special one is in the place of the x.
+        dialog<PermissionsDialog>()->findChild<TextField *>()->setFocus();
+        key(Qt::Key_A, Qt::ControlModifier);
+        type(u"4744"_s);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(modeOf(u"from/a.txt"_s), 04744U);
+        QTRY_COMPARE(access(), u"rwsr--r--  4744"_s);
+        QTRY_VERIFY(quiet());
+        run("edit.undo");
+        QTRY_COMPARE(access(), u"rw-r--r--  644"_s);
+        QTRY_VERIFY(quiet());
     }
 
     void anyStepOfTheHistoryIsUndone() {

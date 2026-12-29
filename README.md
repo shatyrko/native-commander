@@ -32,7 +32,9 @@ The first version is nearly done on both systems and has not been released yet.
   Large files continue where they stopped.
 - **Disks are ejected with `Ctrl+E`** or their button in Places. If one is still in use, the window says by which
   program, and ejects it as soon as nobody uses it any more. On Linux; on the Mac without the names so far.
-- **Undo** for copying, moving, renaming and the trash. On Linux the history undoes any step, also after days.
+- **Permissions** of one file or of many at once, also of everything in a folder: with a click, or as a number
+  such as `640`. On Linux; the Mac follows.
+- **Undo** for copying, moving, renaming, permissions and the trash. On Linux the history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
 - **A folder describes itself** with the same key: how much is in it, what fills it, its largest and latest files,
