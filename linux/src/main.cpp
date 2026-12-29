@@ -1,15 +1,23 @@
 #include "benchmark.h"
 #include "main_window.h"
 #include "stopwatch.h"
+#include "store.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <cstdio>
 #include <memory>
+
+namespace {
+QByteArray absolute(const QString &folder) {
+    return QFile::encodeName(QDir::cleanPath(QDir(folder).absolutePath()));
+}
+} // namespace
 
 int main(int argc, char *argv[]) {
     const Stopwatch sinceStart;
@@ -20,11 +28,13 @@ int main(int argc, char *argv[]) {
     QApplication::setDesktopFileName(QStringLiteral("native-commander"));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Shows a folder. An early prototype."));
+    parser.setApplicationDescription(QStringLiteral("A file manager with two panes."));
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument(QStringLiteral("folder"),
-                                 QStringLiteral("The folder to show (default: home)."));
+    parser.addPositionalArgument(
+        QStringLiteral("folders"),
+        QStringLiteral("One or two folders to show (default: those of the last time)."),
+        QStringLiteral("[left [right]]"));
     const QCommandLineOption bench(
         QStringLiteral("bench"),
         QStringLiteral("Measure the window with this folder, print the result and quit."),
@@ -40,15 +50,23 @@ int main(int argc, char *argv[]) {
     parser.addOptions({bench, json, seconds, screenshot});
     parser.process(app);
 
-    const QStringList folders = parser.positionalArguments();
-    const QString folder = folders.isEmpty() ? QDir::homePath() : folders.first();
-    MainWindow window;
+    std::unique_ptr<QTemporaryDir> ownFolder;
+    if (parser.isSet(bench) || parser.isSet(screenshot)) {
+        // A measurement must neither depend on the settings of the person nor change them.
+        if (qEnvironmentVariableIsEmpty("NATIVE_COMMANDER_HOME")) {
+            ownFolder = std::make_unique<QTemporaryDir>();
+            qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(ownFolder->path()));
+        }
+    }
+    Store store;
+    store.applyLooks();
+    MainWindow window(store);
     window.show();
 
     std::unique_ptr<Benchmark> benchmark;
     if (parser.isSet(bench)) {
         Benchmark::Options options;
-        options.folder = QFile::encodeName(QDir(parser.value(bench)).absolutePath());
+        options.folder = absolute(parser.value(bench));
         options.json = parser.isSet(json);
         options.scrollSeconds = qBound(0.5, parser.value(seconds).toDouble(), 20.0);
         benchmark = std::make_unique<Benchmark>(window, options, sinceStart);
@@ -59,8 +77,9 @@ int main(int argc, char *argv[]) {
     if (parser.isSet(screenshot)) {
         const QString file = parser.value(screenshot);
         QObject::connect(
-            &window, &MainWindow::opened, &window, [&window, file](const QString &error) {
-                QTimer::singleShot(0, &window, [&window, file, error] {
+            window.pane(0), &Pane::opened, &window, [&window, file](const QString &error) {
+                // The other pane, the disks and the icons need a moment, too.
+                QTimer::singleShot(500, &window, [&window, file, error] {
                     const bool saved = window.grab().save(file);
                     if (!saved)
                         std::fprintf(stderr, "native-commander: the picture could not be saved\n");
@@ -68,6 +87,8 @@ int main(int argc, char *argv[]) {
                 });
             });
     }
-    window.openFolder(QFile::encodeName(QDir(folder).absolutePath()));
+    const QStringList folders = parser.positionalArguments();
+    window.start(folders.isEmpty() ? QByteArray() : absolute(folders.at(0)),
+                 folders.size() < 2 ? QByteArray() : absolute(folders.at(1)));
     return QApplication::exec();
 }

@@ -39,11 +39,28 @@ target_link_libraries(core INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
 # Everything except main, so that the tests can use it too.
 add_library(window STATIC
     src/benchmark.cpp
-    src/file_icons.cpp
-    src/file_model.cpp
-    src/file_view.cpp
+    src/commands.cpp
+    src/controls.cpp
+    src/dialog.cpp
+    src/file_header.cpp
+    src/file_list.cpp
+    src/folder_watcher.cpp
+    src/format.cpp
+    src/icons.cpp
     src/listing.cpp
-    src/main_window.cpp)
+    src/main_window.cpp
+    src/menu.cpp
+    src/palette.cpp
+    src/palette_list.h
+    src/pane.cpp
+    src/path_bar.cpp
+    src/places.cpp
+    src/store.cpp
+    src/tab_strip.cpp
+    src/theme.cpp
+    src/thin_scroll_bar.cpp
+    src/toolbar.cpp
+    src/visits.cpp)
 target_include_directories(window PUBLIC src)
 target_link_libraries(window PUBLIC Qt6::Widgets core)
 target_compile_options(window PUBLIC -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
@@ -69,5 +86,8 @@ if(BUILD_TESTING)
     add_executable(window-test tests/window_test.cpp)
     target_link_libraries(window-test PRIVATE window Qt6::Test)
     add_test(NAME window COMMAND window-test)
+    # Draws the window in many states, for a person who works on the design. Not a test.
+    add_executable(pictures EXCLUDE_FROM_ALL tests/pictures.cpp)
+    target_link_libraries(pictures PRIVATE window Qt6::Test)
     set_tests_properties(window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

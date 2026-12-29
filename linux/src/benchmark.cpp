@@ -38,23 +38,24 @@ Benchmark::Benchmark(MainWindow &window, Options options, Stopwatch sinceStart)
     : m_window(window), m_options(std::move(options)), m_sinceStart(sinceStart) {}
 
 void Benchmark::start() {
-    connect(&m_window, &MainWindow::opened, this, [](const QString &error) {
+    connect(m_window.active(), &Pane::opened, this, [](const QString &error) {
         if (!error.isEmpty())
             fail(error);
     });
-    connect(m_window.view(), &FileView::painted, this, &Benchmark::onPainted);
+    connect(m_window.list(), &FileList::painted, this, &Benchmark::onPainted);
     // A window that is covered or minimised is not drawn, and would be waited for forever.
     QTimer::singleShot(patienceMilliseconds, this,
                        [] { fail(QStringLiteral("the window was not drawn; is it visible?")); });
-    m_window.openFolder(m_options.folder);
+    // The other pane shows the same folder: this is what two panes cost.
+    m_window.start(m_options.folder, m_options.folder);
 }
 
 void Benchmark::onPainted() {
-    if (m_phase != Phase::Opening || m_window.model()->rowCount() == 0)
+    const FileList *list = m_window.list();
+    if (m_phase != Phase::Opening || !list->listing() || list->listing()->count() == 0)
         return;
     m_filled = m_sinceStart.milliseconds();
-    const FileView *view = m_window.view();
-    m_visibleRows = view->viewport()->height() / std::max(1, view->sizeHintForRow(0));
+    m_visibleRows = list->linesOnScreen();
     m_phase = Phase::Commands;
     // Not inside of the paint event: the commands paint the view themselves.
     QTimer::singleShot(0, this, [this] {
@@ -67,14 +68,14 @@ void Benchmark::onPainted() {
 
 /// From the click on a header until the rows are drawn again.
 void Benchmark::measureSorting() {
-    FileView *view = m_window.view();
-    const auto measure = [&](const QString &name, int column) {
+    FileList *view = m_window.list();
+    const auto measure = [&](const QString &name, Column column) {
         Line up{QStringLiteral("sort by %1, up").arg(name), {}};
         Line down{QStringLiteral("sort by %1, down").arg(name), {}};
         for (int round = 0; round < rounds; ++round) {
             for (const auto order : {Qt::DescendingOrder, Qt::AscendingOrder}) {
                 const Stopwatch stopwatch;
-                view->sortByColumn(column, order);
+                view->sortBy(column, order);
                 view->viewport()->repaint();
                 (order == Qt::AscendingOrder ? up : down)
                     .milliseconds.push_back(stopwatch.milliseconds());
@@ -83,11 +84,11 @@ void Benchmark::measureSorting() {
         m_lines.push_back(up);
         m_lines.push_back(down);
     };
-    measure(QStringLiteral("name"), FileModel::Name);
-    measure(QStringLiteral("size"), FileModel::Size);
-    measure(QStringLiteral("modified"), FileModel::Modified);
-    measure(QStringLiteral("kind"), FileModel::Kind);
-    view->sortByColumn(FileModel::Name, Qt::AscendingOrder);
+    measure(QStringLiteral("name"), Column::Name);
+    measure(QStringLiteral("size"), Column::Size);
+    measure(QStringLiteral("modified"), Column::Modified);
+    measure(QStringLiteral("kind"), Column::Kind);
+    view->sortBy(Column::Name, Qt::AscendingOrder);
 }
 
 /// From a change of the text until the rows are drawn again.
@@ -98,7 +99,7 @@ void Benchmark::measureFiltering() {
             m_window.filter()->clear();
             const Stopwatch stopwatch;
             m_window.filter()->setText(text);
-            m_window.view()->viewport()->repaint();
+            m_window.list()->viewport()->repaint();
             line.milliseconds.push_back(stopwatch.milliseconds());
         }
         m_lines.push_back(line);
@@ -111,8 +112,8 @@ void Benchmark::measureFiltering() {
 
 void Benchmark::startScroll(const QString &name, double speed) {
     m_scrolls.push_back({name, speed, {}, {}});
-    m_window.view()->verticalScrollBar()->setValue(0);
-    m_window.view()->viewport()->repaint();
+    m_window.list()->verticalScrollBar()->setValue(0);
+    m_window.list()->viewport()->repaint();
     m_phase = Phase::Scrolling;
     m_scrollTime = Stopwatch();
     m_sinceFrame = Stopwatch();
@@ -142,7 +143,7 @@ void Benchmark::onFrame() {
 void Benchmark::scrollStep() {
     const Stopwatch stopwatch;
     Scroll &scroll = m_scrolls.back();
-    QScrollBar *bar = m_window.view()->verticalScrollBar();
+    QScrollBar *bar = m_window.list()->verticalScrollBar();
     // Down and up again, so that a short list does not end before the time is over.
     const double range = std::max(1, bar->maximum());
     const double way = std::fmod(m_scrollTime.milliseconds() / 1000 * scroll.speed, 2 * range);
@@ -156,7 +157,7 @@ void Benchmark::scrollStep() {
 void Benchmark::finishScroll() {
     m_phase = Phase::Commands;
     if (m_scrolls.size() == 1) {
-        const double range = m_window.view()->verticalScrollBar()->maximum();
+        const double range = m_window.list()->verticalScrollBar()->maximum();
         startScroll(QStringLiteral("fast, the whole list"), range / m_options.scrollSeconds);
         return;
     }
@@ -189,13 +190,13 @@ QString Benchmark::table() const {
     const auto name = [](const QString &text) { return text.leftJustified(30); };
 
     QString out = QStringLiteral("Window: %1 entries, %2 rows visible (%3)\n")
-                      .arg(m_window.model()->listing()->total())
+                      .arg(m_window.list()->listing()->total())
                       .arg(m_visibleRows)
                       .arg(platform());
     out += name({}) + QStringLiteral("      median       worst\n");
     out += name(QStringLiteral("start to filled window")) + cell(m_filled) + u'\n';
     out += name(QStringLiteral("  of that, reading the folder")) +
-           cell(m_window.readMilliseconds()) + u'\n';
+           cell(m_window.active()->readMilliseconds()) + u'\n';
     for (const Line &line : m_lines)
         out += name(line.name) + cell(median(line.milliseconds)) + cell(worst(line.milliseconds)) +
                u'\n';
@@ -241,8 +242,8 @@ QString Benchmark::json() const {
                           "\"read_ms\": %6,\n"
                           "  \"results\": [\n%7\n  ],\n  \"scrolling\": [\n%8\n  ]\n}\n")
         .arg(QSysInfo::currentCpuArchitecture(), platform(),
-             QString::number(m_window.model()->listing()->total()), QString::number(m_visibleRows),
-             fixed(m_filled, 3), fixed(m_window.readMilliseconds(), 3),
+             QString::number(m_window.list()->listing()->total()), QString::number(m_visibleRows),
+             fixed(m_filled, 3), fixed(m_window.active()->readMilliseconds(), 3),
              lines.join(QStringLiteral(",\n")), scrolls.join(QStringLiteral(",\n")));
 }
 

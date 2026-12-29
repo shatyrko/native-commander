@@ -1,0 +1,582 @@
+#include "pane.h"
+
+#include "format.h"
+#include "path_bar.h"
+#include "tab_strip.h"
+#include "theme.h"
+
+#include <QContextMenuEvent>
+#include <QFuture>
+#include <QJsonArray>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPromise>
+#include <QThreadPool>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr int radius = 12;
+constexpr int pathHeight = 32;
+constexpr int countHeight = 24;
+constexpr qsizetype historyLength = 100;
+
+/// Reads a folder on another thread; the answer comes on the thread of `context`, and not at all if
+/// that is gone by then.
+template<typename Answer>
+void readFolder(QObject *context, const QByteArray &path, Answer &&answer) {
+    auto promise = std::make_shared<QPromise<Listing::Opened>>();
+    promise->future().then(context, std::forward<Answer>(answer));
+    QThreadPool::globalInstance()->start([promise, path] {
+        promise->start();
+        promise->addResult(Listing::open(path));
+        promise->finish();
+    });
+}
+
+QString tabTitle(const QByteArray &folder) {
+    if (folder == homeFolder())
+        return Pane::tr("Home");
+    return folder.size() <= 1 ? u"/"_s : readable(nameOf(folder));
+}
+
+} // namespace
+
+Pane::Pane(QWidget *parent)
+    : QWidget(parent), m_tabs{Tab{}}, m_strip(new TabStrip(this)), m_path(new PathBar(this)),
+      m_list(new FileList(this)) {
+    m_strip->hide();
+    m_slow.setSingleShot(true);
+    m_slow.setInterval(300);
+    connect(&m_slow, &QTimer::timeout, this, [this] {
+        // Only when it takes long: a text that flashes up says nothing.
+        if (m_reading && m_list->folder() != tab().folder) {
+            m_list->setListing(nullptr, tab().folder);
+            m_list->setMessage(tr("Reading the folder …"));
+        }
+    });
+
+    connect(m_list, &FileList::focused, this, &Pane::activationWanted);
+    connect(m_list, &FileList::parentWanted, this, &Pane::goUp);
+    connect(m_list, &FileList::folderOpenWanted, this, &Pane::openInside);
+    connect(m_list, &FileList::activated, this, [this](uint32_t id) {
+        const auto row = m_list->listing()->entry(id);
+        if (!row)
+            return;
+        const QByteArray path = joined(folder(), m_list->listing()->path(id));
+        if (isFolderLike(*row))
+            open(path);
+        else
+            emit fileActivated(path);
+    });
+    connect(m_list, &FileList::marksChanged, this, &Pane::updateCount);
+    connect(m_list, &FileList::cursorChanged, this, &Pane::updateCount);
+    connect(m_list, &FileList::menuWanted, this, &Pane::entryMenuWanted);
+    connect(m_list, &FileList::headerMenuWanted, this, &Pane::columnMenuWanted);
+    connect(m_list, &FileList::sortChanged, this, &Pane::stateChanged);
+    connect(m_list, &FileList::columnsChanged, this, &Pane::stateChanged);
+    connect(m_list, &FileList::released, this, [this] {
+        const QSet<QByteArray> changed = std::exchange(m_changedWhileHeld, {});
+        for (const QByteArray &folder : changed)
+            folderChangedOnDisk(folder);
+    });
+
+    connect(m_path, &PathBar::folderWanted, this,
+            [this](const QByteArray &folder) { open(folder); });
+    connect(m_path, &PathBar::menuWanted, this, &Pane::pathMenuWanted);
+    connect(m_path, &PathBar::finished, this, [this] { m_list->setFocus(); });
+
+    connect(m_strip, &TabStrip::chosen, this, [this](int index) {
+        emit activationWanted();
+        enterTab(index);
+    });
+    connect(m_strip, &TabStrip::closeWanted, this, [this](int index) { closeTab(index); });
+    connect(m_strip, &TabStrip::newWanted, this, [this] { newTab(folder()); });
+    connect(m_strip, &TabStrip::menuWanted, this, &Pane::tabMenuWanted);
+    connect(m_strip, &TabStrip::moved, this, [this](int from, int to) {
+        m_tabs.move(from, to);
+        if (m_current == from)
+            m_current = to;
+        else if (from < m_current && to >= m_current)
+            --m_current;
+        else if (from > m_current && to <= m_current)
+            ++m_current;
+        emit stateChanged();
+    });
+
+    connect(&m_watcher, &FolderWatcher::changed, this, &Pane::folderChangedOnDisk);
+    connect(&Theme::the(), &Theme::changed, this, [this] {
+        place();
+        update();
+    });
+}
+
+// ---- Opening folders ----
+
+void Pane::open(const QByteArray &folder, const QByteArray &cursor) {
+    if (folder.isEmpty())
+        return;
+    Tab &now = tab();
+    if (!now.folder.isEmpty() && now.folder != folder) {
+        now.back.append(now.folder);
+        if (now.back.size() > historyLength)
+            now.back.removeFirst();
+        now.forward.clear();
+    }
+    load(folder, cursor);
+}
+
+void Pane::reveal(const QByteArray &path) {
+    open(parentOf(path), nameOf(path));
+}
+
+void Pane::load(const QByteArray &folder, const QByteArray &cursor, int scroll) {
+    tab().folder = folder;
+    m_wantedCursor = cursor;
+    m_wantedScroll = scroll;
+    m_expectedCursor.clear();
+    m_changedWhileHeld.clear();
+    m_refreshing.clear();
+    m_refreshAgain.clear();
+    m_path->setPath(folder);
+    updateTabs();
+    place();
+
+    m_reading = true;
+    m_slow.start();
+    // Before reading, or a file that appears meanwhile would be missed.
+    m_watcher.watch({folder});
+    const int request = ++m_request;
+    readFolder(this, folder, [this, request, folder](const Listing::Opened &result) {
+        if (request == m_request)
+            present(folder, result);
+    });
+    emit folderChanged();
+    emit stateChanged();
+}
+
+void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
+    m_reading = false;
+    m_slow.stop();
+    m_readMilliseconds = result.milliseconds;
+    m_list->setListing(result.listing, folder, m_wantedCursor);
+    if (m_wantedScroll >= 0)
+        m_list->setScrollPosition(m_wantedScroll);
+    if (!result.listing) {
+        // Never as if it were empty: the person would think the files are gone.
+        QString reason = result.error;
+        if (result.code == NC_ERROR_PERMISSION_DENIED)
+            reason = tr("You have no permission to look into this folder");
+        else if (result.code == NC_ERROR_NOT_FOUND)
+            reason = tr("There is no folder “%1”").arg(readable(folder));
+        else if (result.code == NC_ERROR_NOT_A_FOLDER)
+            reason = tr("“%1” is not a folder").arg(readable(folder));
+        m_list->setMessage(reason);
+    }
+    watchFolders();
+    updateCount();
+    emit opened(result.error);
+    if (m_refreshAgain.remove(folder))
+        refresh(folder);
+}
+
+void Pane::reread() {
+    if (!m_list->listing()) {
+        load(folder(), m_wantedCursor);
+        return;
+    }
+    folderChangedOnDisk(folder());
+    for (const uint32_t id : m_list->listing()->openedFolders())
+        folderChangedOnDisk(joined(folder(), m_list->listing()->path(id)));
+}
+
+void Pane::expectCursor(const QByteArray &path) {
+    m_expectedCursor = path;
+    if (m_list->listing() && path.startsWith(folder()))
+        m_list->setCursorPath(path.sliced(qMin(path.size(), joined(folder(), "x").size() - 1)));
+}
+
+void Pane::folderChangedOnDisk(const QByteArray &folder) {
+    if (m_list->isHeldStill())
+        m_changedWhileHeld.insert(folder);
+    else
+        refresh(folder);
+}
+
+/// Reads the folder of the pane or one that is opened in it again, and keeps what the person did.
+void Pane::refresh(const QByteArray &changed) {
+    // One reading at a time for a folder, or an older answer could come last and stay.
+    if (m_reading || m_refreshing.contains(changed)) {
+        m_refreshAgain.insert(changed);
+        return;
+    }
+    if (!m_list->listing())
+        return;
+    m_refreshing.insert(changed);
+    const int request = m_request;
+    readFolder(this, changed, [this, request, changed](const Listing::Opened &result) {
+        if (request != m_request)
+            return;
+        m_refreshing.remove(changed);
+        if (!m_list->listing())
+            return;
+        if (m_list->isHeldStill()) {
+            m_changedWhileHeld.insert(changed);
+            return;
+        }
+        if (changed == folder()) {
+            if (result.listing) {
+                m_list->refresh(result.listing);
+            } else {
+                m_list->setListing(nullptr, folder());
+                m_list->setMessage(tr("This folder is not there any more"));
+            }
+        } else {
+            Listing *listing = m_list->listing();
+            const auto id = listing->find(changed.sliced(joined(folder(), "x").size() - 1));
+            const QByteArray cursor = m_list->cursorPath();
+            if (id && result.listing && listing->refreshFolder(*id, *result.listing))
+                m_list->contentsChanged(cursor);
+        }
+        if (!m_expectedCursor.isEmpty())
+            expectCursor(m_expectedCursor);
+        watchFolders();
+        updateCount();
+        if (m_refreshAgain.remove(changed))
+            refresh(changed);
+    });
+}
+
+/// Shows the contents of a folder below its row.
+void Pane::openInside(uint32_t id) {
+    Listing *listing = m_list->listing();
+    if (!listing)
+        return;
+    const QByteArray path = listing->path(id);
+    const int request = m_request;
+    readFolder(this, joined(folder(), path), [this, request, path](const Listing::Opened &result) {
+        Listing *now = m_list->listing();
+        if (request != m_request || !now || !result.listing)
+            return;
+        // It may have been read again meanwhile, which gives new ids.
+        const auto sameFolder = now->find(path);
+        if (sameFolder && now->openFolder(*sameFolder, *result.listing)) {
+            m_list->contentsChanged(m_list->cursorPath());
+            watchFolders();
+        }
+    });
+}
+
+void Pane::watchFolders() {
+    QSet<QByteArray> folders;
+    if (const Listing *listing = m_list->listing()) {
+        folders.insert(folder());
+        for (const uint32_t id : listing->openedFolders())
+            folders.insert(joined(folder(), listing->path(id)));
+    }
+    m_watcher.watch(folders);
+}
+
+void Pane::goUp() {
+    const QByteArray from = folder();
+    if (from.size() > 1)
+        open(parentOf(from), nameOf(from));
+}
+
+void Pane::goBack() {
+    if (!canGoBack())
+        return;
+    const QByteArray from = folder();
+    const QByteArray to = tab().back.takeLast();
+    tab().forward.append(from);
+    load(to, parentOf(from) == to ? nameOf(from) : QByteArray());
+}
+
+void Pane::goForward() {
+    if (!canGoForward())
+        return;
+    const QByteArray from = folder();
+    const QByteArray to = tab().forward.takeLast();
+    tab().back.append(from);
+    load(to, parentOf(from) == to ? nameOf(from) : QByteArray());
+}
+
+void Pane::editPath() {
+    m_path->startEditing();
+    place();
+}
+
+// ---- Tabs ----
+
+void Pane::leaveTab() {
+    Tab &now = tab();
+    now.cursor = m_list->cursorPath();
+    now.scroll = m_list->scrollPosition();
+    now.sort = m_list->sortColumn();
+    now.order = m_list->sortOrder();
+}
+
+void Pane::enterTab(int index) {
+    if (index < 0 || index >= m_tabs.size() || index == m_current)
+        return;
+    leaveTab();
+    m_current = index;
+    m_list->sortBy(tab().sort, tab().order);
+    load(tab().folder, tab().cursor, tab().scroll);
+}
+
+void Pane::newTab(const QByteArray &folder, bool goThere) {
+    leaveTab();
+    Tab added;
+    added.folder = folder;
+    added.sort = tab().sort;
+    added.order = tab().order;
+    m_tabs.insert(m_current + 1, added);
+    if (goThere)
+        enterTab(m_current + 1);
+    updateTabs();
+    place();
+    emit stateChanged();
+}
+
+void Pane::closeTab(int index) {
+    if (index < 0)
+        index = m_current;
+    if (m_tabs.size() <= 1 || index >= m_tabs.size())
+        return;
+    leaveTab();
+    m_closed.append(m_tabs.at(index));
+    if (m_closed.size() > 20)
+        m_closed.removeFirst();
+    const bool current = index == m_current;
+    m_tabs.removeAt(index);
+    if (index < m_current || m_current >= m_tabs.size())
+        --m_current;
+    if (current) {
+        m_list->sortBy(tab().sort, tab().order);
+        load(tab().folder, tab().cursor, tab().scroll);
+    }
+    updateTabs();
+    place();
+    emit stateChanged();
+}
+
+void Pane::closeOtherTabs(int index) {
+    for (int other = tabCount() - 1; other >= 0; --other)
+        if (other != index)
+            closeTab(other);
+}
+
+void Pane::reopenTab() {
+    if (m_closed.isEmpty())
+        return;
+    leaveTab();
+    m_tabs.insert(m_current + 1, m_closed.takeLast());
+    enterTab(m_current + 1);
+}
+
+void Pane::nextTab(int by) {
+    const int count = tabCount();
+    enterTab((m_current + by + count) % count);
+}
+
+void Pane::setTabStripAlways(bool always) {
+    m_stripAlways = always;
+    updateTabs();
+    place();
+}
+
+void Pane::updateTabs() {
+    QStringList titles;
+    for (const Tab &tab : std::as_const(m_tabs))
+        titles << tabTitle(tab.folder);
+    m_strip->setTabs(titles, m_current);
+    m_strip->setVisible(m_stripAlways || m_tabs.size() > 1);
+}
+
+// ---- Keeping it for the next start ----
+
+QJsonObject Pane::state() const {
+    QJsonArray tabs;
+    for (qsizetype i = 0; i < m_tabs.size(); ++i) {
+        const Tab &tab = m_tabs.at(i);
+        const bool current = i == m_current;
+        const Column sort = current ? m_list->sortColumn() : tab.sort;
+        const Qt::SortOrder order = current ? m_list->sortOrder() : tab.order;
+        tabs.append(QJsonObject{
+            {u"folder"_s, QString::fromLatin1(tab.folder.toPercentEncoding("/ "))},
+            {u"sort"_s, static_cast<int>(sort)},
+            {u"descending"_s, order == Qt::DescendingOrder},
+        });
+    }
+    const ColumnSetup &columns = m_list->columns();
+    QJsonArray shown;
+    QJsonArray widths;
+    for (size_t i = 0; i < columnCount; ++i) {
+        shown.append(columns.shown.at(i));
+        widths.append(columns.width.at(i));
+    }
+    return {
+        {u"tabs"_s, tabs}, {u"current"_s, m_current}, {u"columns"_s, shown}, {u"widths"_s, widths}};
+}
+
+void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
+    m_tabs.clear();
+    for (const QJsonValue &value : state.value("tabs"_L1).toArray()) {
+        const QJsonObject from = value.toObject();
+        Tab tab;
+        tab.folder = QByteArray::fromPercentEncoding(from.value("folder"_L1).toString().toLatin1());
+        tab.sort = static_cast<Column>(qBound(0, from.value("sort"_L1).toInt(), columnCount - 1));
+        tab.order = from.value("descending"_L1).toBool() ? Qt::DescendingOrder : Qt::AscendingOrder;
+        if (tab.folder.startsWith('/'))
+            m_tabs.append(tab);
+    }
+    if (m_tabs.isEmpty()) {
+        Tab tab;
+        tab.folder = otherwise;
+        m_tabs.append(tab);
+    }
+    m_current = qBound(0, state.value("current"_L1).toInt(), tabCount() - 1);
+
+    ColumnSetup columns;
+    const QJsonArray shown = state.value("columns"_L1).toArray();
+    const QJsonArray widths = state.value("widths"_L1).toArray();
+    for (qsizetype i = 0; i < qMin(shown.size(), static_cast<qsizetype>(columnCount)); ++i)
+        columns.shown.at(static_cast<size_t>(i)) = shown.at(i).toBool();
+    for (qsizetype i = 1; i < qMin(widths.size(), static_cast<qsizetype>(columnCount)); ++i)
+        columns.width.at(static_cast<size_t>(i)) = qBound(48, widths.at(i).toInt(100), 420);
+    m_list->setColumns(columns);
+    m_list->sortBy(tab().sort, tab().order);
+    load(tab().folder, {});
+}
+
+// ---- Looks ----
+
+void Pane::setActive(bool active) {
+    m_active = active;
+    m_list->setActive(active);
+    m_path->setOn(active);
+    m_strip->setOn(active);
+    update();
+}
+
+void Pane::updateCount() {
+    m_count.clear();
+    m_countRest.clear();
+    if (const Listing *listing = m_list->listing()) {
+        const NcMarks marks = listing->marks();
+        const auto shown = static_cast<qint64>(listing->count());
+        const auto total = static_cast<qint64>(listing->total());
+        if (marks.count > 0) {
+            m_count = tr("%1 selected").arg(formatCount(static_cast<qint64>(marks.count)));
+            if (marks.bytes > 0)
+                m_countRest = formatSize(marks.bytes) + u"  ·  "_s;
+        }
+        if (!m_list->filter().isEmpty())
+            m_countRest += tr("%1 of %2 items").arg(formatCount(shown), formatCount(total));
+        else
+            m_countRest += total == 1 ? tr("1 item") : tr("%1 items").arg(formatCount(total));
+        if (!listing->isComplete())
+            m_countRest += u"  ·  "_s + tr("the folder could not be read to its end");
+    }
+    update(0, 0, width(), topHeight());
+}
+
+int Pane::topHeight() const {
+    return (m_strip->isHidden() ? px(6) : m_strip->sizeHint().height() + px(6)) + px(pathHeight) +
+           px(countHeight) + px(3);
+}
+
+QRect Pane::countRect() const {
+    const QFontMetrics metrics(uiFont(13, Weight::Medium));
+    return {px(14), topHeight() - px(countHeight) - px(4),
+            metrics.horizontalAdvance(m_count) + px(8), px(countHeight)};
+}
+
+QRect Pane::plusRect() const {
+    return {m_path->geometry().right() + px(6), m_path->y(), px(28), m_path->height()};
+}
+
+void Pane::place() {
+    const int margin = px(10);
+    int top = px(4);
+    if (!m_strip->isHidden()) {
+        m_strip->setGeometry(margin, top, width() - 2 * margin, m_strip->sizeHint().height());
+        top += m_strip->height();
+    }
+    top += px(3);
+    const int room = width() - 2 * margin - (m_strip->isHidden() ? px(34) : 0);
+    m_path->setGeometry(margin, top, qMin(m_path->sizeHint().width(), room),
+                        m_path->sizeHint().height());
+    const int listTop = topHeight();
+    m_list->setGeometry(2, listTop, width() - 4, height() - listTop - px(8));
+}
+
+void Pane::resizeEvent(QResizeEvent *) {
+    place();
+}
+
+void Pane::paintEvent(QPaintEvent *) {
+    const Colors &colors = Theme::the().colors();
+    const bool painted = Theme::the().paneStyle() == Theme::PaneStyle::Painted;
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF card = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
+    painter.setBrush(colors.pane);
+    if (painted)
+        painter.setPen(QPen(colors.tint(0.10), 1));
+    else
+        painter.setPen(QPen(m_active ? colors.outline : withAlpha(colors.outline, 0.32), 1.5));
+    painter.drawRoundedRect(card, px(radius), px(radius));
+
+    const int top = topHeight();
+    QColor ink = colors.text;
+    if (painted && m_active) {
+        QPainterPath shape;
+        shape.addRoundedRect(card, px(radius), px(radius));
+        painter.save();
+        painter.setClipRect(QRect(0, 0, width(), top));
+        painter.fillPath(shape, colors.accent);
+        painter.restore();
+        ink = colors.onAccent;
+    }
+
+    const QRect count = countRect();
+    int left = count.left();
+    painter.setFont(uiFont(13, Weight::Medium));
+    if (!m_count.isEmpty()) {
+        painter.setPen(ink);
+        painter.drawText(count, Qt::AlignVCenter | Qt::AlignLeft, m_count);
+        left += count.width() + px(4);
+    }
+    painter.setFont(uiFont(13));
+    painter.setPen(painted && m_active ? withAlpha(ink, 0.85) : colors.second);
+    const QRect rest(left, count.top(), width() - left - px(12), count.height());
+    painter.drawText(rest, Qt::AlignVCenter | Qt::AlignLeft,
+                     painter.fontMetrics().elidedText(m_countRest, Qt::ElideRight, rest.width()));
+
+    if (m_strip->isHidden())
+        drawIcon(painter, plusRect(), Icon::Plus, pxf(16), withAlpha(ink, 0.7));
+    painter.fillRect(QRectF(1.5, top - pxf(2), width() - 3, pxf(2)),
+                     m_active ? colors.accent : colors.tint(0.08));
+}
+
+void Pane::mousePressEvent(QMouseEvent *event) {
+    emit activationWanted();
+    if (event->button() != Qt::LeftButton)
+        return;
+    const QPoint position = event->position().toPoint();
+    if (m_strip->isHidden() && plusRect().contains(position))
+        newTab(folder());
+    else if (countRect().contains(position) && !m_count.isEmpty())
+        emit marksMenuWanted(mapToGlobal(countRect().bottomLeft()));
+}
+
+void Pane::contextMenuEvent(QContextMenuEvent *event) {
+    emit activationWanted();
+    if (countRect().contains(event->pos()))
+        emit marksMenuWanted(event->globalPos());
+    else
+        emit entryMenuWanted(event->globalPos(), false);
+}

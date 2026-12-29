@@ -1,6 +1,7 @@
 /target/
 /build/
 /linux/build/
+/linux/build-sanitize/
 /macos/.build/
 /macos/.swiftpm/
 /macos/build/

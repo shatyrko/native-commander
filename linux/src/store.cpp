@@ -1,0 +1,185 @@
+#include "store.h"
+
+#include "format.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <QStandardPaths>
+
+#include <cstdio>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QString encoded(const QByteArray &path) {
+    return QString::fromLatin1(path.toPercentEncoding("/ "));
+}
+
+QByteArray decoded(const QString &text) {
+    return QByteArray::fromPercentEncoding(text.toLatin1());
+}
+
+QJsonObject readObject(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &error);
+    if (document.isObject())
+        return document.object();
+    // Keep what cannot be read: a person may have made a mistake in it while editing.
+    QFile::remove(path + ".broken"_L1);
+    file.rename(path + ".broken"_L1);
+    std::fprintf(stderr, "native-commander: %s could not be read (%s) and was put aside\n",
+                 qUtf8Printable(path), qUtf8Printable(error.errorString()));
+    return {};
+}
+
+void writeObject(const QString &path, const QJsonObject &object) {
+    // Either the old file or the whole new one, never a half.
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(object).toJson());
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    if (!file.commit())
+        std::fprintf(stderr, "native-commander: %s could not be written: %s\n",
+                     qUtf8Printable(path), qUtf8Printable(file.errorString()));
+}
+
+QList<Favorite> usualFavorites() {
+    QList<Favorite> favorites{{homeFolder(), QString()}};
+    for (const auto place : {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation,
+                             QStandardPaths::DownloadLocation, QStandardPaths::PicturesLocation}) {
+        const QByteArray path = QFile::encodeName(QStandardPaths::writableLocation(place));
+        // A system without such a folder names the home folder instead.
+        if (path != homeFolder() && QFile::exists(readable(path)))
+            favorites.append({path, QString()});
+    }
+    return favorites;
+}
+
+} // namespace
+
+QString Store::folder() {
+    const QString own = qEnvironmentVariable("NATIVE_COMMANDER_HOME");
+    return own.isEmpty() ? QDir::homePath() + "/.native-commander"_L1 : own;
+}
+
+Store::Store(QObject *parent) : QObject(parent) {
+    m_later.setSingleShot(true);
+    m_later.setInterval(600);
+    connect(&m_later, &QTimer::timeout, this, &Store::saveNow);
+    load();
+}
+
+Store::~Store() {
+    if (m_unsaved)
+        saveNow();
+}
+
+void Store::load() {
+    state = readObject(folder() + "/state.json"_L1);
+    const QJsonObject from = readObject(folder() + "/settings.json"_L1);
+    const Settings usual;
+    const auto flag = [&from](const char *name, bool otherwise) {
+        return from.value(QLatin1StringView(name)).toBool(otherwise);
+    };
+    const QString mode = from.value("mode"_L1).toString();
+    settings.mode = mode == "light"_L1  ? Theme::Mode::Light
+                    : mode == "dark"_L1 ? Theme::Mode::Dark
+                                        : Theme::Mode::Auto;
+    settings.theme = from.value("theme"_L1).toString(Theme::names().constFirst());
+    settings.accent = QColor::fromString(from.value("accent"_L1).toString());
+    settings.paneStyle = from.value("paneStyle"_L1).toString() == "painted"_L1
+                             ? Theme::PaneStyle::Painted
+                             : Theme::PaneStyle::Outline;
+    settings.zoom = from.value("zoom"_L1).toInt(usual.zoom);
+    settings.dateFormat = from.value("dateFormat"_L1).toString();
+    settings.hiddenShown = flag("hiddenShown", usual.hiddenShown);
+    settings.striped = flag("striped", usual.striped);
+    settings.tabStripAlways = flag("tabStripAlways", usual.tabStripAlways);
+    settings.restoreTabs = flag("restoreTabs", usual.restoreTabs);
+    settings.placesShown = flag("placesShown", usual.placesShown);
+    settings.recentShown = flag("recentShown", usual.recentShown);
+    settings.askBeforeCopy = flag("askBeforeCopy", usual.askBeforeCopy);
+    settings.askBeforeTrash = flag("askBeforeTrash", usual.askBeforeTrash);
+    settings.showDone = flag("showDone", usual.showDone);
+    if (from.contains("favorites"_L1)) {
+        for (const QJsonValue &value : from.value("favorites"_L1).toArray()) {
+            const QJsonObject favorite = value.toObject();
+            const QByteArray path = decoded(favorite.value("path"_L1).toString());
+            if (path.startsWith('/'))
+                settings.favorites.append({path, favorite.value("name"_L1).toString()});
+        }
+    } else {
+        settings.favorites = usualFavorites();
+    }
+    const QJsonObject keys = from.value("keys"_L1).toObject();
+    for (auto it = keys.begin(); it != keys.end(); ++it) {
+        QStringList texts;
+        for (const QJsonValue &key : it.value().toArray())
+            texts << key.toString();
+        settings.keys.insert(it.key(), texts);
+    }
+}
+
+void Store::save() {
+    m_unsaved = true;
+    m_later.start();
+}
+
+void Store::saveNow() {
+    m_later.stop();
+    m_unsaved = false;
+    QDir().mkpath(folder());
+    QFile::setPermissions(folder(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+    QJsonArray favorites;
+    for (const Favorite &favorite : std::as_const(settings.favorites))
+        favorites.append(
+            QJsonObject{{u"path"_s, encoded(favorite.path)}, {u"name"_s, favorite.name}});
+    QJsonObject keys;
+    for (auto it = settings.keys.cbegin(); it != settings.keys.cend(); ++it)
+        keys.insert(it.key(), QJsonArray::fromStringList(it.value()));
+    const QJsonObject to{
+        {u"mode"_s, settings.mode == Theme::Mode::Light  ? u"light"_s
+                    : settings.mode == Theme::Mode::Dark ? u"dark"_s
+                                                         : u"auto"_s},
+        {u"theme"_s, settings.theme},
+        {u"accent"_s, settings.accent.isValid() ? settings.accent.name() : QString()},
+        {u"paneStyle"_s,
+         settings.paneStyle == Theme::PaneStyle::Painted ? u"painted"_s : u"outline"_s},
+        {u"zoom"_s, settings.zoom},
+        {u"dateFormat"_s, settings.dateFormat},
+        {u"hiddenShown"_s, settings.hiddenShown},
+        {u"striped"_s, settings.striped},
+        {u"tabStripAlways"_s, settings.tabStripAlways},
+        {u"restoreTabs"_s, settings.restoreTabs},
+        {u"placesShown"_s, settings.placesShown},
+        {u"recentShown"_s, settings.recentShown},
+        {u"askBeforeCopy"_s, settings.askBeforeCopy},
+        {u"askBeforeTrash"_s, settings.askBeforeTrash},
+        {u"showDone"_s, settings.showDone},
+        {u"favorites"_s, favorites},
+        {u"keys"_s, keys},
+    };
+    writeObject(folder() + "/settings.json"_L1, to);
+    writeObject(folder() + "/state.json"_L1, state);
+}
+
+void Store::applyLooks() const {
+    Theme &theme = Theme::the();
+    const QSignalBlocker blocker(theme);
+    theme.setName(settings.theme);
+    theme.setAccent(settings.accent);
+    theme.setPaneStyle(settings.paneStyle);
+    theme.setZoom(settings.zoom);
+    setDateFormat(settings.dateFormat);
+    theme.blockSignals(false);
+    theme.setMode(settings.mode);
+}

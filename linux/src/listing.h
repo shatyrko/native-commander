@@ -3,18 +3,21 @@
 #include <native_commander.h>
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
 
 #include <memory>
 #include <optional>
 
-/// One folder of the core, freed with this object. See native_commander.h for the rules about
-/// threads: it may move from one thread to another, but only one thread may change it.
+/// What a pane shows, kept by the core and freed with this object: a folder, the folders opened in
+/// it and the marks. See native_commander.h for the rules about threads: it may move from one
+/// thread to another, but only one thread may change it.
 class Listing {
 public:
     struct Opened {
         std::shared_ptr<Listing> listing; ///< Null if the folder could not be read.
         QString error;
+        NcErrorCode code = NC_OK;
         double milliseconds = 0;
     };
 
@@ -23,6 +26,7 @@ public:
 
     bool sort(NcSortKey key, NcDirection direction);
     bool filter(const QString &text);
+    void showHidden(bool shown);
 
     size_t count() const { return nc_listing_count(m_handle.get()); }
     size_t total() const { return nc_listing_total(m_handle.get()); }
@@ -31,7 +35,31 @@ public:
 
     /// The texts in the row belong to this listing.
     std::optional<NcRow> row(size_t row) const;
+    std::optional<NcRow> entry(uint32_t id) const;
     std::optional<size_t> rowOfId(uint32_t id) const;
+    std::optional<uint32_t> parent(uint32_t id) const;
+    /// The path of an entry inside of the folder, and the entry for such a path.
+    QByteArray path(uint32_t id) const;
+    std::optional<uint32_t> find(const QByteArray &path) const;
+    std::optional<size_t> findStart(const QString &text, size_t fromRow) const;
+
+    /// These two and takeOver use up the other listing: nobody else may hold it.
+    bool openFolder(uint32_t id, Listing &contents);
+    bool refreshFolder(uint32_t id, Listing &contents);
+    void takeOver(Listing &old);
+    bool closeFolder(uint32_t id);
+    QList<uint32_t> openedFolders() const;
+
+    void mark(uint32_t id, bool marked);
+    void markRows(size_t first, size_t last, bool marked);
+    bool markAll(NcMarkAll how);
+    size_t markPattern(const QString &pattern, bool withFolders, bool marked);
+    size_t markSameExtension(uint32_t id, bool marked);
+    static size_t markDifferences(Listing &one, Listing &other);
+    NcMarks marks() const { return nc_listing_marks(m_handle.get()); }
+    QList<uint32_t> chosen() const;
+
+    void setSize(uint32_t id, uint64_t size);
 
 private:
     struct Free {
@@ -44,4 +72,5 @@ private:
 };
 
 QString displayName(const NcRow &row);
+QByteArray exactName(const NcRow &row);
 bool isFolderLike(const NcRow &row);

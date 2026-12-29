@@ -1,0 +1,68 @@
+#pragma once
+
+#include "theme.h"
+
+#include <QJsonObject>
+#include <QMap>
+#include <QObject>
+#include <QStringList>
+#include <QTimer>
+
+struct Favorite {
+    QByteArray path;
+    QString name; ///< Empty for the name of the folder itself.
+};
+
+/// What the person has chosen. Everything here can be changed in the window of the settings.
+struct Settings {
+    Theme::Mode mode = Theme::Mode::Auto;
+    QString theme;
+    QColor accent;
+    Theme::PaneStyle paneStyle = Theme::PaneStyle::Outline;
+    int zoom = 100;
+
+    QString dateFormat;
+    bool hiddenShown = false;
+    bool striped = true;
+    bool tabStripAlways = false;
+    bool restoreTabs = true;
+
+    bool placesShown = true;
+    bool recentShown = true;
+    QList<Favorite> favorites;
+
+    bool askBeforeCopy = true;
+    bool askBeforeTrash = true;
+    bool showDone = true;
+
+    QMap<QString, QStringList> keys;
+};
+
+/// Keeps the settings and what was open in one folder, ~/.native-commander. The variable
+/// NATIVE_COMMANDER_HOME names another one, which the tests need.
+class Store : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Store(QObject *parent = nullptr);
+    ~Store() override;
+
+    static QString folder();
+
+    Settings settings;
+    /// Panes, sizes and recent folders. It may be lost without harm.
+    QJsonObject state;
+
+    /// Writes both a moment later, so that ten changes in a row are written once.
+    void save();
+    void saveNow();
+
+    /// Copies the looks into the theme.
+    void applyLooks() const;
+
+private:
+    void load();
+
+    QTimer m_later;
+    bool m_unsaved = false;
+};
