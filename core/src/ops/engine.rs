@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use super::compare::Order;
 use super::history::{History, Way};
@@ -24,6 +25,10 @@ use super::types::{
     Relation, Request, TransferKind,
 };
 use super::volume::{SystemVolumes, Volumes};
+
+/// How long turning back waits for small jobs that are about to end. It must not be felt, also when
+/// a disk hangs.
+const ABOUT_TO_END: Duration = Duration::from_millis(250);
 
 /// What the engine needs to know about the program and the system.
 pub struct Config {
@@ -394,7 +399,29 @@ impl Engine {
         lock(&self.shared.history).label(Way::Redo)
     }
 
+    /// A new name can be seen in its folder before its job has ended. Whoever turns back at that
+    /// moment means this change and not the one before.
+    fn let_small_jobs_end(&self) {
+        let is_small = |kind| {
+            matches!(
+                kind,
+                JobKind::Rename
+                    | JobKind::MakeFolder
+                    | JobKind::MakeFile
+                    | JobKind::Undo
+                    | JobKind::Redo
+            )
+        };
+        let until = Instant::now() + ABOUT_TO_END;
+        let ends_soon =
+            |job: &Arc<Job>| is_small(job.kind) && matches!(job.state(), JobState::Running);
+        while Instant::now() < until && self.all_jobs().iter().any(ends_soon) {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn turn_back(&self, way: Way) -> Option<JobId> {
+        self.let_small_jobs_end();
         let entry = lock(&self.shared.history).take(way)?;
         let label = entry.label();
         let mut job = Job::new(

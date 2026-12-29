@@ -262,3 +262,28 @@ fn everything_at_once_and_back_again() {
     }
     world.assert_tidy();
 }
+
+/// The list of files may show a new name before the job that gave it has ended.
+#[test]
+fn an_undo_at_once_means_the_newest_change() {
+    let world = World::new();
+    let engine = world.engine();
+    for round in 0..200 {
+        let folder = world.path("a").join(round.to_string());
+        world.write(folder.join("one"), "1");
+        world.write(folder.join("two"), "2");
+        let rename = |from: &str, to: &str| {
+            let change = (folder.join(from), to.into());
+            engine.rename(vec![change]).unwrap()
+        };
+        world.done(rename("one", "first"));
+        rename("two", "second");
+        world.done(engine.undo().unwrap());
+        assert_eq!(names_in(&folder), ["first", "two"], "round {round}");
+        // Two in a row, without waiting for the first.
+        rename("two", "second");
+        engine.undo().unwrap();
+        world.done(engine.undo().unwrap());
+        assert_eq!(names_in(&folder), ["one", "two"], "round {round}");
+    }
+}
