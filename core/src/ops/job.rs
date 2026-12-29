@@ -585,6 +585,14 @@ impl Worker {
         }
     }
 
+    /// The same as [`Worker::check`] between two parts of a file.
+    pub fn check_part(&mut self) -> Result<(), Halt> {
+        if !self.shared.rest.is_zero() {
+            std::thread::sleep(self.shared.rest);
+        }
+        self.check()
+    }
+
     /// Between two small steps: goes on, waits while the job is paused, or ends the job.
     pub fn check(&mut self) -> Result<(), Halt> {
         if !self.job.is_disturbed() {

@@ -137,6 +137,8 @@ pub struct World {
     temp: Vec<TempDir>,
     engine: Option<Engine>,
     pub notes: Arc<AtomicUsize>,
+    /// How long a copy rests after each part of a file.
+    pub rest: Duration,
 }
 
 impl World {
@@ -152,6 +154,7 @@ impl World {
             temp: vec![first],
             engine: None,
             notes: Arc::default(),
+            rest: Duration::ZERO,
         };
         world.start(None);
         world
@@ -186,6 +189,7 @@ impl World {
             temp: Vec::new(),
             engine: None,
             notes: Arc::default(),
+            rest: Duration::ZERO,
         };
         world.start(None);
         world
@@ -212,6 +216,7 @@ impl World {
         let mut config = Config::new(self.path("state"), self.path("data"), move || {
             notes.fetch_add(1, Ordering::Relaxed);
         });
+        config.rest = self.rest;
         let second = self.second.clone();
         config.volumes = Arc::new(TestVolumes {
             second: second.map(|path| {
