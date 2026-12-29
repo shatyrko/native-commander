@@ -52,8 +52,8 @@ void LayoutMenu::build() {
     };
     const auto line = [&](const QString &text, Icon icon, std::function<void()> run,
                           int workspace = -1) {
-        m_items.append({QRect(inside, top, room, px(lineHeight)), text, icon, {}, workspace,
-                        std::move(run)});
+        m_items.append(
+            {QRect(inside, top, room, px(lineHeight)), text, icon, {}, workspace, std::move(run)});
         top += px(lineHeight);
     };
 
@@ -62,7 +62,11 @@ void LayoutMenu::build() {
         caption(count == 1 ? tr("One pane") : tr("%1 panes").arg(count));
         int at = inside;
         for (const Arrangement &one : Arrangement::ready(count)) {
-            m_items.append({QRect(at, top, px(tileWidth), px(tileHeight)), {}, Icon::None, one, -1,
+            m_items.append({QRect(at, top, px(tileWidth), px(tileHeight)),
+                            {},
+                            Icon::None,
+                            one,
+                            -1,
                             [this, one] { emit chosen(one); }});
             at += px(tileWidth + 6);
         }
@@ -73,7 +77,11 @@ void LayoutMenu::build() {
     const auto half = [&](const QString &text, Icon icon, bool second, std::function<void()> run) {
         const int wide = (room - px(6)) / 2;
         m_items.append({QRect(second ? inside + wide + px(6) : inside, top, wide, px(lineHeight)),
-                        text, icon, {}, -1, std::move(run)});
+                        text,
+                        icon,
+                        {},
+                        -1,
+                        std::move(run)});
         if (second)
             top += px(lineHeight);
     };
@@ -88,8 +96,9 @@ void LayoutMenu::build() {
     caption(tr("Workspaces"));
     for (qsizetype i = 0; i < m_workspaces.size(); ++i) {
         const int index = static_cast<int>(i);
-        line(m_workspaces.at(i).name, Icon::Folder, [this, index] { emit workspaceWanted(index); },
-             index);
+        line(
+            m_workspaces.at(i).name, Icon::Folder, [this, index] { emit workspaceWanted(index); },
+            index);
     }
     line(tr("Save This View…"), Icon::Plus, [this] { emit saveWanted(); });
 
@@ -306,16 +315,15 @@ void LayoutMenu::paintEvent(QPaintEvent *) {
         const QRect icon(item.where.left() + px(6), item.where.top(), px(24), item.where.height());
         if (item.workspace >= 0) {
             const int high = px(15);
-            drawArrangement(painter,
-                            QRect(icon.left() + px(1), icon.center().y() - high / 2, px(20), high),
-                            Arrangement::fromJson(m_workspaces.at(item.workspace)
-                                                      .view.value("arrangement"_L1)
-                                                      .toObject()),
-                            current ? ink : colors.icon);
-            drawIcon(painter,
-                     QRect(item.where.right() - px(32), item.where.top(), px(24),
-                           item.where.height()),
-                     Icon::Menu, pxf(14), current ? ink : colors.quiet);
+            drawArrangement(
+                painter, QRect(icon.left() + px(1), icon.center().y() - high / 2, px(20), high),
+                Arrangement::fromJson(
+                    m_workspaces.at(item.workspace).view.value("arrangement"_L1).toObject()),
+                current ? ink : colors.icon);
+            drawIcon(
+                painter,
+                QRect(item.where.right() - px(32), item.where.top(), px(24), item.where.height()),
+                Icon::Menu, pxf(14), current ? ink : colors.quiet);
         } else {
             drawIcon(painter, icon, item.icon, pxf(16), current ? ink : colors.icon);
         }

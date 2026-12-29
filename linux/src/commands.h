@@ -20,7 +20,9 @@ struct Command {
     QString fixedKey; ///< A key of the list itself, which cannot be changed; only shown.
     std::function<void()> run;
     std::function<bool()> possible; ///< Empty if it always is.
-    std::function<bool()> on;       ///< For something that can be on or off.
+    /// Why it is not possible now, where a person may wonder; may be empty.
+    std::function<QString()> reason;
+    std::function<bool()> on; ///< For something that can be on or off.
     QAction *action = nullptr;
 
     bool isPossible() const { return !possible || possible(); }
@@ -58,8 +60,12 @@ public:
 
 signals:
     void keysChanged();
+    /// A key was pressed for something that is not possible now.
+    void refused(const QString &reason);
 
 private:
+    void start(const Command &command);
+
     QWidget *m_window;
     QList<Command *> m_all;
     QMap<QString, Command *> m_byId;

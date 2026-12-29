@@ -47,6 +47,7 @@ QuickView::QuickView(QWidget *window, FileList *list)
 
     connect(m_panel, &FilePanel::closeWanted, this, &QuickView::done);
     connect(m_panel, &FilePanel::openWanted, this, &QuickView::openIt);
+    connect(m_panel, &FilePanel::unlockWanted, this, [this] { emit unlockWanted(m_path); });
     connect(m_wideButton, &IconButton::clicked, this, [this] { setWide(!m_wide); });
     connect(m_panel->view(), &FileView::changed, this, &QuickView::presented);
     window->installEventFilter(this);
@@ -97,6 +98,10 @@ void QuickView::done() {
 }
 
 void QuickView::openIt() {
+    if (m_panel->isLocked()) {
+        emit unlockWanted(m_path);
+        return;
+    }
     const QByteArray path = m_path;
     done();
     emit openWanted(path);
@@ -145,7 +150,8 @@ void QuickView::presented() {
     // The next file in the same direction is probably wanted next.
     if (m_list && shown()) {
         const QByteArray next = m_list->pathBeside(m_direction);
-        if (!next.isEmpty())
+        const QByteArray archive = m_list->listing() ? m_list->listing()->archive() : QByteArray();
+        if (!next.isEmpty() && (archive.isEmpty() || Archives::isQuick(archive)))
             m_panel->view()->readAhead(joined(m_list->folder(), next));
     }
 }
@@ -270,8 +276,8 @@ void QuickView::mousePressEvent(QMouseEvent *event) {
         done();
         return;
     }
-    m_grabbed =
-        event->button() == Qt::LeftButton && event->position().y() < card.top() + m_panel->titleHeight() && !m_wide;
+    m_grabbed = event->button() == Qt::LeftButton &&
+                event->position().y() < card.top() + m_panel->titleHeight() && !m_wide;
     m_grabbedAt = event->position().toPoint() - m_moved;
 }
 
@@ -288,7 +294,8 @@ void QuickView::mouseReleaseEvent(QMouseEvent *) {
 
 void QuickView::mouseDoubleClickEvent(QMouseEvent *event) {
     const QRect card = m_card->geometry();
-    if (card.contains(event->position().toPoint()) && event->position().y() < card.top() + m_panel->titleHeight())
+    if (card.contains(event->position().toPoint()) &&
+        event->position().y() < card.top() + m_panel->titleHeight())
         setWide(!m_wide);
 }
 

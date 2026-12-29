@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QTest>
@@ -277,6 +278,68 @@ int main(int argc, char *argv[]) {
         key(Qt::Key_Delete);
         QTest::qWait(400);
     });
+    // Archives, also a locked one.
+    const auto pack = [&](const QString &name, const QString &password) {
+        Operations::PackOrder order;
+        for (const QFileInfo &one :
+             QDir(folder).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot))
+            order.sources.append(QFile::encodeName(one.filePath()));
+        order.folder = QFile::encodeName(own.path());
+        order.name = name.toUtf8();
+        order.password = password;
+        window.operations().pack(order);
+        while (!QFile::exists(own.filePath(name)))
+            QTest::qWait(20);
+        QTest::qWait(300);
+    };
+    pack(u"Summer.zip"_s, {});
+    pack(u"Private.zip"_s, u"secret"_s);
+    store.settings.askBeforeCopy = true;
+    window.pane(0)->open(QFile::encodeName(own.path()));
+    window.pane(1)->open(QFile::encodeName(own.filePath(u"Backup"_s)));
+    wait();
+    picture(u"archive-create"_s, [&] {
+        window.list()->setCursorPath("Photos");
+        window.commands().run(u"archive.create"_s);
+    });
+    picture(u"archive-menu"_s, [&] {
+        window.list()->setCursorPath("Summer.zip");
+        const QPoint where = window.list()->mapToGlobal(QPoint(px(160), px(120)));
+        emit window.list()->menuWanted(where, true);
+    });
+    picture(u"archive-extract"_s, [&] {
+        window.commands().run(u"archive.extract"_s);
+        QTest::qWait(300);
+    });
+    picture(u"archive"_s, [&] {
+        window.pane(0)->open(QFile::encodeName(own.filePath(u"Summer.zip"_s)));
+        wait();
+        key(Qt::Key_Down);
+        window.setPreviewShown(true);
+        QTest::qWait(1000);
+    });
+    window.setPreviewShown(false);
+    picture(u"archive-grid"_s, [&] {
+        window.commands().run(u"view.grid"_s);
+        QTest::qWait(1500);
+    });
+    window.commands().run(u"view.list"_s);
+    window.pane(0)->open(QFile::encodeName(own.filePath(u"Private.zip"_s)));
+    wait();
+    key(Qt::Key_A, Qt::ControlModifier);
+    picture(u"archive-locked"_s, [&] {
+        key(Qt::Key_F5);
+        QTest::qWait(300);
+        key(Qt::Key_F5);
+        QTest::qWait(100);
+    });
+    picture(u"archive-locked-view"_s, [&] {
+        window.list()->changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
+        window.setPreviewShown(true);
+        window.list()->setCursorPath("notes.txt");
+        QTest::qWait(500);
+    });
+    window.setPreviewShown(false);
     window.pane(0)->open(QFile::encodeName(folder));
     window.pane(1)->open(QFile::encodeName(folder));
     wait();

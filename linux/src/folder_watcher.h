@@ -16,17 +16,19 @@ public:
     explicit FolderWatcher(QObject *parent = nullptr);
     ~FolderWatcher() override;
 
-    void watch(const QSet<QByteArray> &folders);
+    /// `archives` are files whose contents are shown like a folder.
+    void watch(const QSet<QByteArray> &folders, const QSet<QByteArray> &archives = {});
 
 signals:
-    void changed(const QByteArray &folder);
+    /// A folder or an archive.
+    void changed(const QByteArray &path);
 
 private:
     void read();
 
     int m_handle;
     QSocketNotifier *m_notifier = nullptr;
-    QHash<int, QByteArray> m_folders;
+    QHash<int, QByteArray> m_watched;
     QSet<QByteArray> m_changed;
     QTimer m_pause;
 };

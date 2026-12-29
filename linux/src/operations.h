@@ -17,7 +17,11 @@ public:
     using PlanId = quint64;
     using JobId = quint64;
 
-    enum class Transfer { Copy = 0, Move = 1 };
+    enum class Transfer {
+        Copy = 0,
+        Move = 1,
+        Unpack = 2, ///< The sources are archives, and what is in them is copied.
+    };
     enum class Relation {
         Identical = 0,
         SourceNewer = 1,
@@ -70,6 +74,9 @@ public:
         NotAFile = 6,
         Missing = 7,
         NoTrash = 8,
+        LeadsOut = 9, ///< A link or a path in an archive that leads out of it.
+        Locked = 10,  ///< An archive that needs a password.
+        NotAnArchive = 11,
     };
     struct Problem {
         Trouble kind = Trouble::Missing;
@@ -99,6 +106,9 @@ public:
         size_t conflicts = 0;
         /// Without an answer.
         size_t open = 0;
+
+        /// The first archive that needs a password; empty if there is none.
+        QByteArray lockedArchive() const;
     };
 
     enum class JobKind {
@@ -111,6 +121,8 @@ public:
         MakeFile = 6,
         Undo = 7,
         Redo = 8,
+        Unpack = 9,
+        Pack = 10,
     };
     enum class JobState {
         Waiting = 0,
@@ -136,7 +148,8 @@ public:
             Changed = 2,
             Taken = 3,
             NotPossible = 4,
-            Missing = 5
+            Missing = 5,
+            Locked = 6,
         };
         Kind kind = Kind::System;
         QByteArray path;
@@ -180,6 +193,19 @@ public:
         QByteArray firstName;
     };
 
+    enum class PackFormat { Zip = 0, SevenZip = 1, TarGz = 2, TarXz = 3, TarZst = 4, Tar = 5 };
+    enum class PackLevel { Fast = 0, Normal = 1, Best = 2 };
+    struct PackOrder {
+        QList<QByteArray> sources;
+        QByteArray folder;
+        QByteArray name; ///< With its ending.
+        PackFormat format = PackFormat::Zip;
+        PackLevel level = PackLevel::Normal;
+        QString password; ///< Only for a zip; empty for none.
+        /// What has the name now goes to the trash; otherwise the archive gets a free name.
+        bool replace = false;
+    };
+
     /// `dataFolder` keeps the journal, which survives a crash.
     explicit Operations(const QByteArray &dataFolder, QObject *parent = nullptr);
     ~Operations() override;
@@ -201,6 +227,8 @@ public:
     void compareContents(PlanId plan, size_t conflict);
     /// Where there is no trash, nothing can be replaced before the person has agreed to this.
     void allowReplacingForGood(PlanId plan);
+    /// Compares again, after an archive was unlocked. The answers are forgotten.
+    void lookAgain(PlanId plan);
     void drop(PlanId plan);
     /// 0 if the plan cannot start.
     JobId start(PlanId plan);
@@ -214,6 +242,9 @@ public:
     JobId makeFolder(const QByteArray &parent, const QByteArray &inside,
                      QString *problem = nullptr);
     JobId makeFile(const QByteArray &parent, const QByteArray &name, QString *problem = nullptr);
+    JobId pack(const PackOrder &order, QString *problem = nullptr);
+    /// A name for a new archive, without an ending. Asks the disk.
+    static QByteArray proposedName(const QList<QByteArray> &sources);
     JobId undo();
     JobId redo();
     const std::optional<Label> &undoLabel() const { return m_undo; }

@@ -4,7 +4,7 @@
 
 | Folder | What | Language |
 | --- | --- | --- |
-| `core/` | Folders, sorting, marks, copying, the trash, undo. Knows nothing about windows or C. | Rust |
+| `core/` | Folders, archives, sorting, marks, copying, the trash, undo. Knows nothing about windows or C. | Rust |
 | `ffi/` | The C interface of the core, a static library and two headers. | Rust, C |
 | `linux/` | The Linux window. | C++, Qt 6 Widgets |
 | `macos/` | The macOS window. | Swift, AppKit |
@@ -36,6 +36,8 @@ such as `і` or `ґ`, stand where their readers look for them, not behind `я`.
 Linux file names are bytes and need not be valid text. Each row has the exact bytes for file operations
 and a readable form for people. The path of the folder itself comes from the command line as text, so a
 folder whose own name is not valid text cannot be opened yet.
+
+An archive is listed like a folder; see [archives.md](archives.md).
 
 ## The C interface
 

@@ -337,6 +337,10 @@ void Operations::allowReplacingForGood(PlanId plan) {
     nc_plan_allow_replacing_for_good(m_engine->handle, plan, true);
 }
 
+void Operations::lookAgain(PlanId plan) {
+    nc_plan_look_again(m_engine->handle, plan);
+}
+
 void Operations::drop(PlanId plan) {
     m_engine->versions.remove(plan);
     nc_plan_discard(m_engine->handle, plan);
@@ -387,6 +391,29 @@ Operations::JobId Operations::makeFile(const QByteArray &parent, const QByteArra
     if (job == 0 && problem)
         *problem = QString::fromUtf8(error.message);
     return job;
+}
+
+Operations::JobId Operations::pack(const PackOrder &order, QString *problem) {
+    const QByteArray list = order.sources.join('\0');
+    const QByteArray password = order.password.toUtf8();
+    NcError error;
+    const JobId job =
+        nc_engine_pack(m_engine->handle, bytesOf(list), lengthOf(list), bytesOf(order.folder),
+                       lengthOf(order.folder), bytesOf(order.name), lengthOf(order.name),
+                       bytesOf(password), lengthOf(password), static_cast<uint32_t>(order.format),
+                       static_cast<uint32_t>(order.level), order.replace, &error);
+    if (job == 0 && problem)
+        *problem = QString::fromUtf8(error.message);
+    return job;
+}
+
+QByteArray Operations::proposedName(const QList<QByteArray> &sources) {
+    const QByteArray list = sources.join('\0');
+    const NcBytes name = nc_pack_proposed_name(bytesOf(list), lengthOf(list));
+    const QByteArray copy(reinterpret_cast<const char *>(name.data),
+                          static_cast<qsizetype>(name.length));
+    nc_bytes_free(name);
+    return copy;
 }
 
 Operations::JobId Operations::undo() {
@@ -467,6 +494,13 @@ bool Operations::Conflict::fits(Answer what) const {
     return false;
 }
 
+QByteArray Operations::Plan::lockedArchive() const {
+    const auto locked =
+        std::find_if(problems.cbegin(), problems.cend(),
+                     [](const Problem &problem) { return problem.kind == Trouble::Locked; });
+    return locked == problems.cend() ? QByteArray() : locked->path;
+}
+
 bool Operations::Job::isOver() const {
     return state == JobState::Done || state == JobState::DoneWithFailures ||
            state == JobState::Cancelled;
@@ -517,6 +551,10 @@ QString describe(const Operations::Job &job) {
         return (over ? tr("Created folder %1") : tr("Creating folder %1")).arg(what);
     case Kind::MakeFile:
         return (over ? tr("Created file %1") : tr("Creating file %1")).arg(what);
+    case Kind::Unpack:
+        return (over ? tr("Extracted %1") : tr("Extracting %1")).arg(what);
+    case Kind::Pack:
+        return (over ? tr("Packed %1") : tr("Packing %1")).arg(what);
     case Kind::Undo:
         return (over ? tr("Undone: %1") : tr("Undoing: %1")).arg(what);
     case Kind::Redo:

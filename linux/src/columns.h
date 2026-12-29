@@ -8,8 +8,8 @@
 
 #include <optional>
 
-/// What stands beside the list of a pane in the view "Columns": the folders above to its left, and to
-/// its right what is under the cursor, a folder or a file. The list itself stays the one of the
+/// What stands beside the list of a pane in the view "Columns": the folders above to its left, and
+/// to its right what is under the cursor, a folder or a file. The list itself stays the one of the
 /// pane, so everything works in it as ever; the others only show, and a click in one of them takes
 /// the pane there.
 class Columns : public QObject {

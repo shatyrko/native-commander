@@ -1,5 +1,6 @@
 #pragma once
 
+#include "archives.h"
 #include "arrangement.h"
 #include "commands.h"
 #include "listing.h"
@@ -29,6 +30,7 @@ class MainWindow : public QWidget {
 
 public:
     explicit MainWindow(Store &store, QWidget *parent = nullptr);
+    ~MainWindow() override;
 
     /// Shows what was open last time, or the given folders.
     void start(const QByteArray &left, const QByteArray &right);
@@ -49,8 +51,8 @@ public:
     void activate(int index);
     void setOnePane(bool one);
     const Arrangement &arrangement() const { return m_arrangement; }
-    /// Starts a new view with panes that stand like this, all in the home folder. The old view can be
-    /// brought back.
+    /// Starts a new view with panes that stand like this, all in the home folder. The old view can
+    /// be brought back.
     void startView(const Arrangement &arrangement);
     void addPane();
     void removePane(int index);
@@ -107,6 +109,14 @@ private:
     void openPath(const QByteArray &path);
     void editFile(const QByteArray &path);
     void showQuickView();
+
+    void addArchiveCommands();
+    QList<QByteArray> chosenArchives() const;
+    QByteArray folderForCopies() const;
+    void createArchive();
+    void archiveMade(const Operations::Job &job);
+    void unlock(const QByteArray &path, std::function<void()> unlocked);
+    void withFile(const QByteArray &path, std::function<void(const QByteArray &)> run);
 
     void connectOperations();
     void transfer(Operations::Transfer kind, const QList<QByteArray> &sources,
@@ -181,6 +191,10 @@ private:
     bool m_canUndo = false;
     bool m_canRedo = false;
     bool m_quitAnyway = false;
+    /// Where the cursor was when a new archive was begun.
+    QHash<Operations::JobId, std::pair<QPointer<Pane>, QByteArray>> m_packing;
+    /// A file that is being unpacked for another program; empty if there is none.
+    Archives::GoOn m_takingOut;
     /// The old and the new path of every rename that is under way.
     QHash<Operations::JobId, std::pair<QByteArray, QByteArray>> m_renames;
 };

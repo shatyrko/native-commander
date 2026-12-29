@@ -1,5 +1,6 @@
 #include "thumbnails.h"
 
+#include "archives.h"
 #include "format.h"
 #include "stopwatch.h"
 
@@ -21,7 +22,9 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <memory>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
@@ -33,6 +36,8 @@ constexpr qsizetype usualRoom = qsizetype(128) * 1024 * 1024;
 constexpr int keptSide = 512;
 /// Making them again is not worth it below this.
 constexpr double slow = 40;
+/// Bytes of a picture in an archive, which has to be unpacked before it can be read.
+constexpr quint64 mostUnpacked = quint64(64) * 1024 * 1024;
 constexpr qint64 mostOnDisk = qint64(200) * 1024 * 1024;
 
 QString endingOf(const QString &name) {
@@ -79,12 +84,23 @@ QImage readFirstPage(const QByteArray &path, int side) {
 }
 #endif
 
-QImage read(const QByteArray &path, int side) {
+QImage readFile(const QByteArray &path, int side) {
 #ifdef NC_PDF
     if (endingOf(readable(path)) == "pdf"_L1)
         return readFirstPage(path, side);
 #endif
     return readPicture(path, side);
+}
+
+QImage read(const QByteArray &path, int side) {
+    if (::access(path.constData(), F_OK) == 0 || errno != ENOTDIR)
+        return readFile(path, side);
+    const QByteArray copy = Archives::takeOutForMyself(path, mostUnpacked).file;
+    if (copy.isEmpty())
+        return {};
+    const QImage picture = readFile(copy, side);
+    QFile::remove(readable(copy));
+    return picture;
 }
 
 /// The same picture inside of the square, with corners that are a little round.
@@ -139,8 +155,8 @@ QImage make(const Thumbnails::Wish &wish, int side, const QString &folder) {
         // It was slow, so the bigger one is made at once: it will do for all sizes.
         picture = read(wish.path, keptSide);
         if (picture.width() > keptSide || picture.height() > keptSide)
-            picture = picture.scaled(keptSide, keptSide, Qt::KeepAspectRatio,
-                                     Qt::SmoothTransformation);
+            picture =
+                picture.scaled(keptSide, keptSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         keep(place, picture);
     }
     return fitted(picture, side);
@@ -267,6 +283,10 @@ void Thumbnails::goOn() {
             });
         }
     }
+}
+
+void Thumbnails::tryAgain() {
+    m_impossible.clear();
 }
 
 void Thumbnails::setFolder(const QString &folder) {

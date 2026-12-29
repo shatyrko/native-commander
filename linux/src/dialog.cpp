@@ -119,8 +119,11 @@ void Dialog::done() {
 }
 
 void Dialog::place() {
-    m_card->adjustSize();
+    // Before that it has no size of its own that would mean anything.
+    if (!isVisible())
+        return;
     m_card->setMaximumHeight(height() - px(24));
+    m_card->adjustSize();
     const QSize size = m_card->size().boundedTo({width(), height() - px(24)});
     // A little above the middle, where the eyes are.
     QPoint at((width() - size.width()) / 2, (height() - size.height()) * 2 / 5);

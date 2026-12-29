@@ -1,15 +1,37 @@
 #include "file_facts.h"
 
 #include "format.h"
+#include "listing.h"
 
 #include <QFile>
 #include <QFileInfo>
 
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 
 using namespace Qt::StringLiterals;
+
+namespace {
+
+FileFacts factsInArchive(const QByteArray &path) {
+    FileFacts facts;
+    facts.path = path;
+    facts.isPacked = true;
+    const Listing::Opened folder = Listing::open(parentOf(path));
+    const auto id = folder.listing ? folder.listing->find(nameOf(path)) : std::nullopt;
+    const auto row = id ? folder.listing->entry(*id) : std::nullopt;
+    if (!row)
+        return facts;
+    facts.exists = true;
+    facts.isFolder = isFolderLike(*row);
+    facts.size = row->has_size ? row->size : 0;
+    facts.modified = row->has_modified ? row->modified_seconds : 0;
+    return facts;
+}
+
+} // namespace
 
 FileFacts readFacts(const QByteArray &path) {
     FileFacts facts;
@@ -17,7 +39,7 @@ FileFacts readFacts(const QByteArray &path) {
     struct statx found{};
     constexpr unsigned wanted = STATX_BASIC_STATS | STATX_BTIME;
     if (::statx(AT_FDCWD, path.constData(), AT_SYMLINK_NOFOLLOW, wanted, &found) != 0)
-        return facts;
+        return errno == ENOTDIR ? factsInArchive(path) : facts;
     if (S_ISLNK(found.stx_mode)) {
         facts.leadsTo = QFile::encodeName(QFileInfo(readable(path)).symLinkTarget());
         // Of a link everything else is about what it leads to, if that is there.

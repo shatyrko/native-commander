@@ -35,10 +35,7 @@ Command &Commands::add(const QString &id, const QString &group, const QString &t
     command->action = new QAction(title, this);
     command->action->setShortcuts(command->usualKeys);
     command->action->setShortcutContext(Qt::WindowShortcut);
-    connect(command->action, &QAction::triggered, this, [command] {
-        if (command->isPossible())
-            command->run();
-    });
+    connect(command->action, &QAction::triggered, this, [this, command] { start(*command); });
     m_window->addAction(command->action);
     connect(this, &QObject::destroyed, [command] { delete command; });
     m_all.append(command);
@@ -51,9 +48,18 @@ Command *Commands::find(const QString &id) const {
 }
 
 void Commands::run(const QString &id) {
-    Command *command = find(id);
-    if (command && command->isPossible())
-        command->run();
+    if (const Command *command = find(id))
+        start(*command);
+}
+
+void Commands::start(const Command &command) {
+    if (command.isPossible()) {
+        command.run();
+        return;
+    }
+    const QString reason = command.reason ? command.reason() : QString();
+    if (!reason.isEmpty())
+        emit refused(reason);
 }
 
 Command *Commands::ownerOf(const QKeySequence &keys) const {

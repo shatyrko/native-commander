@@ -44,7 +44,8 @@ FilePanel::FilePanel(QWidget *parent)
     all->addWidget(m_view, 1);
     all->addLayout(bottom);
 
-    connect(m_open, &Button::clicked, this, &FilePanel::openWanted);
+    connect(m_open, &Button::clicked, this,
+            [this] { isLocked() ? emit unlockWanted() : emit openWanted(); });
     connect(m_close, &IconButton::clicked, this, &FilePanel::closeWanted);
     connect(m_smaller, &IconButton::clicked, this, [this] { m_view->zoom(-1); });
     connect(m_larger, &IconButton::clicked, this, [this] { m_view->zoom(1); });
@@ -84,7 +85,12 @@ int FilePanel::titleHeight() const {
     return px(52);
 }
 
+bool FilePanel::isLocked() const {
+    return m_view->shown() && m_view->shown()->isLocked;
+}
+
 void FilePanel::updateAll() {
+    m_open->setText(isLocked() ? tr("Enter Password…") : tr("Open"));
     m_views->setVisible(m_view->hasSource());
     m_smaller->setVisible(m_view->canZoom());
     m_larger->setVisible(m_view->canZoom());
@@ -100,9 +106,9 @@ void FilePanel::updateTitle() {
 }
 
 void FilePanel::updateFacts() {
-    m_facts->setText(QFontMetrics(m_facts->font())
-                         .elidedText(m_view->facts().join(u"   ·   "_s), Qt::ElideRight,
-                                     m_facts->width()));
+    m_facts->setText(
+        QFontMetrics(m_facts->font())
+            .elidedText(m_view->facts().join(u"   ·   "_s), Qt::ElideRight, m_facts->width()));
 }
 
 void FilePanel::resizeEvent(QResizeEvent *) {

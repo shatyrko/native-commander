@@ -57,6 +57,8 @@ signals:
     void folderWanted(const QByteArray &folder, const QByteArray &file);
     /// The disk has no trash: ask whether these may be deleted for good.
     void removeWanted(const QList<QByteArray> &paths);
+    /// This archive, or the file in it, needs a password before the job can be tried again.
+    void unlockWanted(quint64 job, const QByteArray &path);
 
 protected:
     void paintEvent(QPaintEvent *event) override;

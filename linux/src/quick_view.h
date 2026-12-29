@@ -21,10 +21,12 @@ public:
     void done();
 
     const Preview *shown() const { return m_panel->view()->shown(); }
+    FilePanel *panel() const { return m_panel; }
 
 signals:
     void openWanted(const QByteArray &path);
     void editWanted(const QByteArray &path);
+    void unlockWanted(const QByteArray &path);
     void closed();
 
 protected:

@@ -77,6 +77,7 @@ public:
     void contentsChanged(const QByteArray &cursor);
     /// Shows a text instead of files: while reading, or why the folder cannot be shown.
     void setMessage(const QString &text);
+    const QString &message() const { return m_message; }
 
     Listing *listing() const { return m_listing.get(); }
     const std::shared_ptr<Listing> &sharedListing() const { return m_listing; }
@@ -274,6 +275,7 @@ private:
     void markToAnchor(int line);
     void startDrag();
     QByteArray dropFolderAt(const QPoint &position, int *line) const;
+    bool canChange(const QByteArray &folder) const;
     Qt::DropAction dropActionFor(const QDropEvent *event, const QByteArray &target) const;
     void finishRename(bool accept, int go = 0, bool leaving = false);
     void placeRename();

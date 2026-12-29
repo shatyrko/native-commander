@@ -178,14 +178,14 @@ void FileList::drawTile(QPainter &painter, int line) {
 
     const Texts &texts = textsOf(*row);
     const bool folder = isFolderLike(*row);
-    if (row->hidden || (!m_cut.isEmpty() &&
-                        m_cut.contains(joined(m_folder, m_listing->path(row->id)))))
+    if (row->hidden ||
+        (!m_cut.isEmpty() && m_cut.contains(joined(m_folder, m_listing->path(row->id)))))
         painter.setOpacity(cursor ? 0.82 : 0.58);
     if (folder)
         drawIcon(painter, picture, Icon::Folder, iconSide, folderColor);
     else if (!drawPicture(painter, picture, *row, texts))
-        drawIcon(painter, picture, row->kind == NC_KIND_SYMLINK ? Icon::Link : texts.icon,
-                 iconSide, colors.second);
+        drawIcon(painter, picture, row->kind == NC_KIND_SYMLINK ? Icon::Link : texts.icon, iconSide,
+                 colors.second);
 
     if (const auto growing = row->depth == 0 && !m_growing.isEmpty()
                                  ? m_growing.constFind(m_listing->path(row->id))
@@ -235,8 +235,7 @@ void FileList::drawExpectedTile(QPainter &painter, int index, const QRect &tile)
     const QRect picture = tilePicture(tile);
     painter.setOpacity(0.5);
     drawIcon(painter, picture, file.folder ? Icon::Folder : iconForName(readable(file.name)),
-             iconSideFor(picture),
-             file.folder ? colors.accent : colors.second);
+             iconSideFor(picture), file.folder ? colors.accent : colors.second);
     Texts texts;
     breakName(texts, readable(file.name), file.folder ? m_folderFont : m_font);
     drawTileName(painter, tile,
@@ -347,8 +346,7 @@ void FileList::startBand(const QPoint &position, bool add) {
 /// Marks what the frame touches, and nothing else but what was marked before it.
 void FileList::updateBand() {
     const int scroll = verticalScrollBar()->value();
-    const QRect band =
-        QRect(m_bandFrom - QPoint(0, scroll), m_bandTo).normalized();
+    const QRect band = QRect(m_bandFrom - QPoint(0, scroll), m_bandTo).normalized();
     const int parent = hasParentLine() ? 1 : 0;
     m_listing->markAll(NC_UNMARK_ALL);
     for (const uint32_t id : std::as_const(m_bandBase))

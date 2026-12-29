@@ -10,7 +10,8 @@ struct FilesOnClipboard {
     bool cut = false;
 };
 
-void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut);
+/// `packed`: they are in an archive, where only this program finds them.
+void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed = false);
 FilesOnClipboard filesOnClipboard();
 /// Quick: does not read the paths.
 bool hasFilesOnClipboard();

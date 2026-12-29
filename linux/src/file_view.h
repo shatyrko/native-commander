@@ -64,6 +64,7 @@ private:
 
     void read(const QByteArray &path, bool whole, std::function<void(Loaded)> done);
     void readNow();
+    void stopReading();
     void checkAgain(const Loaded &kept);
     void present(const Loaded &preview);
     void presentText();
@@ -73,6 +74,8 @@ private:
     void applyLooks();
 
     int m_request = 0;
+    /// What is read now goes on as long as this is true.
+    Archives::GoOn m_goOn;
     QTimer m_slow;
     QByteArray m_path;
     Loaded m_shown;

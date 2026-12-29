@@ -14,6 +14,8 @@ The first version is nearly done on both systems and has not been released yet.
   asked about all at once and before the start. `F5` again starts.
 - **The progress is honest**: it counts what has reached the disk. Jobs can be paused, wait for a busy disk,
   and try again only what did not work.
+- **Archives open like folders**: ZIP, 7z, RAR, TAR and many others. `F5` copies out of them, `Alt+F9`
+  extracts, `Alt+F5` makes a new one, also with a password. On Linux; the Mac follows.
 - **Undo** for copying, moving, renaming and the trash.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
@@ -38,7 +40,8 @@ Settings, tabs and the journal of the operations are in `~/.native-commander`.
 
 The windows hold no list of files. They ask the core for each row they draw.
 [docs/architecture.md](docs/architecture.md) explains the rules of the interface,
-[docs/operations.md](docs/operations.md) how files are copied, moved and thrown away.
+[docs/operations.md](docs/operations.md) how files are copied, moved and thrown away, and
+[docs/archives.md](docs/archives.md) what may come out of an archive.
 
 ## macOS
 
@@ -60,8 +63,8 @@ access to folders like Documents after every build.
 
 ## Linux
 
-Needs Qt 6.8, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all of them. With the
-PDF module of Qt, Quick View also shows PDF files.
+Needs Qt 6.8, libarchive, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all of them.
+With the PDF module of Qt, Quick View also shows PDF files.
 
 ```
 linux/test.sh                                      # build, test, measure, print the results, clean up

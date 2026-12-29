@@ -111,6 +111,10 @@ void Store::load() {
     settings.askBeforeCopy = flag("askBeforeCopy", usual.askBeforeCopy);
     settings.askBeforeTrash = flag("askBeforeTrash", usual.askBeforeTrash);
     settings.showDone = flag("showDone", usual.showDone);
+    settings.archivesOpened = flag("archivesOpened", usual.archivesOpened);
+    settings.packFormat = from.value("packFormat"_L1).toInt(usual.packFormat);
+    settings.packLevel = from.value("packLevel"_L1).toInt(usual.packLevel);
+    settings.packToOther = flag("packToOther", usual.packToOther);
     settings.editor = from.value("editor"_L1).toString();
     if (from.contains("favorites"_L1)) {
         for (const QJsonValue &value : from.value("favorites"_L1).toArray()) {
@@ -151,8 +155,7 @@ void Store::saveNow() {
             QJsonObject{{u"path"_s, encoded(favorite.path)}, {u"name"_s, favorite.name}});
     QJsonArray workspaces;
     for (const Workspace &workspace : std::as_const(settings.workspaces))
-        workspaces.append(
-            QJsonObject{{u"name"_s, workspace.name}, {u"view"_s, workspace.view}});
+        workspaces.append(QJsonObject{{u"name"_s, workspace.name}, {u"view"_s, workspace.view}});
     QJsonObject keys;
     for (auto it = settings.keys.cbegin(); it != settings.keys.cend(); ++it)
         keys.insert(it.key(), QJsonArray::fromStringList(it.value()));
@@ -177,6 +180,10 @@ void Store::saveNow() {
         {u"askBeforeCopy"_s, settings.askBeforeCopy},
         {u"askBeforeTrash"_s, settings.askBeforeTrash},
         {u"showDone"_s, settings.showDone},
+        {u"archivesOpened"_s, settings.archivesOpened},
+        {u"packFormat"_s, settings.packFormat},
+        {u"packLevel"_s, settings.packLevel},
+        {u"packToOther"_s, settings.packToOther},
         {u"editor"_s, settings.editor},
         {u"favorites"_s, favorites},
         {u"workspaces"_s, workspaces},

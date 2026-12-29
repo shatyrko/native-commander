@@ -203,12 +203,13 @@ void MainWindow::addNavigationCommands() {
         .add(u"go.up"_s, go, tr("Parent Folder"), Icon::ArrowUp, u"Backspace Ctrl+PgUp Alt+Up"_s,
              [this] { active()->goUp(); })
         .possible = [this] { return active()->folder().size() > 1; };
-    m_commands.add(u"go.inside"_s, go, tr("Open Folder"), Icon::FolderOpen, u"Ctrl+PgDown"_s,
+    m_commands.add(u"go.inside"_s, go, tr("Open as Folder"), Icon::FolderOpen, u"Ctrl+PgDown"_s,
                    [this] {
-                       // Never starts a file.
+                       // Never starts a file. Many of them are archives, also documents and
+                       // programs.
                        const auto id = list()->cursor();
                        const auto row = id ? list()->listing()->entry(*id) : std::nullopt;
-                       if (row && isFolderLike(*row))
+                       if (row && (isFolderLike(*row) || active()->archive().isEmpty()))
                            active()->open(joined(active()->folder(), list()->listing()->path(*id)));
                    });
     m_commands.add(u"go.root"_s, go, tr("File System Root"), Icon::Disk, u"Ctrl+\\"_s,
@@ -228,6 +229,14 @@ void MainWindow::addNavigationCommands() {
                    });
     m_commands.add(u"go.searchText"_s, go, tr("Search Text in Files…"), Icon::Text,
                    u"Ctrl+Shift+F"_s, [this] { active()->startSearch(true); });
+    for (const QString &id : {u"go.search"_s, u"go.searchText"_s}) {
+        Command *search = m_commands.find(id);
+        search->possible = [this] { return active()->archive().isEmpty(); };
+        search->reason = [this] {
+            return active()->archive().isEmpty() ? QString()
+                                                 : tr("Search does not look inside archives yet");
+        };
+    }
     m_commands
         .add(u"go.reveal"_s, go, tr("Show in Its Folder"), Icon::Go, u"Ctrl+Shift+O"_s,
              [this] { active()->reveal(joined(active()->folder(), list()->cursorPath())); })
@@ -388,8 +397,8 @@ void MainWindow::addViewCommands() {
         m_commands.add(id, view, title, Icon::None, keys, [sort, column] { sort(column); }).on =
             [this, column] { return list()->sortColumn() == column; };
     };
-    const auto addView = [&](const QString &id, const QString &title, Icon icon, const QString &keys,
-                             FileList::View wanted) {
+    const auto addView = [&](const QString &id, const QString &title, Icon icon,
+                             const QString &keys, FileList::View wanted) {
         m_commands
             .add(id, view, title, icon, keys,
                  [this, wanted] {
@@ -433,8 +442,8 @@ void MainWindow::addViewCommands() {
         .possible = several;
     for (int index = 0; index < Arrangement::most; ++index) {
         const int number = index + 1;
-        const QString keys = u"Alt+%1"_s.arg(number) + (index < 2 ? u" Alt+F%1"_s.arg(number)
-                                                                 : QString());
+        const QString keys =
+            u"Alt+%1"_s.arg(number) + (index < 2 ? u" Alt+F%1"_s.arg(number) : QString());
         m_commands
             .add(u"pane.%1"_s.arg(number), panes, tr("Pane %1").arg(number), Icon::OnePane, keys,
                  [this, index] { activate(index); })
@@ -450,7 +459,8 @@ void MainWindow::addViewCommands() {
              })
         .possible = several;
     m_commands
-        .add(u"pane.destination"_s, panes, tr("Next Destination"), Icon::Download, u"Ctrl+Shift+D"_s,
+        .add(u"pane.destination"_s, panes, tr("Next Destination"), Icon::Download,
+             u"Ctrl+Shift+D"_s,
              [this] {
                  int next = (m_destination + 1) % paneCount();
                  setDestination(next == m_active ? (next + 1) % paneCount() : next);
@@ -679,14 +689,15 @@ void MainWindow::walkInStep(const Pane *leader, const QByteArray &from, const QB
             folder = parentOf(folder);
         if (!down.isEmpty())
             folder = joined(folder, down);
-        if (folder != pane->folder() && QFileInfo(readable(folder)).isDir())
+        const bool packed = Archives::contains(pane->archive(), folder);
+        if (folder != pane->folder() && (packed || QFileInfo(readable(folder)).isDir()))
             pane->open(folder);
     }
 }
 
 void MainWindow::showLayouts() {
-    auto *menu = new LayoutMenu(this, m_arrangement, m_store.settings.workspaces,
-                                !m_viewBefore.isEmpty());
+    auto *menu =
+        new LayoutMenu(this, m_arrangement, m_store.settings.workspaces, !m_viewBefore.isEmpty());
     const auto command = [this](const QString &id) { return [this, id] { m_commands.run(id); }; };
     connect(menu, &LayoutMenu::chosen, this, &MainWindow::startView);
     connect(menu, &LayoutMenu::addWanted, this, command(u"pane.add"_s));
@@ -755,6 +766,7 @@ void MainWindow::applySettings() {
         pane->list()->setPictures(m_store.settings.pictures);
         pane->looksChanged();
         pane->setTabStripAlways(m_store.settings.tabStripAlways);
+        pane->setArchivesOpened(m_store.settings.archivesOpened);
     }
     m_places->rebuild();
     place();
@@ -823,9 +835,10 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 }
 
 void MainWindow::openFile(const QByteArray &path) {
-    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(readable(path)))) {
-        showProblem(this, tr("No application can open this file"), readable(nameOf(path)));
-    }
+    withFile(path, [this](const QByteArray &file) {
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(readable(file))))
+            showProblem(this, tr("No application can open this file"), readable(nameOf(file)));
+    });
 }
 
 void MainWindow::showQuickView() {
@@ -834,12 +847,23 @@ void MainWindow::showQuickView() {
     auto *view = new QuickView(this, list());
     connect(view, &QuickView::openWanted, this, &MainWindow::openPath);
     connect(view, &QuickView::editWanted, this, &MainWindow::editFile);
+    connect(view, &QuickView::unlockWanted, this, [this, view](const QByteArray &path) {
+        unlock(path, [view = QPointer(view), path] {
+            if (view)
+                view->panel()->view()->showFile(path);
+        });
+    });
     view->open();
 }
 
 /// A folder opens in the pane, a file in its program.
 void MainWindow::openPath(const QByteArray &path) {
-    if (QFileInfo(readable(path)).isDir())
+    const auto row = list()->listing() && list()->cursor()
+                         ? list()->listing()->entry(*list()->cursor())
+                         : std::nullopt;
+    if (row && path == joined(active()->folder(), list()->cursorPath()))
+        emit list() -> activated(row->id);
+    else if (QFileInfo(readable(path)).isDir())
         active()->open(path);
     else
         openFile(path);
@@ -853,9 +877,15 @@ void MainWindow::editFile(const QByteArray &path) {
         return;
     }
     const QString program = command.takeFirst();
-    if (!QProcess::startDetached(program, command << readable(path), readable(parentOf(path))))
-        showProblem(this, tr("The editor could not be started"),
-                    tr("%1 was not found. You can choose an editor in Settings.").arg(program));
+    const bool packed = Archives::contains(active()->archive(), path);
+    withFile(path, [=, this](const QByteArray &file) {
+        if (!QProcess::startDetached(program, command + QStringList{readable(file)},
+                                     readable(parentOf(file))))
+            showProblem(this, tr("The editor could not be started"),
+                        tr("%1 was not found. You can choose an editor in Settings.").arg(program));
+        else if (packed)
+            m_notice->show(tr("This is a copy. Changes do not go back into the archive"));
+    });
 }
 
 void MainWindow::copyText(const QString &text) {
@@ -1086,7 +1116,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         note = row && row->has_size ? formatSize(row->size) : QString();
     }
     auto *menu = new Menu(this, header, note);
-    const auto add = [&](std::initializer_list<const char *> ids) {
+    const auto addAll = [&](const QList<const char *> &ids) {
         bool any = false;
         for (const char *id : ids) {
             QAction *action = menu->addCommand(m_commands.find(QLatin1StringView(id)));
@@ -1097,17 +1127,34 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         if (any)
             menu->addSeparator();
     };
+    const auto add = [&](std::initializer_list<const char *> ids) { addAll(ids); };
     if (onEntry) {
-        if (marks.count <= 1)
-            add({"go.open", "go.reveal", "file.view", "file.edit", "tab.newFromFolder",
-                 "go.inOther"});
+        const auto row = files->cursor() ? files->listing()->entry(*files->cursor()) : std::nullopt;
+        if (marks.count <= 1) {
+            QList<const char *> ids{"go.open"};
+            if (row && !isFolderLike(*row) && active()->archive().isEmpty()) {
+                // An archive can be opened in two ways.
+                if (Archives::mayBeArchive(displayName(*row)) ||
+                    (Archives::isName(exactName(*row)) && !m_store.settings.archivesOpened))
+                    ids << "go.inside";
+                else if (Archives::isName(exactName(*row)))
+                    ids << "file.openOutside";
+            }
+            addAll(ids << "go.reveal" << "file.view" << "file.edit" << "tab.newFromFolder"
+                       << "go.inOther");
+        }
         add({"edit.copy", "edit.cut", "edit.paste"});
         add({"file.copy", "file.move", "file.copyHere"});
+        add({"archive.extractHere", "archive.extract", "archive.create"});
         if (marks.count > 1)
             add({"edit.copyName", "edit.copyPath"});
         else
             add({"file.rename", "edit.copyName", "edit.copyPath"});
-        add({"mark.all", "mark.opposite", "mark.extension", "mark.none"});
+        Menu *select = menu->addSubmenu(tr("Select"), Icon::CheckCircle);
+        for (const QString &id :
+             {u"mark.all"_s, u"mark.opposite"_s, u"mark.extension"_s, u"mark.none"_s})
+            select->addCommand(m_commands.find(id));
+        menu->addSeparator();
         add({"file.trash"});
     } else {
         add({"file.newFolder", "file.newFile"});

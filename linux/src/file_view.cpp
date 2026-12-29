@@ -36,11 +36,12 @@ constexpr qsizetype mostColoured = 400'000;
 class Page : public QTextBrowser {
 public:
     using QTextBrowser::QTextBrowser;
-    QByteArray folder;
+    QByteArray folder; ///< Empty for a page in an archive: unpacking here would hold up the window.
 
 protected:
     QVariant loadResource(int type, const QUrl &name) override {
-        if (type != QTextDocument::ImageResource || !(name.isRelative() || name.isLocalFile()))
+        if (type != QTextDocument::ImageResource || folder.isEmpty() ||
+            !(name.isRelative() || name.isLocalFile()))
             return {};
         const QString path = name.isLocalFile() ? name.toLocalFile()
                                                 : QUrl::fromPercentEncoding(name.path().toUtf8());
@@ -118,7 +119,16 @@ FileView::FileView(QWidget *parent)
     });
 }
 
-FileView::~FileView() = default;
+FileView::~FileView() {
+    stopReading();
+}
+
+/// Only an archive makes this worthwhile; everything else is read in a moment.
+void FileView::stopReading() {
+    if (m_goOn)
+        *m_goOn = false;
+    m_goOn = std::make_shared<std::atomic<bool>>(true);
+}
 
 void FileView::applyLooks() {
     const Colors &colors = Theme::the().colors();
@@ -145,6 +155,7 @@ void FileView::applyLooks() {
 // ---- Reading ----
 
 void FileView::showFile(const QByteArray &path) {
+    stopReading();
     m_path = path;
     ++m_request;
     for (const Loaded &kept : std::as_const(m_kept)) {
@@ -184,6 +195,7 @@ void FileView::checkAgain(const Loaded &kept) {
 }
 
 void FileView::showNothing(const QString &text) {
+    stopReading();
     ++m_request;
     m_slow.stop();
     m_path.clear();
@@ -196,15 +208,19 @@ void FileView::showNothing(const QString &text) {
 void FileView::read(const QByteArray &path, bool whole, std::function<void(Loaded)> done) {
     auto promise = std::make_shared<QPromise<Loaded>>();
     promise->future().then(this, [this, done = std::move(done)](const Loaded &preview) {
+        if (preview->isGivenUp)
+            return;
         m_kept.removeIf([&](const Loaded &kept) { return kept->path == preview->path; });
-        m_kept.append(preview);
+        // A password may come at any time.
+        if (!preview->isLocked)
+            m_kept.append(preview);
         if (m_kept.size() > mostKept)
             m_kept.removeFirst();
         done(preview);
     });
-    QThreadPool::globalInstance()->start([promise, path, whole] {
+    QThreadPool::globalInstance()->start([promise, path, whole, goOn = m_goOn] {
         promise->start();
-        promise->addResult(std::make_shared<const Preview>(loadPreview(path, whole)));
+        promise->addResult(std::make_shared<const Preview>(loadPreview(path, whole, goOn)));
         promise->finish();
     });
 }
@@ -261,7 +277,8 @@ void FileView::presentText() {
     const Preview &preview = *m_shown;
     if (preview.kind == Preview::Kind::Markdown && !m_asSource) {
         m_page->clear();
-        static_cast<Page *>(m_page)->folder = parentOf(preview.path);
+        static_cast<Page *>(m_page)->folder =
+            preview.archive.isEmpty() ? parentOf(preview.path) : QByteArray();
         m_page->document()->setMarkdown(preview.text);
         styleMarkdown();
         showOnly(m_page);
@@ -350,7 +367,7 @@ void FileView::styleMarkdown() {
 void FileView::presentPdf() {
 #ifdef NC_PDF
     m_document->close();
-    const QPdfDocument::Error error = m_document->load(readable(m_shown->path));
+    const QPdfDocument::Error error = m_document->load(readable(m_shown->file));
     if (error == QPdfDocument::Error::None) {
         m_pages->setZoomMode(QPdfView::ZoomMode::FitToWidth);
         showOnly(m_pages);

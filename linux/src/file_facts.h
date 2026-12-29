@@ -8,7 +8,8 @@ struct FileFacts {
     QByteArray path;
     bool exists = false;
     bool isFolder = false;
-    QByteArray leadsTo; ///< Where a link goes; empty if it is none.
+    bool isPacked = false; ///< In an archive, which knows less about it.
+    QByteArray leadsTo;    ///< Where a link goes; empty if it is none.
     quint64 size = 0;
     /// Seconds since 1970, 0 if the disk does not say.
     qint64 created = 0;

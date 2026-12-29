@@ -76,8 +76,8 @@ void FileHeader::paintEvent(QPaintEvent *) {
         painter.setPen(sorted || hovered ? colors.text : colors.second);
         const QString title = titleOf(place.column);
         const int arrow = sorted ? px(16) : 0;
-        const bool right = !m_list->isGrid() &&
-                           (place.column == Column::Size || place.column == Column::Modified);
+        const bool right =
+            !m_list->isGrid() && (place.column == Column::Size || place.column == Column::Modified);
         const int width = metrics.horizontalAdvance(title) + arrow;
         const int left = right ? place.left + place.width - width : place.left;
         painter.drawText(QRect(left, 0, width, height()), Qt::AlignVCenter | Qt::AlignLeft, title);
@@ -97,8 +97,8 @@ void FileHeader::paintEvent(QPaintEvent *) {
         painter.drawRoundedRect(QRectF(where.left(), middle - pxf(2), where.width(), pxf(4)),
                                 pxf(2), pxf(2));
         painter.setBrush(colors.accent);
-        painter.drawRoundedRect(
-            QRectF(where.left(), middle - pxf(2), at - where.left(), pxf(4)), pxf(2), pxf(2));
+        painter.drawRoundedRect(QRectF(where.left(), middle - pxf(2), at - where.left(), pxf(4)),
+                                pxf(2), pxf(2));
         painter.drawEllipse(QPointF(at, middle), pxf(6), pxf(6));
     }
     painter.fillRect(QRect(0, height() - 1, width(), 1), colors.tint(0.08));

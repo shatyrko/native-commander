@@ -49,6 +49,8 @@ the end and then stand still. On Linux that is asked for each part of a file.
 **The move** within a file system is a renaming. Between two it is a copy, and then the sources are
 removed in groups, each after the disk has confirmed the copies.
 
+**Archives.** Files that come out of one are copied by the same rules, see [archives.md](archives.md).
+
 ## The trash
 
 Linux: the [specification of freedesktop.org](https://specifications.freedesktop.org/trash-spec/latest/)
@@ -65,7 +67,7 @@ trash, for example most network folders, is recognised before the start.
 
 | Done | Undone by |
 | --- | --- |
-| Copied | Moving the copies to the trash, if nobody has changed them |
+| Copied, extracted, packed | Moving the copies to the trash, if nobody has changed them |
 | Moved, renamed | Moving back |
 | Replaced | Moving back or to the trash as above, then bringing the old one back |
 | Moved to the trash | Bringing it back |

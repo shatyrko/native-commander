@@ -1,7 +1,7 @@
 #include "window_fixture.h"
 
-#include <QImage>
 #include <QDirIterator>
+#include <QImage>
 #include <QLineEdit>
 #include <QPainter>
 
@@ -29,7 +29,8 @@ private:
         return current();
     }
     QSize cell() const {
-        const int across = list()->linesOnScreen() / qMax(1, list()->viewport()->height() / rowOf());
+        const int across =
+            list()->linesOnScreen() / qMax(1, list()->viewport()->height() / rowOf());
         return {(list()->viewport()->width() - px(16)) / across, rowOf()};
     }
     int rowOf() const { return px(list()->tileSide() + 66); }
@@ -54,7 +55,8 @@ private slots:
     void cleanup() { end(); }
 
     void arrowsWalkOverTiles() {
-        const int across = list()->linesOnScreen() / qMax(1, list()->viewport()->height() / rowOf());
+        const int across =
+            list()->linesOnScreen() / qMax(1, list()->viewport()->height() / rowOf());
         QVERIFY(across >= 2);
         list()->setCursorPath("folder");
         key(Qt::Key_Right);
@@ -89,7 +91,8 @@ private slots:
     void theMouseFindsTheTile() {
         QCOMPARE(clicked(middle(1, 0)), u"folder"_s);
         // The corner marks, like the icon in the list.
-        const QPoint corner(middle(1, 0) - QPoint(px(list()->tileSide() / 2), px(list()->tileSide() / 2)));
+        const QPoint corner(middle(1, 0) -
+                            QPoint(px(list()->tileSide() / 2), px(list()->tileSide() / 2)));
         QTest::mouseClick(list()->viewport(), Qt::LeftButton, {}, corner);
         QCOMPARE(marked(), 1);
         QTest::mouseDClick(list()->viewport(), Qt::LeftButton, {}, middle(1, 0));
@@ -129,7 +132,8 @@ private slots:
         QTRY_VERIFY([&] {
             const QImage image = list()->viewport()->grab().toImage();
             for (int y = 0; y < image.height(); ++y)
-                if (image.pixelColor(px(40), y).red() > 200 && image.pixelColor(px(40), y).green() < 60)
+                if (image.pixelColor(px(40), y).red() > 200 &&
+                    image.pixelColor(px(40), y).green() < 60)
                     return true;
             return false;
         }());
@@ -160,7 +164,8 @@ private slots:
         run("go.refresh");
         QTRY_COMPARE(list()->listing()->count(), 91);
         list()->setScrollPosition(rowOf() * 2);
-        const int across = list()->linesOnScreen() / qMax(1, list()->viewport()->height() / rowOf());
+        const int across =
+            list()->linesOnScreen() / qMax(1, list()->viewport()->height() / rowOf());
         const int first = 2 * across;
         for (int i = 0; i < 6; ++i)
             run("view.smallerPictures");
@@ -214,7 +219,8 @@ private slots:
         QVERIFY(list()->isRenaming());
         auto *field = list()->viewport()->findChild<QLineEdit *>();
         QVERIFY(field && field->hasFocus());
-        QVERIFY(field->geometry().contains(middle(2, 0) + QPoint(0, px(list()->tileSide() / 2 + 14))));
+        QVERIFY(
+            field->geometry().contains(middle(2, 0) + QPoint(0, px(list()->tileSide() / 2 + 14))));
         field->setText(u"new.txt"_s);
         key(Qt::Key_Return);
         QTRY_VERIFY(QFile::exists(at(u"new.txt"_s)));

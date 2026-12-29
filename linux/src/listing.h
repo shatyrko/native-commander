@@ -42,6 +42,9 @@ public:
     size_t total() const { return nc_listing_total(m_handle.get()); }
     size_t totalFolders() const { return nc_listing_total_folders(m_handle.get()); }
     bool isComplete() const { return nc_listing_is_complete(m_handle.get()); }
+    /// The archive in which the folder is, or which is shown as a folder; empty for all others.
+    /// Nothing can be changed in there.
+    const QByteArray &archive() const { return m_archive; }
 
     /// The texts in the row belong to this listing.
     std::optional<NcRow> row(size_t row) const;
@@ -80,6 +83,7 @@ private:
     explicit Listing(NcListing *handle) : m_handle(handle) {}
 
     std::unique_ptr<NcListing, Free> m_handle;
+    QByteArray m_archive;
 };
 
 QString displayName(const NcRow &row);

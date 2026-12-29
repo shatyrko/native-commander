@@ -1,5 +1,6 @@
 #include "copy_dialog.h"
 
+#include "archive_dialogs.h"
 #include "conflicts_dialog.h"
 #include "format.h"
 #include "theme.h"
@@ -102,6 +103,15 @@ QString problemText(const Operations::Plan &plan) {
         case Operations::Trouble::NoTrash:
             lines << text("This disk has no trash: replaced files are deleted permanently.");
             break;
+        case Operations::Trouble::LeadsOut:
+            lines << text("%1 leads out of the archive and will be skipped.").arg(who);
+            break;
+        case Operations::Trouble::Locked:
+            lines << text("%1 is protected by a password.").arg(who);
+            break;
+        case Operations::Trouble::NotAnArchive:
+            lines << text("%1 is no archive that can be read, and will be skipped.").arg(who);
+            break;
         }
     }
     return lines.join(u'\n');
@@ -113,6 +123,21 @@ void giveUsualAnswers(Operations &operations, Operations::PlanId plan, Operation
     if (kind == Operations::Transfer::Copy)
         operations.answerAll(plan, Relation::SameItem, Answer::KeepBoth);
 }
+
+namespace {
+
+QString verbOf(Operations::Transfer kind) {
+    switch (kind) {
+    case Operations::Transfer::Move:
+        return CopyDialog::tr("Move");
+    case Operations::Transfer::Unpack:
+        return CopyDialog::tr("Extract");
+    default:
+        return CopyDialog::tr("Copy");
+    }
+}
+
+} // namespace
 
 // ---- CopyDialog ----
 
@@ -135,7 +160,7 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
         body()->addLayout(line);
     };
     row(tr("To"), m_to);
-    if (m_sources.size() == 1) {
+    if (m_sources.size() == 1 && kind != Operations::Transfer::Unpack) {
         const QString name = readable(nameOf(m_sources.constFirst()));
         m_name = new TextField(name);
         row(tr("Name"), m_name);
@@ -155,9 +180,11 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
     addBesideButtons(always);
 
     addButton(tr("Cancel"), Button::Kind::Usual, [this] { done(); });
-    const bool copy = kind == Operations::Transfer::Copy;
-    m_go = addButton(copy ? tr("Copy") : tr("Move"), Button::Kind::Main, [this] { go(); });
-    setExtraKey(copy ? Qt::Key_F5 : Qt::Key_F6, [this] { go(); });
+    m_go = addButton(verbOf(kind), Button::Kind::Main, [this] { go(); });
+    setExtraKey(kind == Operations::Transfer::Copy   ? Qt::Key_F5
+                : kind == Operations::Transfer::Move ? Qt::Key_F6
+                                                     : Qt::Key_F9,
+                [this] { go(); });
     setExtraKey(Qt::Key_F2, [this] {
         // The name, then all of it, then the extension.
         if (!m_name)
@@ -215,14 +242,14 @@ void CopyDialog::openHere() {
 }
 
 QString CopyDialog::title() const {
-    const bool copy = m_kind == Operations::Transfer::Copy;
+    const QString verb = verbOf(m_kind);
     if (m_sources.size() == 1) {
         const QString name =
             QFontMetrics(uiFont(16, Weight::Bold))
                 .elidedText(readable(nameOf(m_sources.constFirst())), Qt::ElideMiddle, px(360));
-        return (copy ? tr("Copy “%1”") : tr("Move “%1”")).arg(name);
+        return tr("%1 “%2”").arg(verb, name);
     }
-    return (copy ? tr("Copy %1 items") : tr("Move %1 items")).arg(formatCount(m_sources.size()));
+    return tr("%1 %2 items").arg(verb, formatCount(m_sources.size()));
 }
 
 /// Every change of the path or the name changes the plan, and the answers start from the beginning.
@@ -282,7 +309,6 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
     else if (plan.bytesToDo < plan.bytes)
         text += tr("   ·   %1 to transfer").arg(formatSize(plan.bytesToDo));
     m_amount->setText(text);
-    m_space->setVisible(plan.to.has_value());
     m_space->setPlan(plan);
 
     QString problem = plan.state == State::Failed ? plan.failure : problemText(plan);
@@ -297,8 +323,10 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
                                               .arg(formatCount(static_cast<qint64>(plan.conflicts)),
                                                    formatCount(static_cast<qint64>(plan.open))));
     m_taken->setInk(plan.open > 0 ? Ink::Warning : Ink::Second);
-    const bool changed =
-        m_taken->isVisibleTo(this) != taken || m_problem->isVisibleTo(this) != !problem.isEmpty();
+    const bool changed = m_taken->isVisibleTo(this) != taken ||
+                         m_problem->isVisibleTo(this) != !problem.isEmpty() ||
+                         m_space->isVisibleTo(this) != plan.to.has_value();
+    m_space->setVisible(plan.to.has_value());
     m_problem->setVisible(!problem.isEmpty());
     m_taken->setVisible(taken);
     m_decide->setVisible(taken);
@@ -317,6 +345,24 @@ void CopyDialog::go() {
         // Pressed early: it starts as soon as everything is known.
         m_startWhenReady = true;
         m_go->setText(tr("Starting…"));
+        return;
+    }
+    if (const QByteArray locked = plan->lockedArchive(); !locked.isEmpty() && !m_withoutLocked) {
+        const auto unlocked = [self = QPointer(this)] {
+            if (!self)
+                return;
+            self->m_operations.lookAgain(self->m_plan);
+            self->m_decide->hide();
+            self->m_startWhenReady = true;
+            self->look();
+        };
+        const auto skip = [self = QPointer(this)] {
+            if (!self)
+                return;
+            self->m_withoutLocked = true;
+            self->go();
+        };
+        askForPassword(parentWidget(), locked, unlocked, skip);
         return;
     }
     if (plan->open > 0) {
@@ -363,14 +409,17 @@ void QuietStart::look() {
         deleteLater();
         return;
     }
+    if (const QByteArray locked = plan->lockedArchive(); !locked.isEmpty() && !m_withoutLocked) {
+        askForKey(locked);
+        return;
+    }
     giveUsualAnswers(m_operations, m_plan, m_kind);
     if (m_operations.plan(m_plan)->open == 0) {
         go();
         return;
     }
     auto *dialog =
-        ConflictsDialog::forPlan(m_window, m_operations, m_plan, m_destination,
-                                 m_kind == Operations::Transfer::Copy ? tr("Copy") : tr("Move"));
+        ConflictsDialog::forPlan(m_window, m_operations, m_plan, m_destination, verbOf(m_kind));
     connect(dialog, &ConflictsDialog::accepted, this, &QuietStart::go);
     connect(dialog, &Dialog::closed, this, [this] {
         // `accepted` comes right after this, and then the plan has become a job.
@@ -381,6 +430,29 @@ void QuietStart::look() {
         });
     });
     dialog->open();
+}
+
+void QuietStart::askForKey(const QByteArray &archive) {
+    const auto unlocked = [this] {
+        m_goesOn = true;
+        m_operations.lookAgain(m_plan);
+        connect(&m_operations, &Operations::changed, this, &QuietStart::look);
+        look();
+    };
+    const auto skip = [this] {
+        m_goesOn = m_withoutLocked = true;
+        look();
+    };
+    const Dialog *dialog = askForPassword(m_window, archive, unlocked, skip);
+    connect(dialog, &Dialog::closed, this, [this] {
+        // The answer comes right after this.
+        QTimer::singleShot(0, this, [this] {
+            if (std::exchange(m_goesOn, false))
+                return;
+            m_operations.drop(m_plan);
+            deleteLater();
+        });
+    });
 }
 
 void QuietStart::go() {

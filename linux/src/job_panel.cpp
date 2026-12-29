@@ -55,6 +55,9 @@ Icon iconOf(const Operations::Job &job) {
     case Kind::Trash:
     case Kind::Delete:
         return Icon::Trash;
+    case Kind::Unpack:
+    case Kind::Pack:
+        return Icon::Archive;
     case Kind::Undo:
         return Icon::Undo;
     case Kind::Redo:
@@ -81,6 +84,14 @@ void drawProgress(QPainter &painter, const QRectF &where, const Operations::Job 
         QRectF(where.topLeft(), QSizeF(where.width() * qMin(1.0, *share), where.height())),
         colorOf(job));
     painter.restore();
+}
+
+/// Something in an archive that could not be read without a password.
+QByteArray lockedPath(const Operations::Job &job) {
+    for (const Operations::Failure &failure : job.failures)
+        if (failure.kind == Operations::Failure::Kind::Locked)
+            return failure.path;
+    return {};
 }
 
 bool isSmall(const Operations::Job &job) {
@@ -333,7 +344,8 @@ void JobList::build() {
         if (noTrash && job.kind == Operations::JobKind::Trash && job.isOver())
             add(Action::Remove, tr("Delete Permanently…"), true);
         else if (job.canRetry)
-            add(Action::Retry, tr("Retry Failed"), true);
+            add(Action::Retry,
+                lockedPath(job).isEmpty() ? tr("Retry Failed") : tr("Enter Password…"), true);
         if (job.failureCount > 0 || !job.notes.isEmpty())
             add(Action::Unfold, card.unfolded ? tr("Hide Report") : tr("Report"));
         if (!job.folder.isEmpty() && job.isOver() && job.kind != Operations::JobKind::Trash &&
@@ -483,7 +495,10 @@ void JobList::run(const Spot &spot) {
         m_operations.startNow(spot.job);
         break;
     case Action::Retry:
-        m_operations.retryFailed(spot.job);
+        if (const QByteArray locked = lockedPath(*job); !locked.isEmpty())
+            emit unlockWanted(spot.job, locked);
+        else
+            m_operations.retryFailed(spot.job);
         break;
     case Action::Answer:
         emit answerWanted(spot.job);

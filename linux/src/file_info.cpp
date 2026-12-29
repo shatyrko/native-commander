@@ -175,13 +175,16 @@ void FileInfo::present() {
     addFact(tr("Where"), breakable(readableShort(parentOf(m_path))));
     if (!m_facts.isFolder && m_facts.size >= 1024)
         addFact(tr("Bytes"), formatCount(static_cast<qint64>(m_facts.size)));
-    addFact(tr("Modified"), formatDate(m_facts.modified));
+    if (m_facts.modified != 0 || !m_facts.isPacked)
+        addFact(tr("Modified"), formatDate(m_facts.modified));
     if (m_facts.created != 0)
         addFact(tr("Created"), formatDate(m_facts.created));
-    addFact(tr("Opened"), formatDate(m_facts.read));
-    addFact(tr("Owner"), m_facts.owner + u"  ·  "_s + m_facts.group);
-    addFact(tr("Access"), permissionLetters(m_facts.mode) + u"  "_s +
-                              QString::number(m_facts.mode, 8).rightJustified(3, u'0'));
+    if (!m_facts.isPacked) {
+        addFact(tr("Opened"), formatDate(m_facts.read));
+        addFact(tr("Owner"), m_facts.owner + u"  ·  "_s + m_facts.group);
+        addFact(tr("Access"), permissionLetters(m_facts.mode) + u"  "_s +
+                                  QString::number(m_facts.mode, 8).rightJustified(3, u'0'));
+    }
     place();
 }
 

@@ -19,12 +19,15 @@ class Pane : public QWidget {
 
 public:
     explicit Pane(QWidget *parent = nullptr);
+    ~Pane() override;
 
     FileList *list() const { return m_list; }
     Columns *columns() const { return m_columns; }
     /// After the settings of the list were changed.
     void looksChanged();
     const QByteArray &folder() const { return tab().folder; }
+    /// The archive that the list shows a folder of; empty for a folder of the disk.
+    QByteArray archive() const;
     bool isReading() const { return m_reading; }
     double readMilliseconds() const { return m_readMilliseconds; }
 
@@ -66,6 +69,8 @@ public:
     int tabCount() const { return static_cast<int>(m_tabs.size()); }
     QByteArray tabFolder(int index) const { return m_tabs.at(index).folder; }
     void setTabStripAlways(bool always);
+    /// Whether Enter opens an archive like a folder, and not in its program.
+    void setArchivesOpened(bool opened) { m_archivesOpened = opened; }
 
     /// How the files of the current tab are shown.
     void setView(FileList::View view);
@@ -156,6 +161,8 @@ private:
     void place();
     int topHeight() const;
     void giveUpReading();
+    void sayThatItReads();
+    static QString reasonOf(const Listing::Opened &result, const QByteArray &folder);
     QRect countRect() const;
     QRect plusRect() const;
     QColor ground() const;
@@ -173,7 +180,10 @@ private:
     QSet<QByteArray> m_changedWhileHeld;
     QSet<QByteArray> m_refreshing;
     QSet<QByteArray> m_refreshAgain;
+    /// Runs while a folder is read, to say so if it takes long.
     QTimer m_slow;
+    /// The folder that is read just now; reading an archive can be stopped.
+    QByteArray m_beingRead;
     /// Waits for the end of a word in the search bar.
     QTimer m_typing;
     /// The search whose results are in the list now.
@@ -184,6 +194,7 @@ private:
     bool m_destination = false;
     QColor m_tint;
     bool m_stripAlways = false;
+    bool m_archivesOpened = true;
     bool m_reading = false;
     double m_readMilliseconds = 0;
     /// Counts the folders that were asked for, so that a slow answer to an older one is ignored.

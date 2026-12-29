@@ -125,9 +125,7 @@ void PathBar::paintEvent(QPaintEvent *) {
     }
 
     // The edge fades where the path goes on.
-    const QColor ground = painted              ? colors.accent
-                          : m_ground.isValid() ? m_ground
-                                               : colors.pane;
+    const QColor ground = painted ? colors.accent : m_ground.isValid() ? m_ground : colors.pane;
     const int fade = px(26);
     const auto fadeOut = [&](const QRect &where, bool toRight) {
         QLinearGradient gradient(where.topLeft(), where.topRight());

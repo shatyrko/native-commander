@@ -35,6 +35,10 @@ jobs:
           persist-credentials: false
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: libarchive
+        # It is a part of macOS.
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libarchive-dev
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
@@ -68,7 +72,7 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             g++ cmake ninja-build cargo git ca-certificates shellcheck valgrind \
-            qt6-base-dev qt6-pdf-dev qt6-svg-plugins shared-mime-info adwaita-icon-theme fonts-noto-core
+            libarchive-dev qt6-base-dev qt6-pdf-dev qt6-svg-plugins shared-mime-info adwaita-icon-theme fonts-noto-core
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

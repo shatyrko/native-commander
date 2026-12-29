@@ -1,5 +1,7 @@
 #pragma once
 
+#include "archives.h"
+
 #include <QByteArray>
 #include <QImage>
 #include <QSize>
@@ -19,9 +21,15 @@ struct Preview {
 
     Kind kind = Kind::Problem;
     QByteArray path;
+    /// Where its contents can be read. Of a file in an archive this is a copy.
+    QByteArray file;
+    QByteArray archive;    ///< Of a file in an archive.
+    bool isLocked = false; ///< It needs a password that nobody has given yet.
+    bool isGivenUp = false;
     qint64 size = 0;
     qint64 modified = 0;
-    qint64 stamp = 0; ///< The same in nanoseconds: whether the file is still the one that was read.
+    /// The same in nanoseconds: whether the file, or its archive, is still the one that was read.
+    qint64 stamp = 0;
 
     QImage picture;
     QSize pictureSize;  ///< Of the file; the picture itself may be smaller.
@@ -36,7 +44,9 @@ struct Preview {
 };
 
 /// Reads a file. Never waits for one that is not a file, such as a pipe. A big picture is made
-/// smaller while it is read, which is much faster; `wholePicture` keeps every pixel.
-Preview loadPreview(const QByteArray &path, bool wholePicture = false);
+/// smaller while it is read, which is much faster; `wholePicture` keeps every pixel. A file in an
+/// archive has to be unpacked first, which `goOn` can end.
+Preview loadPreview(const QByteArray &path, bool wholePicture = false,
+                    const Archives::GoOn &goOn = {});
 /// Whether the file has changed since it was read. Asks the disk.
 bool isOutdated(const Preview &preview);

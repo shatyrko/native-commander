@@ -4,8 +4,10 @@
 #include "main_window.h"
 #include "theme.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -48,6 +50,8 @@ protected:
 
     QStringList names(const FileList *list) const {
         QStringList names;
+        if (!list->listing())
+            return {u"(nothing was read)"_s};
         for (size_t row = 0; row < list->listing()->count(); ++row)
             names << displayName(*list->listing()->row(row));
         return names;
@@ -81,6 +85,39 @@ protected:
         const int height = px(34);
         return {px(120), px(6) + line * height + height / 2 - list()->verticalScrollBar()->value()};
     }
+
+    QByteArray read(const QString &name) const {
+        QFile file(at(name));
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("(not there)");
+    }
+    void fill(const QString &name, const QByteArray &contents, int age = 0) const {
+        QDir(m_files->path()).mkpath(QFileInfo(name).path());
+        QFile file(at(name));
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.errorString()));
+        QCOMPARE(file.write(contents), contents.size());
+        QVERIFY(file.flush());
+        QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(-age),
+                                 QFileDevice::FileModificationTime));
+    }
+    bool exists(const QString &name) const { return QFileInfo::exists(at(name)); }
+
+    /// Two folders, `from` at the left and `to` at the right.
+    void openTwo() {
+        QDir(m_files->path()).mkpath(u"from"_s);
+        QDir(m_files->path()).mkpath(u"to"_s);
+        open(at(u"from"_s), at(u"to"_s));
+    }
+    template<typename T> T *dialog() const {
+        for (T *one : m_window->findChildren<T *>())
+            if (one->isVisible())
+                return one;
+        return nullptr;
+    }
+    void put(const QString &name) const {
+        list()->setCursorPath(QFile::encodeName(name));
+        QCOMPARE(current(), name);
+    }
+    bool quiet() const { return !m_window->operations().isAnythingRunning(); }
 
     void begin() {
         // Once: the program asks for the home folder only one time.

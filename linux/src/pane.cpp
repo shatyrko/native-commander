@@ -1,5 +1,6 @@
 #include "pane.h"
 
+#include "archives.h"
 #include "columns.h"
 #include "format.h"
 #include "path_bar.h"
@@ -26,6 +27,8 @@ constexpr qsizetype historyLength = 100;
 /// So many searches keep what they have found while the person is elsewhere.
 constexpr int searchesKept = 3;
 constexpr int typingPause = 120;
+/// Reading that is shorter is not mentioned: a text that flashes up says nothing.
+constexpr int slowReading = 300;
 
 /// Reads a folder on another thread; the answer comes on the thread of `context`, and not at all if
 /// that is gone by then.
@@ -54,16 +57,8 @@ Pane::Pane(QWidget *parent)
       m_columns(new Columns(m_list, this)) {
     m_strip->hide();
     m_searchBar->hide();
-    m_slow.setSingleShot(true);
-    m_slow.setInterval(300);
-    connect(&m_slow, &QTimer::timeout, this, [this] {
-        // Only when it takes long: a text that flashes up says nothing.
-        if (m_reading && !tab().search && m_list->folder() != tab().folder) {
-            m_list->setRows(FileList::Rows::Folder);
-            m_list->setListing(nullptr, tab().folder);
-            m_list->setMessage(tr("Reading folder…"));
-        }
-    });
+    m_slow.setInterval(slowReading);
+    connect(&m_slow, &QTimer::timeout, this, &Pane::sayThatItReads);
 
     connect(m_list, &FileList::focused, this, &Pane::activationWanted);
     connect(m_list, &FileList::parentWanted, this, &Pane::goUp);
@@ -73,7 +68,10 @@ Pane::Pane(QWidget *parent)
         if (!row)
             return;
         const QByteArray path = joined(folder(), m_list->listing()->path(id));
-        if (isFolderLike(*row))
+        // An archive in an archive has to be taken out first, so it goes to its program.
+        const bool archive =
+            m_archivesOpened && this->archive().isEmpty() && Archives::isName(exactName(*row));
+        if (isFolderLike(*row) || archive)
             open(path);
         else
             emit fileActivated(path);
@@ -149,12 +147,32 @@ Pane::Pane(QWidget *parent)
         emit stateChanged();
     });
 
-    connect(&m_watcher, &FolderWatcher::changed, this, &Pane::folderChangedOnDisk);
+    connect(&m_watcher, &FolderWatcher::changed, this, [this](const QByteArray &path) {
+        if (path != archive()) {
+            folderChangedOnDisk(path);
+            return;
+        }
+        // All that is shown comes from this file.
+        reread();
+        for (const QByteArray &folder : m_columns->folders())
+            if (folder == path || Archives::contains(path, folder))
+                folderChangedOnDisk(folder);
+    });
     connect(&Theme::the(), &Theme::changed, this, [this] {
         looksChanged();
         place();
         update();
     });
+}
+
+Pane::~Pane() {
+    if (!m_beingRead.isEmpty())
+        Archives::stopReading(m_beingRead);
+}
+
+QByteArray Pane::archive() const {
+    const Listing *listing = m_list->listing();
+    return listing && !m_shown ? listing->archive() : QByteArray();
 }
 
 // ---- Opening folders ----
@@ -195,12 +213,20 @@ void Pane::load(const QByteArray &folder, const QByteArray &cursor, int scroll) 
     m_wantedScroll = scroll;
     giveUpReading();
     m_slow.start();
+    m_beingRead = folder;
     // Before reading, or a file that appears meanwhile would be missed.
     m_watcher.watch({folder});
     const int request = m_request;
     readFolder(this, folder, [this, request, folder](const Listing::Opened &result) {
-        if (request == m_request)
-            present(folder, result);
+        if (request != m_request)
+            return;
+        if (result.code == NC_ERROR_STOPPED) {
+            // Another pane has gone away from the same archive.
+            load(QByteArray(folder), QByteArray(m_wantedCursor), m_wantedScroll);
+            return;
+        }
+        m_beingRead.clear();
+        present(folder, result);
     });
     emit folderChanged();
     emit stateChanged();
@@ -209,6 +235,8 @@ void Pane::load(const QByteArray &folder, const QByteArray &cursor, int scroll) 
 /// Whatever was asked for before is about something else now.
 void Pane::giveUpReading() {
     ++m_request;
+    if (!m_beingRead.isEmpty())
+        Archives::stopReading(std::exchange(m_beingRead, {}));
     m_expectedCursor.clear();
     m_changedWhileHeld.clear();
     m_foundWhileHeld = false;
@@ -225,6 +253,36 @@ void Pane::giveUpReading() {
     place();
 }
 
+void Pane::sayThatItReads() {
+    if (!m_reading || tab().search) {
+        m_slow.stop();
+        return;
+    }
+    if (m_list->folder() != tab().folder) {
+        m_list->setRows(FileList::Rows::Folder);
+        m_list->setListing(nullptr, tab().folder);
+    }
+    if (m_list->listing())
+        return;
+    // A large archive has to be read from its beginning to its end.
+    const auto share = Archives::progress(tab().folder);
+    m_list->setMessage(share ? tr("Reading archive… %1 %").arg(qRound(*share * 100))
+                             : tr("Reading folder…"));
+}
+
+QString Pane::reasonOf(const Listing::Opened &result, const QByteArray &folder) {
+    switch (result.code) {
+    case NC_ERROR_PERMISSION_DENIED:
+        return tr("You do not have permission to open this folder");
+    case NC_ERROR_NOT_FOUND:
+        return tr("“%1” does not exist").arg(readable(folder));
+    case NC_ERROR_NOT_A_FOLDER:
+        return tr("“%1” is not a folder").arg(readable(folder));
+    default:
+        return result.error;
+    }
+}
+
 void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
     m_columns->leave();
     m_shown.reset();
@@ -237,17 +295,9 @@ void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
     if (m_wantedScroll >= 0)
         m_list->setScrollPosition(m_wantedScroll);
     m_columns->arrive();
-    if (!result.listing) {
-        // Never as if it were empty: the person would think the files are gone.
-        QString reason = result.error;
-        if (result.code == NC_ERROR_PERMISSION_DENIED)
-            reason = tr("You do not have permission to open this folder");
-        else if (result.code == NC_ERROR_NOT_FOUND)
-            reason = tr("“%1” does not exist").arg(readable(folder));
-        else if (result.code == NC_ERROR_NOT_A_FOLDER)
-            reason = tr("“%1” is not a folder").arg(readable(folder));
-        m_list->setMessage(reason);
-    }
+    // Never as if it were empty: the person would think the files are gone.
+    if (!result.listing)
+        m_list->setMessage(reasonOf(result, folder));
     watchFolders();
     updateCount();
     emit opened(result.error);
@@ -303,6 +353,10 @@ void Pane::refresh(const QByteArray &changed) {
         m_refreshing.remove(changed);
         if (!m_list->listing())
             return;
+        if (result.code == NC_ERROR_STOPPED) {
+            refresh(changed);
+            return;
+        }
         if (m_list->isHeldStill()) {
             m_changedWhileHeld.insert(changed);
             return;
@@ -312,7 +366,9 @@ void Pane::refresh(const QByteArray &changed) {
                 m_list->refresh(result.listing);
             } else {
                 m_list->setListing(nullptr, folder());
-                m_list->setMessage(tr("This folder no longer exists"));
+                m_list->setMessage(result.code == NC_ERROR_NOT_FOUND
+                                       ? tr("This folder no longer exists")
+                                       : reasonOf(result, folder()));
             }
         } else {
             Listing *listing = m_list->listing();
@@ -359,7 +415,13 @@ void Pane::watchFolders() {
             folders.insert(joined(folder(), listing->path(id)));
     }
     folders.unite(m_columns->folders());
-    m_watcher.watch(folders);
+    QSet<QByteArray> archives;
+    if (const QByteArray one = archive(); !one.isEmpty()) {
+        archives.insert(one);
+        folders.removeIf(
+            [&](const QByteArray &path) { return path == one || Archives::contains(one, path); });
+    }
+    m_watcher.watch(folders, archives);
 }
 
 void Pane::goUp() {

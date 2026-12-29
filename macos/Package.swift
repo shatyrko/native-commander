@@ -15,6 +15,8 @@ let package = Package(
             linkerSettings: [
                 .unsafeFlags(["-L\(coreFolder)"]),
                 .linkedLibrary("native_commander"),
+                // The core reads and makes archives with it.
+                .linkedLibrary("archive"),
             ]
         ),
         .testTarget(name: "NativeCommanderTests", dependencies: ["NativeCommander"]),

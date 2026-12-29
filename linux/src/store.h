@@ -43,6 +43,12 @@ struct Settings {
     bool askBeforeCopy = true;
     bool askBeforeTrash = true;
     bool showDone = true;
+    /// Enter shows what is in an archive. Otherwise the archive opens in its program.
+    bool archivesOpened = true;
+    /// The last choices for a new archive: numbers of PackFormat and PackLevel.
+    int packFormat = 0;
+    int packLevel = 1;
+    bool packToOther = false;
     QString editor; ///< A command; empty for the program of the system.
 
     QMap<QString, QStringList> keys;

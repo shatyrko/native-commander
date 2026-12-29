@@ -1,5 +1,6 @@
 #include "listing.h"
 
+#include "archives.h"
 #include "stopwatch.h"
 
 namespace {
@@ -26,10 +27,12 @@ Listing::Opened Listing::open(const QByteArray &path) {
     NcError error;
     NcListing *handle = nc_listing_open(bytes(path), length(path), 0, &error);
     Opened opened;
-    if (handle)
+    if (handle) {
         opened.listing = adopt(handle);
-    else
+        opened.listing->m_archive = Archives::of(path);
+    } else {
         opened.error = QString::fromUtf8(error.message);
+    }
     opened.code = static_cast<NcErrorCode>(error.code);
     opened.milliseconds = stopwatch.milliseconds();
     return opened;

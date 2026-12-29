@@ -21,10 +21,10 @@ for tool in cargo cmake ninja c++; do
 done
 if [ -n "$missing" ]; then
     cat >&2 <<HELP
-Not found:$missing. Please install a C++ compiler, CMake, Ninja, Rust 1.85 and Qt 6.8 or newer:
-  Debian 13, Ubuntu 25.04  sudo apt install g++ cmake ninja-build cargo qt6-base-dev qt6-pdf-dev qt6-wayland
-  Fedora                   sudo dnf install gcc-c++ cmake ninja-build cargo qt6-qtbase-devel qt6-qtpdf-devel qt6-qtwayland
-  Arch                     sudo pacman -S --needed gcc cmake ninja rust qt6-base qt6-webengine qt6-wayland
+Not found:$missing. Please install a C++ compiler, CMake, Ninja, Rust 1.85, libarchive and Qt 6.8 or newer:
+  Debian 13, Ubuntu 25.04  sudo apt install g++ cmake ninja-build cargo libarchive-dev qt6-base-dev qt6-pdf-dev qt6-wayland
+  Fedora                   sudo dnf install gcc-c++ cmake ninja-build cargo libarchive-devel qt6-qtbase-devel qt6-qtpdf-devel qt6-qtwayland
+  Arch                     sudo pacman -S --needed gcc cmake ninja rust libarchive qt6-base qt6-webengine qt6-wayland
 HELP
     exit 1
 fi

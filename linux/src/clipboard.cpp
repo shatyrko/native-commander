@@ -29,7 +29,7 @@ QByteArray pathOf(const QByteArray &address) {
 
 } // namespace
 
-void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut) {
+void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) {
     if (paths.isEmpty())
         return;
     QByteArrayList addresses;
@@ -39,8 +39,10 @@ void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut) {
         texts << readable(path);
     }
     auto *data = new QMimeData;
-    data->setData("text/uri-list"_L1, addresses.join("\r\n") + "\r\n");
-    data->setData(gnomeFormat, (cut ? "cut\n" : "copy\n") + addresses.join('\n'));
+    if (!packed) {
+        data->setData("text/uri-list"_L1, addresses.join("\r\n") + "\r\n");
+        data->setData(gnomeFormat, (cut ? "cut\n" : "copy\n") + addresses.join('\n'));
+    }
     data->setData(kdeFormat, cut ? "1" : "0");
     data->setData(ownFormat, paths.join('\0'));
     // For a terminal or an editor.

@@ -434,8 +434,8 @@ void Places::dropEvent(QDropEvent *event) {
     const QList<QByteArray> paths = pathsIn(event->mimeData());
     dragLeaveEvent(nullptr);
     if (line >= 0) {
-        const bool copy =
-            event->modifiers() & (Qt::ControlModifier | Qt::AltModifier) || !event->source();
+        const bool copy = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier) ||
+                          !event->source() || !(event->possibleActions() & Qt::MoveAction);
         event->setDropAction(event->source() && !copy ? Qt::MoveAction : Qt::CopyAction);
         event->accept();
         emit dropped(paths, m_lines.at(line).path, copy ? Qt::CopyAction : Qt::MoveAction);

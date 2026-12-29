@@ -1,5 +1,6 @@
 #include "file_list.h"
 
+#include "archives.h"
 #include "file_header.h"
 #include "format.h"
 #include "stopwatch.h"
@@ -588,9 +589,8 @@ void FileList::resizeEvent(QResizeEvent *) {
 
 void FileList::scrollContentsBy(int, int) {
     if (!m_placing)
-        m_topLine =
-            qMax(0, verticalScrollBar()->value() - listTop() + rowHeight() / 2) / rowHeight() *
-            across();
+        m_topLine = qMax(0, verticalScrollBar()->value() - listTop() + rowHeight() / 2) /
+                    rowHeight() * across();
     placeRename();
     viewport()->update();
 }
@@ -640,7 +640,9 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
         texts.kind = tr("Device");
     }
     texts.icon = iconForName(name);
-    texts.pictured = !folder && row.has_size && row.size > 0 && Thumbnails::isPossible(name);
+    const QByteArray &archive = m_listing->archive();
+    texts.pictured = !folder && row.has_size && row.size > 0 && Thumbnails::isPossible(name) &&
+                     (archive.isEmpty() || Archives::isQuick(archive));
     return *m_texts.insert(row.id, texts);
 }
 
@@ -1150,7 +1152,8 @@ void FileList::mouseDoubleClickEvent(QMouseEvent *event) {
     const int line = lineAt(position);
     const auto row = rowAtLine(line);
     const QRect icon = row ? iconRect(line, row->depth) : QRect();
-    const bool besideName = row && (isGrid() ? icon.contains(position) : position.x() < icon.right());
+    const bool besideName =
+        row && (isGrid() ? icon.contains(position) : position.x() < icon.right());
     if (event->button() != Qt::LeftButton || line < 0 || besideName || event->modifiers()) {
         mousePressEvent(event);
         return;
@@ -1186,8 +1189,7 @@ void FileList::contextMenuEvent(QContextMenuEvent *event) {
         const int line = lineOf(m_cursor);
         const QRect rect = isGrid() ? tileRect(line) : lineRect(line);
         const int left = isGrid() ? rect.left() + px(8) : nameLeft(0);
-        emit menuWanted(viewport()->mapToGlobal(QPoint(left, rect.bottom())),
-                        m_cursor.has_value());
+        emit menuWanted(viewport()->mapToGlobal(QPoint(left, rect.bottom())), m_cursor.has_value());
         return;
     }
     const int line = lineAt(event->pos());
@@ -1209,11 +1211,14 @@ void FileList::startDrag() {
     if (paths.isEmpty())
         return;
 
+    // Other programs cannot find a file that is in an archive.
+    const bool packed = !m_listing->archive().isEmpty();
     auto *files = new QMimeData;
     QList<QUrl> urls;
     for (const QByteArray &path : paths)
         urls.append(QUrl::fromLocalFile(readable(path)));
-    files->setUrls(urls);
+    if (!packed)
+        files->setUrls(urls);
     files->setData(pathsMimeType, paths.join('\0'));
 
     const Colors &colors = Theme::the().colors();
@@ -1240,7 +1245,10 @@ void FileList::startDrag() {
     drag->setPixmap(picture);
     drag->setHotSpot(QPoint(-px(12), -px(8)));
     holdStill(true);
-    drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::MoveAction);
+    if (packed)
+        drag->exec(Qt::CopyAction);
+    else
+        drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::MoveAction);
     holdStill(false);
 }
 
@@ -1266,9 +1274,18 @@ QByteArray FileList::dropFolderAt(const QPoint &position, int *line) const {
     return m_folder;
 }
 
+/// Nothing can be put into an archive.
+bool FileList::canChange(const QByteArray &folder) const {
+    const QByteArray archive = m_listing ? m_listing->archive() : QByteArray();
+    return m_listing &&
+           (archive.isEmpty() || (folder != archive && !Archives::contains(archive, folder)));
+}
+
 /// Ctrl and Alt copy, Shift moves. Without a key files are moved on the same disk and copied to
 /// another one. Files of another program are copied, because it may still need them.
 Qt::DropAction FileList::dropActionFor(const QDropEvent *event, const QByteArray &target) const {
+    if (!(event->possibleActions() & Qt::MoveAction))
+        return Qt::CopyAction;
     if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))
         return Qt::CopyAction;
     if (event->modifiers() & Qt::ShiftModifier)
@@ -1292,7 +1309,7 @@ void FileList::dragMoveEvent(QDragMoveEvent *event) {
     int line = -1;
     const QByteArray target = dropFolderAt(position, &line);
     const QList<QByteArray> paths = pathsIn(event->mimeData());
-    bool useful = !paths.isEmpty() && m_listing;
+    bool useful = !paths.isEmpty() && canChange(target);
     const Qt::DropAction action = dropActionFor(event, target);
     for (const QByteArray &path : paths)
         if (target == path || target.startsWith(path + '/') ||
@@ -1334,7 +1351,7 @@ void FileList::dropEvent(QDropEvent *event) {
     const QList<QByteArray> paths = pathsIn(event->mimeData());
     const Qt::DropAction action = dropActionFor(event, target);
     dragLeaveEvent(nullptr);
-    if (paths.isEmpty())
+    if (paths.isEmpty() || !canChange(target))
         return;
     // The files are moved here, so the program they came from must not delete them.
     event->setDropAction(event->source() ? action : Qt::CopyAction);
@@ -1361,7 +1378,7 @@ void FileList::startRename() {
         return;
     }
     const auto row = m_cursor && m_listing ? m_listing->entry(*m_cursor) : std::nullopt;
-    if (!row)
+    if (!row || !canChange(m_folder))
         return;
     ensureVisible(lineOf(m_cursor));
     const Colors &colors = Theme::the().colors();

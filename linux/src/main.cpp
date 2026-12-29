@@ -1,3 +1,4 @@
+#include "archives.h"
 #include "benchmark.h"
 #include "main_window.h"
 #include "stopwatch.h"
@@ -64,6 +65,8 @@ int main(int argc, char *argv[]) {
     Store store;
     store.applyLooks();
     Thumbnails::the().setFolder(Store::folder() + QStringLiteral("/pictures"));
+    Archives::removeOldCopies();
+    QObject::connect(&app, &QObject::destroyed, [] { Archives::removeCopies(); });
     MainWindow window(store);
     window.show();
 

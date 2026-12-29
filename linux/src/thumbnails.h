@@ -33,6 +33,8 @@ public:
     /// Makes what is missing. `who` is the list that shows it; the first ones come first.
     void want(QObject *who, const QList<Wish> &wishes, int side);
 
+    /// Forgets what could not be read, after an archive was unlocked.
+    void tryAgain();
     /// Where pictures that take long are kept; empty for nowhere. Old ones are deleted when there
     /// are too many.
     void setFolder(const QString &folder);

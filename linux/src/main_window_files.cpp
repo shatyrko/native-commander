@@ -3,6 +3,7 @@
 
 #include "main_window.h"
 
+#include "archive_dialogs.h"
 #include "clipboard.h"
 #include "conflicts_dialog.h"
 #include "copy_dialog.h"
@@ -50,7 +51,7 @@ void MainWindow::addOperationCommands() {
     m_commands
         .add(u"file.copy"_s, file, tr("Copy to Other Pane"), Icon::Copy, u"F5"_s,
              [this] {
-                 transfer(Transfer::Copy, list()->chosenPaths(), other()->folder(),
+                 transfer(Transfer::Copy, list()->chosenPaths(), folderForCopies(),
                           m_store.settings.askBeforeCopy);
              })
         .possible = chosen;
@@ -112,6 +113,30 @@ void MainWindow::addOperationCommands() {
              [this] { paste(); })
         .possible = [] { return hasFilesOnClipboard(); };
 
+    addArchiveCommands();
+    // Nothing can be changed in an archive.
+    const auto here = [this] { return !active()->archive().isEmpty(); };
+    const auto there = [this] { return other() != active() && !other()->archive().isEmpty(); };
+    const auto keepOut = [this](const QString &id, const std::function<bool()> &isPacked) {
+        Command *command = m_commands.find(id);
+        command->possible = [isPacked, before = command->possible] {
+            return !isPacked() && (!before || before());
+        };
+        command->reason = [isPacked, before = command->reason] {
+            return isPacked() ? tr("Files inside an archive cannot be changed")
+                   : before   ? before()
+                              : QString();
+        };
+    };
+    for (const QString &id :
+         {u"file.move"_s, u"file.copyHere"_s, u"file.rename"_s, u"file.newFolder"_s,
+          u"file.newFile"_s, u"file.trash"_s, u"file.delete"_s, u"edit.cut"_s, u"edit.paste"_s,
+          u"archive.create"_s})
+        keepOut(id, here);
+    for (const QString &id :
+         {u"file.copy"_s, u"file.move"_s, u"file.newFolderInOther"_s, u"archive.extract"_s})
+        keepOut(id, there);
+
     m_commands
         .add(u"view.jobs"_s, tr("View"), tr("Jobs"), Icon::List, u"Ctrl+J"_s,
              [this] { showJobs(); })
@@ -121,6 +146,8 @@ void MainWindow::addOperationCommands() {
 void MainWindow::connectOperations() {
     connect(&m_operations, &Operations::changed, this, &MainWindow::operationsChanged);
     connect(&m_operations, &Operations::finished, this, &MainWindow::jobFinished);
+    connect(&m_commands, &Commands::refused, this,
+            [this](const QString &reason) { m_notice->show(reason); });
     connect(m_jobBar, &JobBar::usefulChanged, this, &MainWindow::place);
     connect(m_jobBar, &JobBar::clicked, this, &MainWindow::showJobs);
     connect(m_jobBar, &JobBar::answerWanted, this, &MainWindow::answerJob);
@@ -185,7 +212,7 @@ void MainWindow::putOnClipboard(bool cut) {
     const QList<QByteArray> paths = list()->chosenPaths();
     if (paths.isEmpty())
         return;
-    putFilesOnClipboard(paths, cut);
+    putFilesOnClipboard(paths, cut, !active()->archive().isEmpty());
     if (m_store.settings.showDone)
         m_notice->show(
             (cut ? tr("%1 will be moved when you paste") : tr("%1 copied to the clipboard"))
@@ -331,6 +358,10 @@ void MainWindow::showJobs() {
                 m_jobPanel->done();
                 active()->open(folder, insideOf(folder, file));
             });
+    connect(jobs, &JobList::unlockWanted, this, [this](quint64 job, const QByteArray &path) {
+        m_jobPanel->done();
+        askForPassword(this, path, [this, job] { m_operations.retryFailed(job); });
+    });
     connect(jobs, &JobList::removeWanted, this, [this](const QList<QByteArray> &paths) {
         m_jobPanel->done();
         askToRemove(paths);
@@ -380,6 +411,8 @@ void MainWindow::jobFinished(const Operations::Job &job) {
     }
     if (failed)
         markFailed(job.failedSources);
+    if (job.kind == Kind::Pack)
+        archiveMade(job);
     switch (job.kind) {
     case Kind::Rename:
     case Kind::MakeFolder:
@@ -418,8 +451,9 @@ void MainWindow::jobFinished(const Operations::Job &job) {
         QApplication::alert(this);
     if (!m_store.settings.showDone)
         return;
-    const bool canUndo =
-        job.kind == Kind::Copy || job.kind == Kind::Move || job.kind == Kind::Trash;
+    const bool canUndo = job.kind == Kind::Copy || job.kind == Kind::Move ||
+                         job.kind == Kind::Trash || job.kind == Kind::Unpack ||
+                         job.kind == Kind::Pack;
     m_notice->show(describe(job), canUndo && m_operations.undoLabel() ? tr("Undo") : QString(),
                    [this] { m_operations.undo(); });
 }

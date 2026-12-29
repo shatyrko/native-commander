@@ -23,9 +23,12 @@ public:
     /// What the panel needs around the file itself.
     QSize around() const;
     int titleHeight() const;
+    bool isLocked() const;
 
 signals:
     void openWanted();
+    /// The file is in an archive and needs a password.
+    void unlockWanted();
     void closeWanted();
 
 protected:

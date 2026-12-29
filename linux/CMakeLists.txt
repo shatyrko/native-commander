@@ -34,10 +34,14 @@ add_library(core STATIC IMPORTED)
 add_dependencies(core core_build)
 set_target_properties(core PROPERTIES IMPORTED_LOCATION ${core_library})
 target_include_directories(core INTERFACE ${repository}/ffi/include)
-target_link_libraries(core INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
+# The core reads and makes archives with libarchive.
+find_package(LibArchive 3.6 REQUIRED)
+target_link_libraries(core INTERFACE LibArchive::LibArchive Threads::Threads ${CMAKE_DL_LIBS} m)
 
 # Everything except main, so that the tests can use it too.
 add_library(window STATIC
+    src/archive_dialogs.cpp
+    src/archives.cpp
     src/arrangement.cpp
     src/benchmark.cpp
     src/clipboard.cpp
@@ -63,6 +67,7 @@ add_library(window STATIC
     src/layout_menu.cpp
     src/listing.cpp
     src/main_window.cpp
+    src/main_window_archives.cpp
     src/main_window_beside.cpp
     src/main_window_files.cpp
     src/menu.cpp
@@ -124,7 +129,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations search panes grid columns beside)
+    foreach(name window operations search panes grid columns beside archive)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

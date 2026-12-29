@@ -8,8 +8,9 @@
 
 class SpaceBar;
 
-/// The plan of a copy or a move: where to and under which name, both can be changed here, how much
-/// it is, how much room is left, and what will not work. The key that opened it also starts it.
+/// The plan of a copy, a move or an extraction: where to and under which name, both can be changed
+/// here, how much it is, how much room is left, and what will not work. The key that opened it also
+/// starts it.
 class CopyDialog : public Dialog {
     Q_OBJECT
 
@@ -42,6 +43,7 @@ private:
     /// Whether the path and the name in the fields can be used.
     bool m_possible = false;
     bool m_startWhenReady = false;
+    bool m_withoutLocked = false;
     QTimer m_later;
 
     TextField *m_to;
@@ -71,6 +73,7 @@ signals:
 
 private:
     void look();
+    void askForKey(const QByteArray &archive);
     void go();
 
     QWidget *m_window;
@@ -79,6 +82,9 @@ private:
     QList<QByteArray> m_sources;
     QByteArray m_destination;
     Operations::PlanId m_plan = 0;
+    bool m_withoutLocked = false;
+    /// Whether the window that asked for a password was not just closed.
+    bool m_goesOn = false;
 };
 
 QString problemText(const Operations::Plan &plan);

@@ -58,8 +58,7 @@ private slots:
         key(Qt::Key_Right);
         QTRY_COMPARE(current(), u"red.png"_s);
         FileInfo *info = columns()->info();
-        QTRY_VERIFY(info->view()->shown() &&
-                    info->view()->shown()->kind == Preview::Kind::Picture);
+        QTRY_VERIFY(info->view()->shown() && info->view()->shown()->kind == Preview::Kind::Picture);
         QVERIFY(info->isVisible());
         QVERIFY(!columns()->below());
         QCOMPARE(info->factNamed(u"Where"_s), at(u"b"_s));
@@ -144,9 +143,7 @@ private slots:
     }
 
 private:
-    void run(const char *command) const {
-        m_window->commands().run(QLatin1StringView(command));
-    }
+    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
     void put(const QString &name) const { list()->setCursorPath(QFile::encodeName(name)); }
     void make(const QString &folder) const { QVERIFY(QDir(at({})).mkpath(folder)); }
 

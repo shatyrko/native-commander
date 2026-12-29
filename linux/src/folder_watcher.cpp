@@ -11,6 +11,8 @@ namespace {
 constexpr uint32_t interesting = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
                                  IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF |
                                  IN_ONLYDIR | IN_EXCL_UNLINK;
+/// Not every written piece: an archive can be read again only when it is complete.
+constexpr uint32_t ofArchive = IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF;
 /// The first change is shown almost at once, a storm of them four times per second.
 constexpr int pauseMilliseconds = 120;
 constexpr int stormMilliseconds = 250;
@@ -36,22 +38,23 @@ FolderWatcher::~FolderWatcher() {
         close(m_handle);
 }
 
-void FolderWatcher::watch(const QSet<QByteArray> &folders) {
+void FolderWatcher::watch(const QSet<QByteArray> &folders, const QSet<QByteArray> &archives) {
     if (m_handle < 0)
         return;
-    QSet<QByteArray> missing = folders;
-    for (auto it = m_folders.begin(); it != m_folders.end();) {
+    QSet<QByteArray> missing = folders | archives;
+    for (auto it = m_watched.begin(); it != m_watched.end();) {
         if (missing.remove(it.value())) {
             ++it;
         } else {
             inotify_rm_watch(m_handle, it.key());
-            it = m_folders.erase(it);
+            it = m_watched.erase(it);
         }
     }
-    for (const QByteArray &folder : std::as_const(missing)) {
-        const int id = inotify_add_watch(m_handle, folder.constData(), interesting);
+    for (const QByteArray &path : std::as_const(missing)) {
+        const int id = inotify_add_watch(m_handle, path.constData(),
+                                         archives.contains(path) ? ofArchive : interesting);
         if (id >= 0)
-            m_folders.insert(id, folder);
+            m_watched.insert(id, path);
     }
 }
 
@@ -63,15 +66,19 @@ void FolderWatcher::read() {
             const auto *event = reinterpret_cast<const inotify_event *>(buffer.data() + at);
             at += static_cast<ssize_t>(sizeof(inotify_event) + event->len);
             if (event->mask & IN_Q_OVERFLOW) {
-                for (const QByteArray &folder : std::as_const(m_folders))
-                    m_changed.insert(folder);
+                for (const QByteArray &path : std::as_const(m_watched))
+                    m_changed.insert(path);
                 continue;
             }
-            const auto folder = m_folders.constFind(event->wd);
-            if (folder != m_folders.cend())
-                m_changed.insert(*folder);
-            if (event->mask & IN_IGNORED)
-                m_folders.remove(event->wd);
+            const auto path = m_watched.constFind(event->wd);
+            if (path == m_watched.cend())
+                continue;
+            m_changed.insert(*path);
+            // Another file or folder may get the name now, and that one is to be watched then.
+            if (event->mask & IN_MOVE_SELF)
+                inotify_rm_watch(m_handle, event->wd);
+            if (event->mask & (IN_IGNORED | IN_MOVE_SELF))
+                m_watched.erase(path);
         }
     }
     if (!m_changed.isEmpty() && !m_pause.isActive())

@@ -5,8 +5,8 @@
 #include <QRect>
 
 /// How the panes stand in the window: groups beside each other (Horizontal) or below each other
-/// (Vertical), and in every group one or more panes in the other direction. That makes rows, columns,
-/// "one above two" and "a tall one beside two".
+/// (Vertical), and in every group one or more panes in the other direction. That makes rows,
+/// columns, "one above two" and "a tall one beside two".
 class Arrangement {
 public:
     static constexpr int most = 4;
@@ -14,8 +14,12 @@ public:
     /// A group with this many panes for each number.
     explicit Arrangement(Qt::Orientation outer = Qt::Horizontal, const QList<int> &groups = {1, 1});
 
-    static Arrangement beside(int count) { return Arrangement(Qt::Horizontal, QList<int>(count, 1)); }
-    static Arrangement stacked(int count) { return Arrangement(Qt::Vertical, QList<int>(count, 1)); }
+    static Arrangement beside(int count) {
+        return Arrangement(Qt::Horizontal, QList<int>(count, 1));
+    }
+    static Arrangement stacked(int count) {
+        return Arrangement(Qt::Vertical, QList<int>(count, 1));
+    }
     /// The ready ones for this number of panes, the usual one first.
     static QList<Arrangement> ready(int count);
 
@@ -24,7 +28,8 @@ public:
     /// Whether the panes stand in the same way, whatever their sizes are.
     bool looksLike(const Arrangement &other) const;
 
-    /// The places of the panes, by number. They are at least `least` wide and high if there is room.
+    /// The places of the panes, by number. They are at least `least` wide and high if there is
+    /// room.
     QList<QRect> places(const QRect &area, int gap, int least) const;
 
     /// The space between two neighbours, which a person can drag.
@@ -35,8 +40,8 @@ public:
         bool upright = true;
     };
     QList<Border> borders(const QRect &area, int gap, int least) const;
-    /// Moves a border so that it is at this point. Only its two neighbours change; the middle between
-    /// them holds it a little.
+    /// Moves a border so that it is at this point. Only its two neighbours change; the middle
+    /// between them holds it a little.
     void drag(const Border &border, const QPoint &to, const QRect &area, int gap, int least);
     /// Makes the two neighbours of a border equal.
     void even(const Border &border);

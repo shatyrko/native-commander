@@ -37,8 +37,8 @@ QList<Arrangement> Arrangement::ready(int count) {
     case 2:
         return {beside(2), stacked(2)};
     case 3:
-        return {beside(3), rows({1, 2}), rows({2, 1}), columns({1, 2}), columns({2, 1}),
-                stacked(3)};
+        return {beside(3),       rows({1, 2}),    rows({2, 1}),
+                columns({1, 2}), columns({2, 1}), stacked(3)};
     default:
         return {beside(4),       rows({2, 2}),    rows({1, 3}), rows({3, 1}),
                 columns({1, 3}), columns({3, 1}), stacked(4)};
@@ -185,7 +185,8 @@ void Arrangement::evenAll() {
     }
 }
 
-/// The new one joins the last group if that is a group already, and is a group of its own otherwise.
+/// The new one joins the last group if that is a group already, and is a group of its own
+/// otherwise.
 void Arrangement::addPane() {
     if (count() >= most)
         return;

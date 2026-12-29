@@ -23,6 +23,8 @@ namespace {
 constexpr qint64 mostText = 2 * 1024 * 1024;
 constexpr qint64 mostBytes = 16 * 1024;
 constexpr qsizetype longestLine = 4000;
+/// Nobody wants to wait for a look at a larger file in an archive.
+constexpr quint64 mostUnpacked = quint64(512) * 1024 * 1024;
 /// Bigger pictures are first read at about this size.
 constexpr int reducedSide = 3000;
 
@@ -162,18 +164,53 @@ bool readPicture(QFile &file, Preview &preview, bool whole) {
 
 } // namespace
 
-Preview loadPreview(const QByteArray &path, bool wholePicture) {
+Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::GoOn &goOn) {
     Preview preview;
-    preview.path = path;
+    preview.path = preview.file = path;
     const auto problem = [&](const QString &text) {
         preview.kind = Preview::Kind::Problem;
         preview.text = text;
         return preview;
     };
 
+    const auto folder = [&](const Listing &listing) {
+        preview.kind = Preview::Kind::Folder;
+        preview.folders = listing.totalFolders();
+        preview.files = listing.total() - preview.folders;
+        return preview;
+    };
+
     // O_NONBLOCK: opening a pipe would wait until somebody writes into it.
-    const int descriptor = ::open(path.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    const auto open = [&] {
+        return ::open(preview.file.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    };
+    int descriptor = open();
     struct stat info{};
+    if (descriptor < 0 && errno == ENOTDIR) {
+        preview.archive = Archives::of(path);
+        if (::stat(preview.archive.constData(), &info) == 0)
+            preview.stamp = stampOf(info);
+        const Archives::Taken taken = Archives::takeOut(path, mostUnpacked, goOn);
+        switch (taken.code) {
+        case NC_OK:
+            break;
+        case NC_ERROR_LOCKED:
+            preview.isLocked = true;
+            return problem(translated("This file is protected by a password"));
+        case NC_ERROR_STOPPED:
+            preview.isGivenUp = true;
+            return preview;
+        case NC_ERROR_TOO_LARGE:
+            return problem(translated("This file is too large to show it from an archive. Copy it "
+                                      "out first."));
+        default:
+            if (const Listing::Opened opened = Listing::open(path); opened.listing)
+                return folder(*opened.listing);
+            return problem(taken.problem);
+        }
+        preview.file = taken.file;
+        descriptor = open();
+    }
     if (descriptor < 0 || ::fstat(descriptor, &info) != 0) {
         const int error = errno;
         if (descriptor >= 0)
@@ -183,20 +220,16 @@ Preview loadPreview(const QByteArray &path, bool wholePicture) {
     }
     preview.size = info.st_size;
     preview.modified = info.st_mtime;
-    preview.stamp = stampOf(info);
+    if (preview.archive.isEmpty())
+        preview.stamp = stampOf(info);
     QFile file;
     if (!file.open(descriptor, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         ::close(descriptor);
         return problem(file.errorString());
     }
     if (S_ISDIR(info.st_mode)) {
-        const Listing::Opened folder = Listing::open(path);
-        if (!folder.listing)
-            return problem(folder.error);
-        preview.kind = Preview::Kind::Folder;
-        preview.folders = folder.listing->totalFolders();
-        preview.files = folder.listing->total() - preview.folders;
-        return preview;
+        const Listing::Opened opened = Listing::open(path);
+        return opened.listing ? folder(*opened.listing) : problem(opened.error);
     }
     if (!S_ISREG(info.st_mode))
         return problem(
@@ -238,7 +271,8 @@ Preview loadPreview(const QByteArray &path, bool wholePicture) {
 
 bool isOutdated(const Preview &preview) {
     struct stat info{};
-    if (::stat(preview.path.constData(), &info) != 0)
+    const bool packed = !preview.archive.isEmpty();
+    if (::stat((packed ? preview.archive : preview.path).constData(), &info) != 0)
         return preview.stamp != 0;
-    return stampOf(info) != preview.stamp || info.st_size != preview.size;
+    return stampOf(info) != preview.stamp || (!packed && info.st_size != preview.size);
 }

@@ -230,9 +230,9 @@ void Columns::lookBelow() {
     m_wait.stop();
     if (!m_on || m_borders.isEmpty())
         return;
-    const auto row =
-        m_list->listing() && m_list->cursor() ? m_list->listing()->entry(*m_list->cursor())
-                                              : std::nullopt;
+    const auto row = m_list->listing() && m_list->cursor()
+                         ? m_list->listing()->entry(*m_list->cursor())
+                         : std::nullopt;
     const QByteArray path = row ? joined(m_list->folder(), m_list->cursorPath()) : QByteArray();
     if (row && isFolderLike(*row)) {
         if (m_below.list->isHidden())
@@ -322,13 +322,14 @@ void Columns::readAgain(const QByteArray &folder) {
 // ---- The mouse ----
 
 bool Columns::eventFilter(QObject *watched, QEvent *event) {
-    const bool pressed = event->type() == QEvent::MouseButtonPress ||
-                         event->type() == QEvent::MouseButtonDblClick;
+    const bool pressed =
+        event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick;
     if (!pressed)
         return QObject::eventFilter(watched, event);
     auto *list = qobject_cast<FileList *>(watched->parent());
     if (list && list->listing()) {
-        const QByteArray path = list->pathAt(static_cast<QMouseEvent *>(event)->position().toPoint());
+        const QByteArray path =
+            list->pathAt(static_cast<QMouseEvent *>(event)->position().toPoint());
         // Beside the names of a folder above there is nothing to choose.
         if (!path.isEmpty() || list == m_below.list)
             emit folderWanted(list->folder(), path);

@@ -37,8 +37,7 @@ private slots:
         // The other pane has another cursor.
         key(Qt::Key_Tab);
         list()->setCursorPath("inside");
-        QTRY_COMPARE(m_window->inspector()->path(),
-                     QFile::encodeName(at(u"folder/inside"_s)));
+        QTRY_COMPARE(m_window->inspector()->path(), QFile::encodeName(at(u"folder/inside"_s)));
         run("view.inspector");
         QVERIFY(!m_window->inspector()->isVisible());
         QCOMPARE(m_window->pane(1)->geometry().right(), before);
@@ -138,9 +137,7 @@ private slots:
     }
 
 private:
-    void run(const char *command) const {
-        m_window->commands().run(QLatin1StringView(command));
-    }
+    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
     static bool shown(const FileView *view, Preview::Kind kind) {
         return view->shown() && view->shown()->kind == kind;
     }
