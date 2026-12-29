@@ -13,6 +13,9 @@
 #include <array>
 #include <functional>
 
+/// How much of its colour a pane takes: little, so that names stay readable in every theme.
+constexpr double tintShare = 0.13;
+
 class QLabel;
 class QLineEdit;
 
@@ -91,6 +94,10 @@ public:
     void setColumns(const ColumnSetup &columns);
     const ColumnSetup &columns() const { return m_columns; }
     void setStriped(bool striped);
+    /// See Pane::setTint.
+    void setTint(const QColor &tint);
+    /// The colour behind the names.
+    QColor ground() const;
 
     /// Every change of the marks goes through here, so that the pane can count them.
     void changeMarks(const std::function<void(Listing &)> &change);
@@ -231,6 +238,7 @@ private:
     bool m_hiddenShown = false;
     bool m_striped = true;
     bool m_active = false;
+    QColor m_tint;
     ColumnSetup m_columns;
     FileHeader *m_header;
 

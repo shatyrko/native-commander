@@ -16,6 +16,8 @@ public:
     void startEditing();
     bool isEditing() const { return m_editor != nullptr; }
     void setOn(bool active);
+    /// The colour of the pane, for the edge where the path goes on. Invalid: that of the theme.
+    void setGround(const QColor &ground);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -55,5 +57,6 @@ private:
     int m_scroll = 0;
     int m_hovered = -1;
     bool m_active = false;
+    QColor m_ground;
     QLineEdit *m_editor = nullptr;
 };

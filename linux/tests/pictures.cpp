@@ -1,5 +1,6 @@
 #include "dialog.h"
 #include "job_panel.h"
+#include "layout_menu.h"
 #include "main_window.h"
 #include "menu.h"
 #include "quick_view.h"
@@ -42,8 +43,9 @@ int main(int argc, char *argv[]) {
     window.show();
     window.start(QFile::encodeName(folder), QFile::encodeName(QDir::cleanPath(folder + "/.."_L1)));
     const auto wait = [&] {
-        while (window.pane(0)->isReading() || window.pane(1)->isReading())
-            QTest::qWait(5);
+        for (int i = 0; i < window.paneCount(); ++i)
+            while (window.pane(i)->isReading())
+                QTest::qWait(5);
         QTest::qWait(60);
     };
     wait();
@@ -152,6 +154,25 @@ int main(int argc, char *argv[]) {
             [&] { search(u"(li"_s, {}, [](SearchQuery &query) { query.regex = true; }); });
     picture(u"search-nothing"_s, [&] { search(u"no such file"_s, {}); });
     window.active()->closeSearch();
+    store.settings.workspaces = {{u"Photos and backup"_s, window.view(false)},
+                                 {u"Work"_s, window.view(false)}};
+    picture(u"layouts"_s, [&] { window.commands().run(u"view.layouts"_s); });
+    for (auto *menu : window.findChildren<LayoutMenu *>())
+        menu->done();
+    picture(u"three-panes"_s, [&] {
+        window.addPane();
+        window.pane(1)->setTint(QColor(0x2E9E5B));
+        window.pane(2)->setTint(QColor(0xE0458B));
+    });
+    picture(u"four-panes"_s, [&] {
+        window.startView(Arrangement(Qt::Horizontal, {1, 3}));
+        for (int i = 0; i < 4; ++i)
+            window.pane(i)->open(QFile::encodeName(folder));
+        window.activate(2);
+        window.activate(0);
+    });
+    window.startView(Arrangement());
+    wait();
     // Copying, in folders of its own.
     const QTemporaryDir own;
     const auto put = [&own](const QString &name, qint64 size, int age) {

@@ -38,6 +38,7 @@ target_link_libraries(core INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
 
 # Everything except main, so that the tests can use it too.
 add_library(window STATIC
+    src/arrangement.cpp
     src/benchmark.cpp
     src/clipboard.cpp
     src/commands.cpp
@@ -53,6 +54,7 @@ add_library(window STATIC
     src/icons.cpp
     src/job_panel.cpp
     src/keys_list.cpp
+    src/layout_menu.cpp
     src/listing.cpp
     src/main_window.cpp
     src/main_window_files.cpp
@@ -113,7 +115,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations search)
+    foreach(name window operations search panes)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

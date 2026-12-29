@@ -261,6 +261,17 @@ void FileList::setStriped(bool striped) {
     viewport()->update();
 }
 
+QColor FileList::ground() const {
+    const Colors &colors = Theme::the().colors();
+    return m_tint.isValid() ? mixed(colors.pane, m_tint, tintShare) : colors.pane;
+}
+
+void FileList::setTint(const QColor &tint) {
+    m_tint = tint;
+    m_header->update();
+    viewport()->update();
+}
+
 void FileList::setActive(bool active) {
     if (m_active == active)
         return;
@@ -623,7 +634,7 @@ void FileList::addHit(Texts &texts, const NcRow &row, int width) const {
 void FileList::paintEvent(QPaintEvent *event) {
     const Colors &colors = Theme::the().colors();
     QPainter painter(viewport());
-    painter.fillRect(event->rect(), colors.pane);
+    painter.fillRect(event->rect(), ground());
     painter.setRenderHint(QPainter::Antialiasing);
 
     const QList<Place> places = this->places();

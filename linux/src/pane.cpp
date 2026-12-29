@@ -156,7 +156,10 @@ void Pane::open(const QByteArray &folder, const QByteArray &cursor) {
         now.forward.clear();
     }
     now.searching = false;
+    const QByteArray from = now.folder;
     load(folder, cursor);
+    if (!from.isEmpty() && from != folder)
+        emit moved(from, folder);
 }
 
 void Pane::remember(QList<Spot> &spots, const Spot &spot) {
@@ -641,11 +644,13 @@ void Pane::updateTabs() {
 
 // ---- Keeping it for the next start ----
 
-QJsonObject Pane::state() const {
+QJsonObject Pane::state(bool allTabs) const {
     QJsonArray tabs;
     for (qsizetype i = 0; i < m_tabs.size(); ++i) {
         const Tab &tab = m_tabs.at(i);
         const bool current = i == m_current;
+        if (!current && !allTabs)
+            continue;
         const Column sort = current ? m_list->sortColumn() : tab.sort;
         const Qt::SortOrder order = current ? m_list->sortOrder() : tab.order;
         tabs.append(QJsonObject{
@@ -663,8 +668,13 @@ QJsonObject Pane::state() const {
         shown.append(columns.shown.at(i));
         widths.append(columns.width.at(i));
     }
-    return {
-        {u"tabs"_s, tabs}, {u"current"_s, m_current}, {u"columns"_s, shown}, {u"widths"_s, widths}};
+    QJsonObject state{{u"tabs"_s, tabs},
+                      {u"current"_s, allTabs ? m_current : 0},
+                      {u"columns"_s, shown},
+                      {u"widths"_s, widths}};
+    if (m_tint.isValid())
+        state.insert(u"color"_s, m_tint.name());
+    return state;
 }
 
 void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
@@ -693,6 +703,7 @@ void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
     for (qsizetype i = 1; i < qMin(widths.size(), static_cast<qsizetype>(columnCount)); ++i)
         columns.width.at(static_cast<size_t>(i)) = qBound(48, widths.at(i).toInt(100), 420);
     m_list->setColumns(columns);
+    setTint(QColor::fromString(state.value("color"_L1).toString()));
     m_list->sortBy(tab().sort, tab().order);
     load(tab().folder, {});
 }
@@ -705,6 +716,22 @@ void Pane::setActive(bool active) {
     m_path->setOn(active);
     m_strip->setOn(active);
     update();
+}
+
+void Pane::setDestination(bool destination) {
+    m_destination = destination;
+    update();
+}
+
+void Pane::setTint(const QColor &tint) {
+    m_tint = tint;
+    m_list->setTint(tint);
+    m_path->setGround(tint.isValid() ? ground() : QColor());
+    update();
+}
+
+QColor Pane::ground() const {
+    return m_list->ground();
 }
 
 void Pane::updateCount() {
@@ -798,7 +825,7 @@ void Pane::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF card = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
-    painter.setBrush(colors.pane);
+    painter.setBrush(ground());
     if (painted)
         painter.setPen(QPen(colors.tint(0.10), 1));
     else
@@ -827,7 +854,24 @@ void Pane::paintEvent(QPaintEvent *) {
     }
     painter.setFont(uiFont(13));
     painter.setPen(painted && m_active ? withAlpha(ink, 0.85) : colors.second);
-    const QRect rest(left, count.top(), width() - left - px(12), count.height());
+    QRect rest(left, count.top(), width() - left - px(12), count.height());
+    if (m_destination && !m_active) {
+        // With more than two panes nobody could know it.
+        const QString text = tr("Destination");
+        painter.setFont(uiFont(12, Weight::Medium));
+        const int wide = painter.fontMetrics().horizontalAdvance(text) + px(28);
+        const QRect mark(rest.right() - wide, rest.top() + px(2), wide, rest.height() - px(4));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(withAlpha(colors.accent, 0.2));
+        painter.drawRoundedRect(mark, pxf(6), pxf(6));
+        drawIcon(painter, QRect(mark.left() + px(4), mark.top(), px(16), mark.height()),
+                 Icon::Download, pxf(12), colors.accent);
+        painter.setPen(colors.text);
+        painter.drawText(mark.adjusted(px(21), 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, text);
+        painter.setFont(uiFont(13));
+        painter.setPen(colors.second);
+        rest.setRight(mark.left() - px(6));
+    }
     painter.drawText(rest, Qt::AlignVCenter | Qt::AlignLeft,
                      painter.fontMetrics().elidedText(m_countRest, Qt::ElideRight, rest.width()));
 

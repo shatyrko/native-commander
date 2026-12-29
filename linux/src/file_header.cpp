@@ -32,7 +32,7 @@ FileHeader::FileHeader(FileList *list) : QWidget(list), m_list(list) {
 void FileHeader::paintEvent(QPaintEvent *) {
     const Colors &colors = Theme::the().colors();
     QPainter painter(this);
-    painter.fillRect(rect(), colors.pane);
+    painter.fillRect(rect(), m_list->ground());
     painter.setFont(uiFont(13, Weight::Medium));
     const QFontMetrics metrics(painter.font());
 

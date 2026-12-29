@@ -3,6 +3,7 @@
 #include "dialog.h"
 #include "format.h"
 #include "job_panel.h"
+#include "layout_menu.h"
 #include "menu.h"
 #include "notice.h"
 #include "palette.h"
@@ -93,8 +94,8 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     connect(m_places, &Places::keysReturned, this, [this] { list()->setFocus(); });
     connect(m_places, &Places::menuWanted, this, &MainWindow::showPlaceMenu);
 
-    connectPane(0);
-    connectPane(1);
+    for (Pane *pane : std::as_const(m_panes))
+        connectPane(pane);
     connectOperations();
     connect(&Theme::the(), &Theme::changed, this, [this] {
         place();
@@ -104,9 +105,14 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     resize(1280, 800);
 }
 
-void MainWindow::connectPane(int index) {
-    Pane *pane = this->pane(index);
-    connect(pane, &Pane::activationWanted, this, [this, index] { activate(index); });
+void MainWindow::connectPane(Pane *pane) {
+    // Panes change their numbers, so nothing here may remember one.
+    const auto activate = [this, pane] { this->activate(static_cast<int>(m_panes.indexOf(pane))); };
+    connect(pane, &Pane::activationWanted, this, activate);
+    connect(pane, &Pane::moved, this, [this, pane](const QByteArray &from, const QByteArray &to) {
+        if (m_inStep && pane == active())
+            walkInStep(pane, from, to);
+    });
     connect(pane, &Pane::fileActivated, this, &MainWindow::openFile);
     connect(pane, &Pane::folderChanged, this, &MainWindow::updateFolder);
     connect(pane, &Pane::opened, this, [this, pane](const QString &error) {
@@ -118,17 +124,17 @@ void MainWindow::connectPane(int index) {
     });
     connect(pane, &Pane::stateChanged, this, &MainWindow::saveState);
     connect(pane, &Pane::entryMenuWanted, this, &MainWindow::showEntryMenu);
-    connect(pane, &Pane::columnMenuWanted, this, [this, index](const QPoint &at) {
-        activate(index);
+    connect(pane, &Pane::columnMenuWanted, this, [this, activate](const QPoint &at) {
+        activate();
         showColumnMenu(at);
     });
     connect(pane, &Pane::pathMenuWanted, this,
-            [this, index](const QByteArray &path, const QPoint &at) {
-                activate(index);
+            [this, activate](const QByteArray &path, const QPoint &at) {
+                activate();
                 showPathMenu(path, at);
             });
-    connect(pane, &Pane::tabMenuWanted, this, [this, index](int tab, const QPoint &at) {
-        activate(index);
+    connect(pane, &Pane::tabMenuWanted, this, [this, activate](int tab, const QPoint &at) {
+        activate();
         showTabMenu(tab, at);
     });
     connect(pane, &Pane::marksMenuWanted, this, &MainWindow::showMarksMenu);
@@ -146,30 +152,34 @@ void MainWindow::connectPane(int index) {
 }
 
 void MainWindow::start(const QByteArray &left, const QByteArray &right) {
-    const QJsonObject state = m_store.settings.restoreTabs ? m_store.state : QJsonObject();
     for (const QJsonValue &value : m_store.state.value("recent"_L1).toArray())
         m_recent.append(QByteArray::fromPercentEncoding(value.toString().toLatin1()));
     m_places->setRecent(m_recent);
-    m_split = qBound(0.1, m_store.state.value("split"_L1).toDouble(0.5), 0.9);
     m_onePane = m_store.state.value("onePane"_L1).toBool();
     m_placesWidth = qBound(160, m_store.state.value("placesWidth"_L1).toInt(250), 480);
     const QJsonArray size = m_store.state.value("size"_L1).toArray();
     if (size.size() == 2)
         resize(qBound(560, size.at(0).toInt(), 7680), qBound(360, size.at(1).toInt(), 4320));
 
-    const QJsonArray panes = state.value("panes"_L1).toArray();
+    // The panes stand as before, also if they shall start in the home folder.
+    const QJsonObject before = m_store.state.value("view"_L1).toObject();
+    m_arrangement = Arrangement::fromJson(before.value("arrangement"_L1).toObject());
+    if (!right.isEmpty() && m_arrangement.count() < 2)
+        m_arrangement = Arrangement();
+    setPaneCount(m_arrangement.count());
+    m_inStep = before.value("inStep"_L1).toBool();
+    const QJsonArray panes = before.value("panes"_L1).toArray();
     const auto begin = [&](int index, const QByteArray &wanted) {
-        const QJsonObject before = panes.at(index).toObject();
-        if (wanted.isEmpty())
-            pane(index)->restore(before, homeFolder());
-        else
-            pane(index)->restore({{u"columns"_s, before.value("columns"_L1)},
-                                  {u"widths"_s, before.value("widths"_L1)}},
-                                 wanted);
+        QJsonObject pane = panes.at(index).toObject();
+        if (!wanted.isEmpty() || !m_store.settings.restoreTabs)
+            pane.remove("tabs"_L1);
+        this->pane(index)->restore(pane, wanted.isEmpty() ? homeFolder() : wanted);
     };
-    begin(0, left);
-    begin(1, right);
-    activate(left.isEmpty() ? qBound(0, state.value("active"_L1).toInt(), 1) : 0);
+    for (int index = 0; index < paneCount(); ++index)
+        begin(index, index == 0 ? left : index == 1 ? right : QByteArray());
+    const int last = paneCount() - 1;
+    m_destination = qBound(0, before.value("destination"_L1).toInt(1), last);
+    activate(left.isEmpty() ? qBound(0, before.value("active"_L1).toInt(), last) : 0);
     place();
     m_started = true;
 }
@@ -396,31 +406,97 @@ void MainWindow::addViewCommands() {
     addSort(u"sort.size"_s, tr("Sort by Size"), Column::Size, u"Ctrl+F6"_s);
 
     const QString panes = tr("Panes");
-    m_commands.add(u"pane.next"_s, panes, tr("Other Pane"), Icon::Swap, u"Tab"_s,
-                   [this] { activate(1 - m_active); });
-    m_commands.add(u"pane.left"_s, panes, tr("Left Pane"), Icon::ArrowLeft, u"Alt+1 Alt+F1"_s,
-                   [this] { activate(0); });
-    m_commands.add(u"pane.right"_s, panes, tr("Right Pane"), Icon::ArrowRight, u"Alt+2 Alt+F2"_s,
-                   [this] { activate(1); });
-    m_commands.add(u"pane.swap"_s, panes, tr("Swap Panes"), Icon::Swap, u"Ctrl+U"_s, [this] {
-        std::swap(m_panes[0], m_panes[1]);
-        // Their connections know the panes by number.
-        for (Pane *pane : m_panes) {
-            pane->disconnect(this);
-            pane->list()->disconnect(this);
-        }
-        connectPane(0);
-        connectPane(1);
-        activate(1 - m_active);
-        place();
-        saveState();
-    });
+    const auto several = [this] { return paneCount() > 1; };
+    m_commands
+        .add(u"pane.next"_s, panes, tr("Next Pane"), Icon::Swap, u"Tab"_s,
+             [this] { activate((m_active + 1) % paneCount()); })
+        .possible = several;
+    m_commands
+        .add(u"pane.previous"_s, panes, tr("Previous Pane"), Icon::Swap, u"Shift+Tab"_s,
+             [this] { activate((m_active + paneCount() - 1) % paneCount()); })
+        .possible = several;
+    for (int index = 0; index < Arrangement::most; ++index) {
+        const int number = index + 1;
+        const QString keys = u"Alt+%1"_s.arg(number) + (index < 2 ? u" Alt+F%1"_s.arg(number)
+                                                                 : QString());
+        m_commands
+            .add(u"pane.%1"_s.arg(number), panes, tr("Pane %1").arg(number), Icon::OnePane, keys,
+                 [this, index] { activate(index); })
+            .possible = [this, index] { return index < paneCount(); };
+    }
+    m_commands
+        .add(u"pane.swap"_s, panes, tr("Swap Panes"), Icon::Swap, u"Ctrl+U"_s,
+             [this] {
+                 m_panes.swapItemsAt(m_active, m_destination);
+                 std::swap(m_active, m_destination);
+                 place();
+                 saveState();
+             })
+        .possible = several;
+    m_commands
+        .add(u"pane.destination"_s, panes, tr("Next Destination"), Icon::Download, u"Ctrl+Shift+D"_s,
+             [this] {
+                 int next = (m_destination + 1) % paneCount();
+                 setDestination(next == m_active ? (next + 1) % paneCount() : next);
+             })
+        .possible = [this] { return paneCount() > 2; };
+    m_commands
+        .add(u"pane.inStep"_s, panes, tr("Walk in Step"), Icon::Link, u"Ctrl+Shift+W"_s,
+             [this] {
+                 m_inStep = !m_inStep;
+                 saveState();
+             })
+        .on = [this] { return m_inStep; };
     m_commands
         .add(u"view.onePane"_s, panes, tr("One Pane"), Icon::OnePane, u"Ctrl+Shift+1"_s,
              [this] { setOnePane(!m_onePane); })
         .on = [this] { return m_onePane; };
-    m_commands.add(u"pane.equal"_s, panes, tr("Equal Pane Widths"), Icon::TwoPanes, {},
-                   [this] { setSplit(0.5); });
+    m_commands
+        .add(u"pane.equal"_s, panes, tr("Equal Sizes"), Icon::TwoPanes, {},
+             [this] {
+                 m_arrangement.evenAll();
+                 place();
+                 saveState();
+             })
+        .possible = several;
+    m_commands
+        .add(u"pane.add"_s, panes, tr("Add a Pane"), Icon::Plus, u"Ctrl+Shift+N"_s,
+             [this] { addPane(); })
+        .possible = [this] { return paneCount() < Arrangement::most; };
+    m_commands
+        .add(u"pane.remove"_s, panes, tr("Remove the Pane"), Icon::Minus, u"Ctrl+Shift+X"_s,
+             [this] { removePane(m_active); })
+        .possible = several;
+    m_commands
+        .add(u"pane.turn"_s, panes, tr("Turn the Layout"), Icon::Refresh, u"Ctrl+Shift+H"_s,
+             [this] {
+                 m_arrangement.turn();
+                 place();
+                 saveState();
+             })
+        .possible = several;
+
+    const QString layouts = tr("Layouts");
+    m_commands.add(u"view.layouts"_s, layouts, tr("Layouts and Workspaces…"), Icon::Layout,
+                   u"Ctrl+Shift+0"_s, [this] { showLayouts(); });
+    const auto addLayout = [&](const QString &id, const QString &title, const QString &key,
+                               const Arrangement &arrangement) {
+        m_commands
+            .add(id, layouts, title, Icon::Layout, key,
+                 [this, arrangement] { startView(arrangement); })
+            .on = [this, arrangement] { return m_arrangement.looksLike(arrangement); };
+    };
+    addLayout(u"layout.two"_s, tr("Two Panes"), u"Ctrl+Shift+2"_s, Arrangement::beside(2));
+    addLayout(u"layout.three"_s, tr("Three Panes"), u"Ctrl+Shift+3"_s, Arrangement::beside(3));
+    addLayout(u"layout.four"_s, tr("Four Panes"), u"Ctrl+Shift+4"_s, Arrangement::ready(4).at(1));
+    addLayout(u"layout.twoStacked"_s, tr("Two Panes, Stacked"), u"Ctrl+Shift+5"_s,
+              Arrangement::stacked(2));
+    addLayout(u"layout.threeStacked"_s, tr("Three Panes, Stacked"), u"Ctrl+Shift+6"_s,
+              Arrangement::stacked(3));
+    m_commands
+        .add(u"layout.back"_s, layouts, tr("Back to the View Before"), Icon::Undo,
+             u"Ctrl+Shift+Backspace"_s, [this] { showView(QJsonObject(m_viewBefore)); })
+        .possible = [this] { return !m_viewBefore.isEmpty(); };
 
     m_commands.add(u"view.larger"_s, view, tr("Zoom In"), Icon::Plus, u"Ctrl++"_s,
                    [this] { setZoom(Theme::the().zoom() + 10); });
@@ -447,9 +523,13 @@ void MainWindow::addViewCommands() {
 // ---- State ----
 
 void MainWindow::activate(int index) {
+    index = qBound(0, index, paneCount() - 1);
+    if (index != m_active)
+        m_destination = m_active;
     m_active = index;
-    pane(index)->setActive(true);
-    pane(1 - index)->setActive(false);
+    for (Pane *pane : std::as_const(m_panes))
+        pane->setActive(pane == active());
+    updateDestination();
     if (m_onePane)
         place();
     // A field of the pane that has the keys already keeps them.
@@ -460,6 +540,20 @@ void MainWindow::activate(int index) {
     updateFilterCount();
 }
 
+void MainWindow::setDestination(int index) {
+    m_destination = index;
+    updateDestination();
+}
+
+/// Makes sure that the destination is another pane, and shows it if there is more than one other.
+void MainWindow::updateDestination() {
+    m_destination = qBound(0, m_destination, paneCount() - 1);
+    if (m_destination == m_active)
+        m_destination = (m_active + 1) % paneCount();
+    for (Pane *pane : std::as_const(m_panes))
+        pane->setDestination(paneCount() > 2 && pane == other());
+}
+
 void MainWindow::setOnePane(bool one) {
     m_onePane = one;
     place();
@@ -467,10 +561,167 @@ void MainWindow::setOnePane(bool one) {
     saveState();
 }
 
-void MainWindow::setSplit(double share) {
-    m_split = qBound(0.1, share, 0.9);
-    place();
+// ---- Panes and workspaces ----
+
+void MainWindow::setPaneCount(int count) {
+    while (paneCount() < count) {
+        auto *pane = new Pane(this);
+        m_panes.append(pane);
+        connectPane(pane);
+        pane->list()->setFilter(filter()->text());
+    }
+    while (paneCount() > count) {
+        Pane *pane = m_panes.takeLast();
+        pane->hide();
+        pane->deleteLater();
+    }
+    applySettings();
+}
+
+void MainWindow::addPane() {
+    if (paneCount() >= Arrangement::most)
+        return;
+    const QByteArray folder = active()->folder();
+    m_arrangement.addPane();
+    m_onePane = false;
+    setPaneCount(paneCount() + 1);
+    m_panes.last()->restore({}, folder);
+    activate(paneCount() - 1);
     saveState();
+}
+
+void MainWindow::removePane(int index) {
+    if (paneCount() <= 1)
+        return;
+    m_arrangement.removePane(index);
+    m_panes.move(index, paneCount() - 1);
+    const int before = m_active;
+    m_active = qMin(index, paneCount() - 2);
+    if (m_destination == index)
+        m_destination = 0;
+    else if (m_destination > index)
+        --m_destination;
+    const int next = before == index ? m_active : before - (before > index ? 1 : 0);
+    // The keys must not stay in a pane that is about to go.
+    m_active = next;
+    list()->setFocus();
+    setPaneCount(paneCount() - 1);
+    activate(next);
+    saveState();
+}
+
+QJsonObject MainWindow::view(bool allTabs) const {
+    QJsonArray panes;
+    for (const Pane *pane : m_panes)
+        panes.append(pane->state(allTabs));
+    return {{u"arrangement"_s, m_arrangement.toJson()},
+            {u"panes"_s, panes},
+            {u"active"_s, m_active},
+            {u"destination"_s, m_destination},
+            {u"inStep"_s, m_inStep}};
+}
+
+void MainWindow::showView(const QJsonObject &wanted) {
+    m_viewBefore = view();
+    m_onePane = false;
+    m_arrangement = Arrangement::fromJson(wanted.value("arrangement"_L1).toObject());
+    m_active = 0;
+    list()->setFocus();
+    setPaneCount(m_arrangement.count());
+    m_inStep = wanted.value("inStep"_L1).toBool();
+    const QJsonArray panes = wanted.value("panes"_L1).toArray();
+    for (int index = 0; index < paneCount(); ++index)
+        pane(index)->restore(panes.at(index).toObject(), homeFolder());
+    activate(wanted.value("active"_L1).toInt());
+    m_destination = wanted.value("destination"_L1).toInt(1);
+    updateDestination();
+    m_toolbar->updateStates();
+    saveState();
+}
+
+void MainWindow::startView(const Arrangement &arrangement) {
+    showView({{u"arrangement"_s, arrangement.toJson()}});
+}
+
+/// The other panes go the same way, as far as they have such folders.
+void MainWindow::walkInStep(const Pane *leader, const QByteArray &from, const QByteArray &to) {
+    const auto below = [](const QByteArray &folder, const QByteArray &path) {
+        const QByteArray start = joined(folder, "x").chopped(1);
+        return path.startsWith(start) ? path.sliced(start.size()) : QByteArray();
+    };
+    const QByteArray down = below(from, to);
+    const QByteArray up = below(to, from);
+    if (down.isEmpty() && up.isEmpty())
+        return;
+    for (Pane *pane : std::as_const(m_panes)) {
+        if (pane == leader || pane->isSearching())
+            continue;
+        QByteArray folder = pane->folder();
+        for (qsizetype i = 0; !up.isEmpty() && i <= up.count('/'); ++i)
+            folder = parentOf(folder);
+        if (!down.isEmpty())
+            folder = joined(folder, down);
+        if (folder != pane->folder() && QFileInfo(readable(folder)).isDir())
+            pane->open(folder);
+    }
+}
+
+void MainWindow::showLayouts() {
+    auto *menu = new LayoutMenu(this, m_arrangement, m_store.settings.workspaces,
+                                !m_viewBefore.isEmpty());
+    const auto command = [this](const QString &id) { return [this, id] { m_commands.run(id); }; };
+    connect(menu, &LayoutMenu::chosen, this, &MainWindow::startView);
+    connect(menu, &LayoutMenu::addWanted, this, command(u"pane.add"_s));
+    connect(menu, &LayoutMenu::removeWanted, this, command(u"pane.remove"_s));
+    connect(menu, &LayoutMenu::turnWanted, this, command(u"pane.turn"_s));
+    connect(menu, &LayoutMenu::evenWanted, this, command(u"pane.equal"_s));
+    connect(menu, &LayoutMenu::backWanted, this, command(u"layout.back"_s));
+    connect(menu, &LayoutMenu::saveWanted, this, [this] { askForWorkspaceName(-1); });
+    connect(menu, &LayoutMenu::renameWanted, this, &MainWindow::askForWorkspaceName);
+    QList<Workspace> &workspaces = m_store.settings.workspaces;
+    connect(menu, &LayoutMenu::workspaceWanted, this,
+            [this, &workspaces](int index) { showView(QJsonObject(workspaces.at(index).view)); });
+    connect(menu, &LayoutMenu::updateWanted, this, [this, &workspaces](int index) {
+        workspaces[index].view = view(false);
+        m_store.save();
+        m_notice->show(tr("Updated “%1”").arg(workspaces.at(index).name), {}, {});
+    });
+    connect(menu, &LayoutMenu::deleteWanted, this, [this, &workspaces](int index) {
+        const Workspace gone = workspaces.takeAt(index);
+        m_store.save();
+        m_notice->show(tr("Deleted “%1”").arg(gone.name), tr("Undo"), [this, gone, index] {
+            m_store.settings.workspaces.insert(index, gone);
+            m_store.save();
+        });
+    });
+    const QWidget *button = m_toolbar->buttonFor(u"view.layouts"_s);
+    menu->openBelow(button ? button : m_toolbar);
+}
+
+/// For a new workspace (-1) with what is shown now, or a new name for an old one.
+void MainWindow::askForWorkspaceName(int index) {
+    const QList<Workspace> &workspaces = m_store.settings.workspaces;
+    const bool isNew = index < 0;
+    const auto check = [this, index](const QString &text) {
+        const QList<Workspace> &all = m_store.settings.workspaces;
+        for (qsizetype i = 0; i < all.size(); ++i)
+            if (i != index && all.at(i).name == text.trimmed())
+                return tr("This name is already taken");
+        return text.trimmed().isEmpty() ? tr("Type a name") : QString();
+    };
+    askForText(
+        this, isNew ? tr("Save This View") : tr("Rename Workspace"), tr("Name"),
+        isNew ? readable(nameOf(active()->folder())) : workspaces.at(index).name,
+        isNew ? tr("Save") : tr("Rename"), check,
+        [this, index](const QString &text) {
+            QList<Workspace> &all = m_store.settings.workspaces;
+            if (index < 0)
+                all.append({text.trimmed(), view(false)});
+            else if (index < all.size())
+                all[index].name = text.trimmed();
+            m_store.save();
+        },
+        isNew ? tr("It keeps how the panes stand and the folder of each pane.") : QString());
 }
 
 void MainWindow::setZoom(int percent) {
@@ -529,10 +780,8 @@ void MainWindow::saveState() {
     for (const QByteArray &folder : std::as_const(m_recent))
         recent.append(QString::fromLatin1(folder.toPercentEncoding("/ ")));
     m_store.state = QJsonObject{
-        {u"panes"_s, QJsonArray{pane(0)->state(), pane(1)->state()}},
-        {u"active"_s, m_active},
+        {u"view"_s, view()},
         {u"onePane"_s, m_onePane},
-        {u"split"_s, m_split},
         {u"placesWidth"_s, m_placesWidth},
         {u"recent"_s, recent},
         {u"size"_s, QJsonArray{width(), height()}},
@@ -619,16 +868,16 @@ void MainWindow::place() {
         bottom -= tall + space;
     }
     m_notice->setBottom(height() - bottom);
-    pane(m_active)->show();
-    pane(1 - m_active)->setVisible(!m_onePane);
+    m_panesArea = QRect(left, top, room, bottom - top);
+    for (Pane *pane : std::as_const(m_panes))
+        pane->setVisible(!m_onePane || pane == active());
     if (m_onePane) {
-        active()->setGeometry(left, top, room, bottom - top);
+        active()->setGeometry(m_panesArea);
         return;
     }
-    const int least = qMin(px(paneLeast), (room - space) / 2);
-    const int first = qBound(least, qRound((room - space) * m_split), room - space - least);
-    pane(0)->setGeometry(left, top, first, bottom - top);
-    pane(1)->setGeometry(left + first + space, top, room - space - first, bottom - top);
+    const QList<QRect> where = m_arrangement.places(m_panesArea, space, px(paneLeast));
+    for (qsizetype i = 0; i < qMin(where.size(), m_panes.size()); ++i)
+        m_panes.at(i)->setGeometry(where.at(i));
 }
 
 void MainWindow::resizeEvent(QResizeEvent *) {
@@ -650,7 +899,8 @@ void MainWindow::paintEvent(QPaintEvent *event) {
     QPainter(this).fillRect(event->rect(), Theme::the().colors().window);
 }
 
-MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges) const {
+MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges,
+                                    Arrangement::Border *between) const {
     if (!isMaximized() && !isFullScreen()) {
         Qt::Edges near;
         const int corner = px(16);
@@ -672,10 +922,15 @@ MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges) co
         if (position.x() > right && position.x() <= right + px(gap) + 1)
             return Grip::PlacesWidth;
     }
-    if (!m_onePane && position.y() >= pane(0)->y() &&
-        position.y() <= pane(0)->geometry().bottom() &&
-        position.x() > pane(0)->geometry().right() && position.x() < pane(1)->x())
-        return Grip::Split;
+    if (m_onePane)
+        return Grip::None;
+    for (const auto &one : m_arrangement.borders(m_panesArea, px(gap), px(paneLeast))) {
+        if (one.where.contains(position)) {
+            if (between)
+                *between = one;
+            return Grip::Panes;
+        }
+    }
     return Grip::None;
 }
 
@@ -683,7 +938,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event) {
     if (event->button() != Qt::LeftButton)
         return;
     Qt::Edges edges;
-    m_grip = gripAt(event->position().toPoint(), &edges);
+    m_grip = gripAt(event->position().toPoint(), &edges, &m_border);
     if (m_grip == Grip::Border) {
         m_grip = Grip::None;
         if (windowHandle())
@@ -693,24 +948,22 @@ void MainWindow::mousePressEvent(QMouseEvent *event) {
 
 void MainWindow::mouseMoveEvent(QMouseEvent *event) {
     const QPoint position = event->position().toPoint();
-    if (m_grip == Grip::Split) {
-        const int left = pane(0)->x();
-        const int room = width() - left - px(border) - px(gap);
-        double share = static_cast<double>(position.x() - px(gap) / 2 - left) / room;
-        // The middle holds the border a little.
-        if (qAbs(share - 0.5) * room < px(12))
-            share = 0.5;
-        setSplit(share);
+    if (m_grip == Grip::Panes) {
+        m_arrangement.drag(m_border, position, m_panesArea, px(gap), px(paneLeast));
+        place();
     } else if (m_grip == Grip::PlacesWidth) {
         const int wanted = qRound((position.x() - px(border)) * 100.0 / Theme::the().zoom());
         m_placesWidth = qBound(160, wanted, 480);
         place();
     } else {
         Qt::Edges edges;
-        const Grip grip = gripAt(position, &edges);
+        Arrangement::Border between;
+        const Grip grip = gripAt(position, &edges, &between);
         Qt::CursorShape shape = Qt::ArrowCursor;
-        if (grip == Grip::Split || grip == Grip::PlacesWidth)
+        if (grip == Grip::PlacesWidth || (grip == Grip::Panes && between.upright))
             shape = Qt::SplitHCursor;
+        else if (grip == Grip::Panes)
+            shape = Qt::SplitVCursor;
         else if (grip == Grip::Border) {
             const bool across = edges & (Qt::LeftEdge | Qt::RightEdge);
             const bool along = edges & (Qt::TopEdge | Qt::BottomEdge);
@@ -731,9 +984,12 @@ void MainWindow::mouseReleaseEvent(QMouseEvent *) {
 }
 
 void MainWindow::mouseDoubleClickEvent(QMouseEvent *event) {
-    const Grip grip = gripAt(event->position().toPoint());
-    if (grip == Grip::Split) {
-        setSplit(0.5);
+    Arrangement::Border between;
+    const Grip grip = gripAt(event->position().toPoint(), nullptr, &between);
+    if (grip == Grip::Panes) {
+        m_arrangement.even(between);
+        place();
+        saveState();
     } else if (grip == Grip::PlacesWidth) {
         m_placesWidth = 250;
         place();
@@ -804,6 +1060,24 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         add({"file.trash"});
     } else {
         add({"file.newFolder", "file.newFile"});
+        Menu *tint = menu->addSubmenu(tr("Color of the Pane"), Icon::Circle);
+        const auto addTint = [&](const QString &title, const QColor &color) {
+            Pane *pane = active();
+            QAction *action = tint->addEntry(title, Icon::None, [this, pane, color] {
+                pane->setTint(color);
+                saveState();
+            });
+            action->setCheckable(true);
+            action->setChecked(pane->tint() == color);
+        };
+        addTint(tr("None"), {});
+        addTint(tr("Red"), 0xE5484D);
+        addTint(tr("Orange"), 0xE58A1F);
+        addTint(tr("Yellow"), 0xD9B011);
+        addTint(tr("Green"), 0x2E9E5B);
+        addTint(tr("Blue"), 0x0A84FF);
+        addTint(tr("Purple"), 0x8E5CE6);
+        addTint(tr("Pink"), 0xE0458B);
         add({"edit.paste", "go.refresh", "go.search"});
         add({"mark.all", "mark.opposite", "mark.pattern"});
         add({"tab.new", "edit.copyFolderPath"});

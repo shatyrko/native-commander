@@ -367,7 +367,11 @@ private slots:
         m_window->active()->newTab(QFile::encodeName(m_files->path()));
         key(Qt::Key_F6, Qt::ControlModifier);
         key(Qt::Key_Tab);
-        m_window->setSplit(0.3);
+        const QRect left = m_window->pane(0)->geometry();
+        const QPoint border(left.right() + 3, left.center().y());
+        QTest::mousePress(m_window.get(), Qt::LeftButton, {}, border);
+        QTest::mouseMove(m_window.get(), border - QPoint(150, 0));
+        QTest::mouseRelease(m_window.get(), Qt::LeftButton, {}, border - QPoint(150, 0));
         m_window->close();
         m_window.reset();
         m_store = std::make_unique<Store>();

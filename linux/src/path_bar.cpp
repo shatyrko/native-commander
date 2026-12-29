@@ -34,6 +34,11 @@ void PathBar::setOn(bool active) {
     update();
 }
 
+void PathBar::setGround(const QColor &ground) {
+    m_ground = ground;
+    update();
+}
+
 void PathBar::measure() {
     m_parts.clear();
     QList<QByteArray> folders{m_path};
@@ -120,7 +125,9 @@ void PathBar::paintEvent(QPaintEvent *) {
     }
 
     // The edge fades where the path goes on.
-    const QColor ground = painted ? colors.accent : colors.pane;
+    const QColor ground = painted              ? colors.accent
+                          : m_ground.isValid() ? m_ground
+                                               : colors.pane;
     const int fade = px(26);
     const auto fadeOut = [&](const QRect &where, bool toRight) {
         QLinearGradient gradient(where.topLeft(), where.topRight());

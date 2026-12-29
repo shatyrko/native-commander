@@ -13,6 +13,12 @@ struct Favorite {
     QString name; ///< Empty for the name of the folder itself.
 };
 
+/// How many panes there are, how they stand, and which folder each of them shows.
+struct Workspace {
+    QString name;
+    QJsonObject view;
+};
+
 /// What the person has chosen. Everything here can be changed in the window of the settings.
 struct Settings {
     Theme::Mode mode = Theme::Mode::Auto;
@@ -30,6 +36,7 @@ struct Settings {
     bool placesShown = true;
     bool recentShown = true;
     QList<Favorite> favorites;
+    QList<Workspace> workspaces;
 
     bool askBeforeCopy = true;
     bool askBeforeTrash = true;

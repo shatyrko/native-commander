@@ -1,5 +1,6 @@
 #pragma once
 
+#include "arrangement.h"
 #include "commands.h"
 #include "listing.h"
 #include "operations.h"
@@ -27,9 +28,12 @@ public:
     /// Shows what was open last time, or the given folders.
     void start(const QByteArray &left, const QByteArray &right);
 
-    Pane *pane(int index) const { return m_panes.at(static_cast<size_t>(index)); }
+    Pane *pane(int index) const { return m_panes.at(index); }
+    int paneCount() const { return static_cast<int>(m_panes.size()); }
     Pane *active() const { return pane(m_active); }
-    Pane *other() const { return pane(1 - m_active); }
+    /// Where files go from the active pane: the one that was active before it. With a single pane
+    /// that is the pane itself.
+    Pane *other() const { return pane(m_destination); }
     FileList *list() const { return active()->list(); }
     QLineEdit *filter() const { return m_toolbar->filter(); }
     Commands &commands() { return m_commands; }
@@ -39,8 +43,16 @@ public:
 
     void activate(int index);
     void setOnePane(bool one);
-    /// The share of the left pane, from 0 to 1.
-    void setSplit(double share);
+    const Arrangement &arrangement() const { return m_arrangement; }
+    /// Starts a new view with panes that stand like this, all in the home folder. The old view can be
+    /// brought back.
+    void startView(const Arrangement &arrangement);
+    void addPane();
+    void removePane(int index);
+    void setDestination(int index);
+    /// Panes, their places and folders. With only one tab for each pane, for a workspace.
+    QJsonObject view(bool allTabs = true) const;
+    void showView(const QJsonObject &view);
     void setZoom(int percent);
 
 protected:
@@ -56,7 +68,7 @@ protected:
 
 private:
     /// What is below the pointer between the cards and at the border of the window.
-    enum class Grip { None, Split, PlacesWidth, Border };
+    enum class Grip { None, Panes, PlacesWidth, Border };
 
     void addCommands();
     void addFileCommands();
@@ -64,9 +76,15 @@ private:
     void addNavigationCommands();
     void addMarkCommands();
     void addViewCommands();
-    void connectPane(int index);
+    void connectPane(Pane *pane);
+    void setPaneCount(int count);
+    void updateDestination();
+    void walkInStep(const Pane *leader, const QByteArray &from, const QByteArray &to);
+    void showLayouts();
+    void askForWorkspaceName(int index);
     void place();
-    Grip gripAt(const QPoint &position, Qt::Edges *edges = nullptr) const;
+    Grip gripAt(const QPoint &position, Qt::Edges *edges = nullptr,
+                Arrangement::Border *between = nullptr) const;
     void updateFolder();
     void updateFilterCount();
     void rememberFolder(const QByteArray &folder);
@@ -122,16 +140,22 @@ private:
     QWidget *m_placesCard;
     Places *m_places;
     Toolbar *m_toolbar;
-    std::array<Pane *, 2> m_panes;
+    QList<Pane *> m_panes;
+    Arrangement m_arrangement;
     JobBar *m_jobBar;
     Notice *m_notice;
     QPointer<JobPanel> m_jobPanel;
     int m_active = 0;
+    int m_destination = 1;
     bool m_onePane = false;
-    double m_split = 0.5;
+    bool m_inStep = false;
+    /// What was shown before the last change of the whole view.
+    QJsonObject m_viewBefore;
     int m_placesWidth = 250;
     QList<QByteArray> m_recent;
     Grip m_grip = Grip::None;
+    Arrangement::Border m_border;
+    QRect m_panesArea;
     bool m_started = false;
     bool m_canUndo = false;
     bool m_canRedo = false;

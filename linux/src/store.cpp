@@ -120,6 +120,9 @@ void Store::load() {
     } else {
         settings.favorites = usualFavorites();
     }
+    for (const QJsonValue &value : from.value("workspaces"_L1).toArray())
+        settings.workspaces.append({value.toObject().value("name"_L1).toString(),
+                                    value.toObject().value("view"_L1).toObject()});
     const QJsonObject keys = from.value("keys"_L1).toObject();
     for (auto it = keys.begin(); it != keys.end(); ++it) {
         QStringList texts;
@@ -144,6 +147,10 @@ void Store::saveNow() {
     for (const Favorite &favorite : std::as_const(settings.favorites))
         favorites.append(
             QJsonObject{{u"path"_s, encoded(favorite.path)}, {u"name"_s, favorite.name}});
+    QJsonArray workspaces;
+    for (const Workspace &workspace : std::as_const(settings.workspaces))
+        workspaces.append(
+            QJsonObject{{u"name"_s, workspace.name}, {u"view"_s, workspace.view}});
     QJsonObject keys;
     for (auto it = settings.keys.cbegin(); it != settings.keys.cend(); ++it)
         keys.insert(it.key(), QJsonArray::fromStringList(it.value()));
@@ -168,6 +175,7 @@ void Store::saveNow() {
         {u"showDone"_s, settings.showDone},
         {u"editor"_s, settings.editor},
         {u"favorites"_s, favorites},
+        {u"workspaces"_s, workspaces},
         {u"keys"_s, keys},
     };
     writeObject(folder() + "/settings.json"_L1, to);

@@ -148,7 +148,7 @@ void MainWindow::transfer(Transfer kind, const QList<QByteArray> &sources,
         std::all_of(sources.cbegin(), sources.cend(),
                     [&](const QByteArray &source) { return parentOf(source) == destination; });
     // Nobody sees where files go in these cases, so the plan is always shown.
-    if (ask || sameFolder || m_onePane) {
+    if (ask || sameFolder || m_onePane || paneCount() < 2) {
         auto *dialog =
             new CopyDialog(this, m_operations, kind, sources, destination,
                            sameFolder && kind == Transfer::Copy, m_store.settings.askBeforeCopy);

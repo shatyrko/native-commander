@@ -40,6 +40,7 @@ enum class Icon {
     Home,
     Image,
     Info,
+    Layout,
     Link,
     List,
     Lock,

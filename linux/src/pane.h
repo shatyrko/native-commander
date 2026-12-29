@@ -65,14 +65,23 @@ public:
 
     void setActive(bool active);
     bool isActive() const { return m_active; }
+    /// Whether files go here from the active pane. It is shown when that is not obvious.
+    void setDestination(bool destination);
+    bool isDestination() const { return m_destination; }
+    /// Colours the ground lightly; an invalid colour takes that away.
+    void setTint(const QColor &tint);
+    const QColor &tint() const { return m_tint; }
 
-    QJsonObject state() const;
+    /// With only the current tab, for a workspace.
+    QJsonObject state(bool allTabs = true) const;
     void restore(const QJsonObject &state, const QByteArray &otherwise);
 
 signals:
     /// `error` is empty if the folder was read.
     void opened(const QString &error);
     void folderChanged();
+    /// The person went from one folder to another, but not back or forward.
+    void moved(const QByteArray &from, const QByteArray &to);
     void fileActivated(const QByteArray &path);
     void activationWanted();
     void entryMenuWanted(const QPoint &globalPosition, bool onEntry);
@@ -137,6 +146,7 @@ private:
     void giveUpReading();
     QRect countRect() const;
     QRect plusRect() const;
+    QColor ground() const;
 
     QList<Tab> m_tabs;
     int m_current = 0;
@@ -158,6 +168,8 @@ private:
     bool m_foundWhileHeld = false;
 
     bool m_active = false;
+    bool m_destination = false;
+    QColor m_tint;
     bool m_stripAlways = false;
     bool m_reading = false;
     double m_readMilliseconds = 0;
