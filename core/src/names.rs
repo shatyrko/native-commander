@@ -24,8 +24,39 @@ pub fn fold(text: &str) -> String {
     out
 }
 
-/// Appends to `out` bytes that sort like the folded text, except that a run of digits sorts by its
-/// value: it is written as a mark, the number of digits without leading zeros, and those digits.
+/// The small Cyrillic letters in the order of the alphabets that use them. Unicode puts the letters
+/// that Russian does not have, such as the Ukrainian `і`, `ї`, `є` and `ґ`, behind `я`.
+const CYRILLIC: &str = "абвгґдђѓеѐёєжзѕиѝіїйјклљмнњопрстћќуўфхцчџшщъыьэюя";
+
+/// By code point from `а` (U+0430) to `ґ` (U+0491): the letter that stands at this place of
+/// [`CYRILLIC`] when the alphabet is written without gaps. 0 for everything else.
+const CYRILLIC_PLACES: [u8; 0x62] = {
+    let mut places = [0; 0x62];
+    let bytes = CYRILLIC.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        // Every letter takes two bytes: 110xxxxx 10xxxxxx.
+        let letter = ((bytes[index] as usize & 0x1f) << 6) | (bytes[index + 1] as usize & 0x3f);
+        places[letter - 0x430] = (index / 2) as u8 + 1;
+        index += 2;
+    }
+    places
+};
+
+/// The two bytes of a Cyrillic letter, moved to its place in the alphabet.
+fn alphabetical(first: u8, second: u8) -> Option<[u8; 2]> {
+    if !matches!(first, 0xd0..=0xd2) {
+        return None;
+    }
+    let letter = ((usize::from(first) & 0x1f) << 6) | (usize::from(second) & 0x3f);
+    let place = *CYRILLIC_PLACES.get(letter.checked_sub(0x430)?)?;
+    let moved = 0x430 + usize::from(place.checked_sub(1)?);
+    Some([0xc0 | (moved >> 6) as u8, 0x80 | (moved & 0x3f) as u8])
+}
+
+/// Appends to `out` bytes that sort like the folded text, with two exceptions. Cyrillic letters come
+/// in the order of the alphabet. A run of digits sorts by its value: it is written as a mark, the
+/// number of digits without leading zeros, and those digits.
 ///
 /// Comparing such keys is a plain comparison of bytes, which is much cheaper than parsing two names
 /// for every comparison of a sort.
@@ -33,8 +64,13 @@ pub fn natural_key_into(folded: &str, out: &mut Vec<u8>) {
     let mut rest = folded.as_bytes();
     while let Some(&byte) = rest.first() {
         if !byte.is_ascii_digit() {
-            out.push(byte);
-            rest = &rest[1..];
+            if let Some(letter) = rest.get(1).and_then(|&next| alphabetical(byte, next)) {
+                out.extend_from_slice(&letter);
+                rest = &rest[2..];
+            } else {
+                out.push(byte);
+                rest = &rest[1..];
+            }
             continue;
         }
         let run = rest.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -103,6 +139,23 @@ mod tests {
         assert_eq!(key("README"), key("readme"));
         assert_eq!(key("ЗВІТ"), key("звіт"));
         assert_eq!(key("ÉTÉ"), key("été"));
+    }
+
+    #[test]
+    fn cyrillic_letters_follow_their_alphabets() {
+        for alphabet in [
+            "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя",
+            "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+            "абвгдеёжзійклмнопрстуўфхцчшыьэюя",
+            "абвгдђежзијклљмнњопрстћуфхцчџш",
+        ] {
+            let letters: Vec<String> = alphabet.chars().map(String::from).collect();
+            assert!(letters.is_sorted_by(|a, b| key(a) < key(b)), "{alphabet}");
+        }
+        assert!(key("Їжак") < key("Йод"));
+        assert!(key("Звіт") < key("Іван"));
+        assert!(key("latin") < key("абетка"));
+        assert!(key("я") < key("\u{561}"));
     }
 
     #[test]

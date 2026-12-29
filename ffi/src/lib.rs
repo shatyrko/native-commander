@@ -3,6 +3,7 @@
 
 mod error;
 mod guard;
+mod marks;
 mod types;
 
 use std::ffi::OsStr;
@@ -12,15 +13,16 @@ use std::path::Path;
 use std::ptr;
 use std::slice;
 
-use nc_core::{Direction, Listing, ReadOptions, SortKey};
+use nc_core::{Direction, ReadOptions, SortKey, Tree};
 
 pub use error::{NcError, NcErrorCode};
 use guard::guarded;
-pub use types::NcRow;
+pub use marks::*;
+pub use types::{NcMarks, NcRow};
 
-/// One open folder. C code sees only a pointer to it.
+/// What a pane shows: a folder and the folders opened in it. C code sees only a pointer to it.
 #[derive(Debug)]
-pub struct NcListing(Listing);
+pub struct NcListing(Tree);
 
 /// Reads a folder and puts it in name order.
 ///
@@ -42,7 +44,7 @@ pub unsafe extern "C" fn nc_listing_open(
         Some(if path.is_empty() {
             Err(io::Error::new(ErrorKind::InvalidInput, "no path given"))
         } else {
-            Listing::open(Path::new(OsStr::from_bytes(path)), options)
+            Tree::open(Path::new(OsStr::from_bytes(path)), options)
         })
     });
     let (listing, report) = match result {
@@ -134,7 +136,7 @@ pub unsafe extern "C" fn nc_listing_filter(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_listing_count(listing: *const NcListing) -> usize {
     // SAFETY: the same promise.
-    unsafe { read(listing, 0, Listing::len) }
+    unsafe { read(listing, 0, Tree::len) }
 }
 
 /// The number of entries in the folder.
@@ -144,7 +146,7 @@ pub unsafe extern "C" fn nc_listing_count(listing: *const NcListing) -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_listing_total(listing: *const NcListing) -> usize {
     // SAFETY: the same promise.
-    unsafe { read(listing, 0, Listing::total) }
+    unsafe { read(listing, 0, |tree| tree.listing().total()) }
 }
 
 /// The number of folders among all entries.
@@ -154,7 +156,7 @@ pub unsafe extern "C" fn nc_listing_total(listing: *const NcListing) -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_listing_total_folders(listing: *const NcListing) -> usize {
     // SAFETY: the same promise.
-    unsafe { read(listing, 0, Listing::total_folders) }
+    unsafe { read(listing, 0, |tree| tree.listing().total_folders()) }
 }
 
 /// Whether the folder was read to its end.
@@ -164,7 +166,7 @@ pub unsafe extern "C" fn nc_listing_total_folders(listing: *const NcListing) -> 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_listing_is_complete(listing: *const NcListing) -> bool {
     // SAFETY: the same promise.
-    unsafe { read(listing, false, Listing::is_complete) }
+    unsafe { read(listing, false, |tree| tree.listing().is_complete()) }
 }
 
 /// Describes one row.
@@ -181,10 +183,7 @@ pub unsafe extern "C" fn nc_listing_row(
     if out.is_null() {
         return false;
     }
-    let find = |listing: &Listing| {
-        let (id, entry) = listing.row(row)?;
-        Some(NcRow::new(id, entry))
-    };
+    let find = |tree: &Tree| tree.row(row).map(|row| NcRow::new(&row));
     // SAFETY: the same promise.
     let found = unsafe { read(listing, None, find) };
     // SAFETY: `out` is not null, and the caller promises that it can be written to.
@@ -207,7 +206,7 @@ pub unsafe extern "C" fn nc_listing_row_of_id(
         return false;
     }
     // SAFETY: the same promise.
-    let found = unsafe { read(listing, None, |listing| listing.row_of(id)) };
+    let found = unsafe { read(listing, None, |tree| tree.row_of(id)) };
     // SAFETY: `out_row` is not null, and the caller promises that it can be written to.
     unsafe { out_row.write(found.unwrap_or(0)) };
     found.is_some()
@@ -217,11 +216,7 @@ pub unsafe extern "C" fn nc_listing_row_of_id(
 ///
 /// # Safety
 /// `listing` is null or a living listing that no other thread changes during the call.
-unsafe fn read<T>(
-    listing: *const NcListing,
-    otherwise: T,
-    question: impl FnOnce(&Listing) -> T,
-) -> T {
+unsafe fn read<T>(listing: *const NcListing, otherwise: T, question: impl FnOnce(&Tree) -> T) -> T {
     // SAFETY: promised by the caller.
     match unsafe { listing.as_ref() } {
         Some(listing) => guarded(otherwise, || question(&listing.0)),

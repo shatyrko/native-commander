@@ -1,5 +1,6 @@
 //! One folder in memory, with the order and the filter in which it is shown.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 
@@ -26,6 +27,7 @@ pub struct Listing {
     /// All ids in the current order.
     order: Vec<u32>,
     filter: String,
+    hidden_shown: bool,
     /// By id: whether the name contains `filter`.
     matches: Vec<bool>,
     /// The ids that are shown: `order` without those that do not match.
@@ -58,6 +60,7 @@ impl Listing {
             complete: true,
             folded,
             filter: String::new(),
+            hidden_shown: true,
             matches: vec![true; entries.len()],
             rows: order.clone(),
             row_of_id: order.clone(),
@@ -85,6 +88,14 @@ impl Listing {
         }
         self.filter = wanted;
         self.update_rows();
+    }
+
+    /// Shows or leaves out entries whose name starts with a dot. At first they are shown.
+    pub fn show_hidden(&mut self, shown: bool) {
+        if self.hidden_shown != shown {
+            self.hidden_shown = shown;
+            self.update_rows();
+        }
     }
 
     /// The number of rows that are shown.
@@ -126,11 +137,50 @@ impl Listing {
         }
     }
 
+    /// The entry with this id, shown or not.
+    pub fn entry(&self, id: u32) -> Option<&Entry> {
+        self.entries.get(id as usize)
+    }
+
+    /// The id of the entry with exactly this name.
+    pub fn find(&self, name: &OsStr) -> Option<u32> {
+        let index = self.entries.iter().position(|entry| entry.name() == name)?;
+        Some(as_id(index))
+    }
+
+    /// The name in the form in which names are compared and searched.
+    pub(crate) fn folded_name(&self, id: u32) -> &str {
+        self.folded.get(id as usize)
+    }
+
+    /// The ids that are shown, in the order of the rows.
+    pub(crate) fn shown_ids(&self) -> &[u32] {
+        &self.rows
+    }
+
+    /// All ids in the current order, also of entries that are not shown.
+    pub(crate) fn ordered_ids(&self) -> &[u32] {
+        &self.order
+    }
+
+    /// Whether the entry would be shown if there were no filter.
+    pub(crate) fn passes_hidden(&self, id: u32) -> bool {
+        self.hidden_shown || !self.entries[id as usize].hidden
+    }
+
+    /// Stores the size of a folder, which only somebody who has walked through it knows.
+    pub(crate) fn set_size(&mut self, id: u32, size: u64) {
+        if let Some(entry) = self.entries.get_mut(id as usize) {
+            entry.size = Some(size);
+        }
+    }
+
     fn update_rows(&mut self) {
         self.rows.clear();
         self.row_of_id.fill(HIDDEN);
         for &id in &self.order {
-            if self.matches[id as usize] {
+            let hidden = !self.hidden_shown && self.entries[id as usize].hidden;
+            if self.matches[id as usize] && !hidden {
                 self.row_of_id[id as usize] = as_id(self.rows.len());
                 self.rows.push(id);
             }

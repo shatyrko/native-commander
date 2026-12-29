@@ -1,7 +1,7 @@
 use std::mem::{offset_of, size_of};
 use std::ptr;
 
-use nc_core::{Entry, Kind, Target};
+use nc_core::{Kind, Target, TreeRow};
 
 /// One row as C sees it. The texts belong to the listing.
 #[derive(Clone, Copy, Debug)]
@@ -21,6 +21,19 @@ pub struct NcRow {
     pub hidden: bool,
     pub has_size: bool,
     pub has_modified: bool,
+    pub marked: bool,
+    pub opened: bool,
+    pub depth: u8,
+}
+
+/// How much is marked, as C sees it.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)] // The header describes every field.
+pub struct NcMarks {
+    pub count: usize,
+    pub folders: usize,
+    pub bytes: u64,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -30,6 +43,8 @@ const _: () = {
     assert!(offset_of!(NcRow, id) == 52);
     assert!(offset_of!(NcRow, kind) == 56);
     assert!(offset_of!(NcRow, has_modified) == 60);
+    assert!(offset_of!(NcRow, depth) == 63);
+    assert!(size_of::<NcMarks>() == 24);
 };
 
 // The numbers of `NcKind` and `NcTarget` in the header.
@@ -41,7 +56,8 @@ const _: () = {
 };
 
 impl NcRow {
-    pub(crate) fn new(id: u32, entry: &Entry) -> Self {
+    pub(crate) fn new(row: &TreeRow) -> Self {
+        let entry = row.entry;
         let name = entry.name().as_encoded_bytes();
         let display_name = entry.display_name();
         let modified = entry.modified;
@@ -53,12 +69,15 @@ impl NcRow {
             size: entry.size.unwrap_or(0),
             modified_seconds: modified.map_or(0, |time| time.seconds),
             modified_nanos: modified.map_or(0, |time| time.nanos),
-            id,
+            id: row.id,
             kind: entry.kind as u8,
             target: entry.target as u8,
             hidden: entry.hidden,
             has_size: entry.size.is_some(),
             has_modified: modified.is_some(),
+            marked: row.marked,
+            opened: row.opened,
+            depth: row.depth,
         }
     }
 
@@ -77,6 +96,9 @@ impl NcRow {
             hidden: false,
             has_size: false,
             has_modified: false,
+            marked: false,
+            opened: false,
+            depth: 0,
         }
     }
 }

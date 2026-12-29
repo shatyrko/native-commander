@@ -181,3 +181,95 @@ fn a_name_that_is_not_utf8_has_exact_bytes_and_a_readable_form() {
         nc_listing_free(listing);
     }
 }
+
+fn id_of(listing: *const NcListing, path: &str) -> Option<u32> {
+    let mut id = 0;
+    // SAFETY: the tests pass living listings, and the path is readable.
+    unsafe { nc_listing_find(listing, path.as_ptr(), path.len(), &mut id).then_some(id) }
+}
+
+#[test]
+fn opens_a_folder_inside_and_marks_in_it() {
+    let temp = folder_with(&["a", "b.txt"]);
+    let inner = temp.path().join("inner");
+    fs::create_dir(&inner).unwrap();
+    fs::write(inner.join("x.txt"), "x").unwrap();
+    let (listing, _) = open(temp.path());
+    let (contents, _) = open(&inner);
+
+    // SAFETY: the listing is alive until the last line; `contents` is given away once.
+    unsafe {
+        let folder = id_of(listing, "inner").unwrap();
+        assert!(nc_listing_open_folder(listing, folder, contents));
+        assert_eq!(names(listing), ["inner", "x.txt", "a", "b.txt"]);
+        assert!(row(listing, 0).unwrap().opened);
+        assert_eq!(row(listing, 1).unwrap().depth, 1);
+        let mut opened = [0];
+        assert_eq!(nc_listing_opened_folders(listing, null_mut(), 0), 1);
+        assert_eq!(
+            nc_listing_opened_folders(listing, opened.as_mut_ptr(), 1),
+            1
+        );
+        assert_eq!(opened, [folder]);
+
+        let x = id_of(listing, "inner/x.txt").unwrap();
+        let path = nc_listing_path(listing, x);
+        assert_eq!(
+            slice::from_raw_parts(path.data, path.length),
+            b"inner/x.txt"
+        );
+        nc_bytes_free(path);
+        let mut parent = 0;
+        assert!(nc_listing_parent(listing, x, &mut parent));
+        assert_eq!(parent, folder);
+
+        assert!(nc_listing_mark(listing, x, true));
+        assert_eq!(
+            nc_listing_mark_pattern(listing, b"*.txt".as_ptr(), 5, false, true),
+            1
+        );
+        assert_eq!(nc_listing_marks(listing).count, 2);
+        let mut chosen = [0; 8];
+        assert_eq!(nc_listing_chosen(listing, chosen.as_mut_ptr(), 8), 2);
+
+        let (again, _) = open(temp.path());
+        nc_listing_take_over(again, listing);
+        assert_eq!(nc_listing_marks(again).count, 2);
+        assert!(nc_listing_close_folder(
+            again,
+            id_of(again, "inner").unwrap()
+        ));
+        assert_eq!(names(again), ["inner", "a", "b.txt"]);
+        nc_listing_free(again);
+    }
+}
+
+#[test]
+fn null_is_harmless_for_folders_and_marks() {
+    let temp = folder_with(&["a"]);
+    let (listing, _) = open(temp.path());
+    let (contents, _) = open(temp.path());
+    // SAFETY: null is allowed everywhere; `contents` is given away once.
+    unsafe {
+        assert!(!nc_listing_open_folder(null_mut(), 0, contents));
+        assert!(!nc_listing_open_folder(listing, 0, null_mut()));
+        assert!(!nc_listing_refresh_folder(listing, 0, null_mut()));
+        assert!(!nc_listing_close_folder(listing, 9));
+        nc_listing_take_over(null_mut(), null_mut());
+        nc_listing_take_over(listing, null_mut());
+        assert!(!nc_listing_parent(listing, 0, null_mut()));
+        assert!(!nc_listing_find(listing, null(), 0, null_mut()));
+        assert!(!nc_listing_entry(listing, 0, null_mut()));
+        assert!(nc_listing_path(listing, 77).data.is_null());
+        nc_bytes_free(nc_listing_path(null(), 0));
+        assert!(!nc_listing_mark(listing, 77, true));
+        nc_listing_mark_rows(null_mut(), 0, 9, true);
+        assert!(!nc_listing_mark_all(listing, 77));
+        assert_eq!(nc_listing_mark_pattern(listing, null(), 0, true, true), 0);
+        assert_eq!(nc_listing_mark_differences(listing, listing), 0);
+        assert_eq!(nc_listing_mark_differences(listing, null_mut()), 0);
+        assert_eq!(nc_listing_marks(null()).count, 0);
+        assert_eq!(nc_listing_chosen(null(), null_mut(), 5), 0);
+        nc_listing_free(listing);
+    }
+}

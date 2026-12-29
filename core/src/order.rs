@@ -110,7 +110,7 @@ fn extension_ranks<'a>(
 }
 
 /// The part after the last dot. A leading dot marks a hidden file and does not start an extension.
-fn extension(name: &str) -> &str {
+pub fn extension(name: &str) -> &str {
     match name.rfind('.') {
         Some(dot) if dot > 0 => &name[dot + 1..],
         _ => "",

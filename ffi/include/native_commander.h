@@ -1,13 +1,16 @@
 /*
  * The C interface of the Native Commander core.
  *
- * A listing is one folder read into memory, with the order and the filter in which it is shown.
- * A window asks for the rows it draws, one at a time; the listing as a whole is never copied.
+ * A listing is one folder read into memory, with the order and the filter in which it is shown, the
+ * folders that were opened inside of it, and the marks. A window asks for the rows it draws, one at a
+ * time; the listing as a whole is never copied.
  *
  * Ownership
  *   nc_listing_open gives the listing to the caller, who ends its life with nc_listing_free.
  *   The texts in an NcRow belong to the listing: do not free them. They stay valid until
- *   nc_listing_free, also after a sort or a filter.
+ *   nc_listing_free, also after a sort or a filter. The texts of rows inside of an opened folder end
+ *   earlier: when that folder is closed or refreshed.
+ *   An NcBytes belongs to the caller, who frees it with nc_bytes_free.
  *   Texts passed in are read during the call and not kept.
  *
  * Threads
@@ -94,7 +97,29 @@ typedef struct NcRow {
     bool hidden;                 /* the name starts with a dot */
     bool has_size;
     bool has_modified;
+    bool marked;
+    bool opened;                 /* a folder whose contents are shown below it */
+    uint8_t depth;               /* 0 in the folder itself, 1 in a folder opened in it, ... */
 } NcRow;
+
+/* Bytes that the caller frees with nc_bytes_free. data is NULL if there are none. */
+typedef struct NcBytes {
+    uint8_t *data; /* not zero-terminated */
+    size_t length;
+} NcBytes;
+
+typedef struct NcMarks {
+    size_t count;   /* all marked entries */
+    size_t folders; /* how many of them are folders */
+    uint64_t bytes; /* of all that have a known size */
+} NcMarks;
+
+typedef enum NcMarkAll {
+    NC_UNMARK_ALL = 0,
+    NC_MARK_ALL = 1,
+    NC_MARK_OPPOSITE = 2, /* mark what is not marked and the other way round */
+    NC_MARK_AGAIN = 3     /* bring back the marks that were taken away last */
+} NcMarkAll;
 
 /*
  * Reads a folder and puts it in name order. This can take long, so call it on a background thread.
@@ -120,6 +145,9 @@ bool nc_listing_sort(NcListing *listing, uint32_t key, uint32_t direction);
  */
 bool nc_listing_filter(NcListing *listing, const uint8_t *text, size_t text_length);
 
+/* Shows or leaves out entries whose name starts with a dot. At first they are shown. */
+void nc_listing_show_hidden(NcListing *listing, bool shown);
+
 /* The number of rows that are shown. */
 size_t nc_listing_count(const NcListing *listing);
 
@@ -138,6 +166,92 @@ bool nc_listing_row(const NcListing *listing, size_t row, NcRow *out);
 /* Finds the row in which an entry is shown now; false if the filter hides it. */
 bool nc_listing_row_of_id(const NcListing *listing, uint32_t id, size_t *out_row);
 
+/* Describes an entry, shown or not; false, with an empty NcRow, if there is no such entry. */
+bool nc_listing_entry(const NcListing *listing, uint32_t id, NcRow *out);
+
+/* ---- Folders opened inside of the listing ---- */
+
+/*
+ * Shows the contents of a folder below its row. contents comes from nc_listing_open with the path of
+ * that folder; it belongs to the library after this call, also if the call returns false.
+ */
+bool nc_listing_open_folder(NcListing *listing, uint32_t id, NcListing *contents);
+
+/* Replaces the contents of an opened folder by what was read now. Marks and opened folders stay. */
+bool nc_listing_refresh_folder(NcListing *listing, uint32_t id, NcListing *contents);
+
+/* Hides the contents of a folder again, with everything opened and marked in it. */
+bool nc_listing_close_folder(NcListing *listing, uint32_t id);
+
+/*
+ * Writes the ids of the opened folders to out, outer ones first, but not more than capacity. Returns
+ * how many there are, so a first call with NULL and 0 tells how much room is needed.
+ */
+size_t nc_listing_opened_folders(const NcListing *listing, uint32_t *out, size_t capacity);
+
+/*
+ * After the folder was read again: takes over the order, the filter, the marks and the opened folders
+ * of the old listing and frees it. Ids change; find the cursor again by its path. The opened folders
+ * keep what was read before, until nc_listing_refresh_folder.
+ */
+void nc_listing_take_over(NcListing *listing, NcListing *old);
+
+/* The opened folder in which an entry lies; false for an entry of the folder itself. */
+bool nc_listing_parent(const NcListing *listing, uint32_t id, uint32_t *out);
+
+/* The path of an entry inside of the folder of the listing, for example "photos/2026/sea.jpg". */
+NcBytes nc_listing_path(const NcListing *listing, uint32_t id);
+
+/* Finds an entry by that path. */
+bool nc_listing_find(const NcListing *listing, const uint8_t *path, size_t path_length, uint32_t *out);
+
+void nc_bytes_free(NcBytes bytes);
+
+/* ---- Finding and marking ---- */
+
+/* The next row, from from_row on and round the end, whose name starts with the text (UTF-8). */
+bool nc_listing_find_start(const NcListing *listing, const uint8_t *text, size_t text_length,
+                           size_t from_row, size_t *out_row);
+
+bool nc_listing_mark(NcListing *listing, uint32_t id, bool marked);
+
+/* Marks or unmarks the rows from first to last, both included. */
+void nc_listing_mark_rows(NcListing *listing, size_t first, size_t last, bool marked);
+
+/*
+ * how is an NcMarkAll. Marking all leaves out what is shown in opened folders: a marked folder already
+ * stands for its contents.
+ */
+bool nc_listing_mark_all(NcListing *listing, uint32_t how);
+
+/*
+ * Marks or unmarks the shown entries of the folder itself whose names fit a pattern such as
+ * "*.jpg; *.png | draft*": several patterns, and behind the bar what to leave out. Text without * and ?
+ * fits anywhere in a name. Returns how many fit.
+ */
+size_t nc_listing_mark_pattern(NcListing *listing, const uint8_t *pattern, size_t pattern_length,
+                               bool with_folders, bool marked);
+
+/* The same for all files with the extension of this one. */
+size_t nc_listing_mark_same_extension(NcListing *listing, uint32_t id, bool marked);
+
+/*
+ * Marks in each of the two listings what the other one does not have, or has in an older state. All
+ * earlier marks go. Returns how many are marked.
+ */
+size_t nc_listing_mark_differences(NcListing *one, NcListing *other);
+
+NcMarks nc_listing_marks(const NcListing *listing);
+
+/*
+ * Writes the ids of the marked entries to out, like nc_listing_opened_folders. What lies in a marked
+ * folder is left out.
+ */
+size_t nc_listing_chosen(const NcListing *listing, uint32_t *out, size_t capacity);
+
+/* Stores the size of a folder, which the library does not know by itself. */
+void nc_listing_set_size(NcListing *listing, uint32_t id, uint64_t size);
+
 /*
  * The library is built from ffi/src/lib.rs, which checks the same numbers. A change on one side only
  * does not compile.
@@ -155,6 +269,9 @@ NC_CHECK(offsetof(NcRow, size) == 32);
 NC_CHECK(offsetof(NcRow, id) == 52);
 NC_CHECK(offsetof(NcRow, kind) == 56);
 NC_CHECK(offsetof(NcRow, has_modified) == 60);
+NC_CHECK(offsetof(NcRow, depth) == 63);
+NC_CHECK(sizeof(NcBytes) == 16);
+NC_CHECK(sizeof(NcMarks) == 24);
 #endif
 #undef NC_CHECK
 

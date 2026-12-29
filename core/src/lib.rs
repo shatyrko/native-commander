@@ -1,15 +1,20 @@
 //! The part of Native Commander that does not know about any window.
 //!
 //! [`Listing`] is one folder read into memory, together with the order and the filter in which it is
-//! shown. A front end asks it for one row at a time.
+//! shown. [`Tree`] is what a pane shows: a listing, the folders opened inside of it, and the marks. A
+//! front end asks it for one row at a time.
 
 mod entry;
 mod listing;
 mod names;
 mod order;
+mod pattern;
 mod read;
+mod tree;
 
 pub use entry::{Entry, Kind, Target, Timestamp};
 pub use listing::Listing;
 pub use order::{Direction, SortKey};
+pub use pattern::Pattern;
 pub use read::{ReadOptions, default_threads};
+pub use tree::{Marks, Tree, TreeRow};
