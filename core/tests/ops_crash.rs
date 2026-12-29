@@ -324,6 +324,9 @@ fn run_until(world: &World, task: &str, last: usize) -> bool {
     if let Some(second) = world.second() {
         command.env("NC_TEST_SECOND", second);
     }
+    if let Some(trash) = world.trash_kind.name() {
+        command.env("NC_TEST_TRASH", trash);
+    }
     // SAFETY: the closure makes one system call, which is allowed between fork and exec.
     unsafe {
         command.pre_exec(|| match libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) {
@@ -413,11 +416,18 @@ fn is_about_to_change_something(thread: i32) -> bool {
 
 /// The world before the scenario and how it looks then.
 fn new_world(scenario: &Scenario) -> (World, State) {
+    new_world_with(scenario, None)
+}
+
+fn new_world_with(scenario: &Scenario, trash: Option<TrashKind>) -> (World, State) {
     let mut world = if scenario.two_disks {
         World::with_two_disks()
     } else {
         World::new()
     };
+    if let Some(trash) = trash {
+        world = world.with_trash(trash);
+    }
     (scenario.prepare)(&world);
     let before = state(&world);
     world.stop();
@@ -435,20 +445,24 @@ fn check_the_dead(world: &World, before: &BTreeSet<String>, deletes: bool, at: &
 
 /// Kills the process before every single change.
 fn die_everywhere(name: &str) {
+    die_everywhere_with(name, None);
+}
+
+fn die_everywhere_with(name: &str, trash: Option<TrashKind>) {
     let scenario = SCENARIOS
         .iter()
         .find(|scenario| scenario.name == name)
         .unwrap();
     let deletes = name == "delete";
     let wanted = {
-        let (mut world, _) = new_world(scenario);
+        let (mut world, _) = new_world_with(scenario, trash);
         world.restart();
         (scenario.act)(&world);
         state(&world)
     };
     for last in 1.. {
         let at = At(format!("{name}, dead before change {last}"));
-        let (mut world, before) = new_world(scenario);
+        let (mut world, before) = new_world_with(scenario, trash);
         let known = texts(&world);
         let is_over = run_until(&world, name, last);
         check_the_dead(&world, &known, deletes, &at.0);
@@ -474,12 +488,17 @@ fn die_everywhere(name: &str) {
             world.assert_tidy();
         }
         if is_over {
-            assert!(last > 15, "{name} made only {last} changes");
+            // A trash of the system needs no descriptions, so there is less to do.
+            let least = match world.trash_kind {
+                TrashKind::Ours => 15,
+                _ => 6,
+            };
+            assert!(last > least, "{name} made only {last} changes");
             return;
         }
 
         // The same death, but now the person does not want to go on.
-        let (mut world, before) = new_world(scenario);
+        let (mut world, before) = new_world_with(scenario, trash);
         run_until(&world, name, last);
         world.restart();
         for job in world.engine().interrupted() {
@@ -614,4 +633,21 @@ die_everywhere! {
     the_undo_of_a_copy_survives_every_death: "undo a copy",
     the_undo_of_a_move_survives_every_death: "undo a move to another disk",
     a_redo_survives_every_death: "redo a move to another disk",
+}
+
+/// A trash that chooses the names itself, as the one of macOS does, and tells them only afterwards.
+macro_rules! die_everywhere_with_a_system_trash {
+    ($($test:ident: $name:literal,)*) => {
+        $(#[test]
+        fn $test() {
+            die_everywhere_with($name, Some(TrashKind::Odd));
+        })*
+    };
+}
+
+die_everywhere_with_a_system_trash! {
+    the_trash_of_the_system_survives_every_death: "trash",
+    a_move_survives_every_death_with_a_trash_of_the_system: "move",
+    replacing_survives_every_death_with_a_trash_of_the_system: "replace a whole folder",
+    an_undo_survives_every_death_with_a_trash_of_the_system: "undo a copy",
 }

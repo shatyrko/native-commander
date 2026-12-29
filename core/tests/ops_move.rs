@@ -337,15 +337,19 @@ mod far {
             .answer_all_conflicts(plan, 0, Answer::Replace);
         world.done(world.engine().start(plan).unwrap());
         assert_eq!(read(world.far("x/one")), "from a");
-        let user = fs::metadata(world.path("")).unwrap().uid();
-        let trash = world.far(format!(".Trash-{user}"));
-        assert_eq!(read(trash.join("files/one")), "from b");
-        let info = read(trash.join("info/one.trashinfo"));
-        assert!(
-            info.starts_with("[Trash Info]\nPath=x/one\nDeletionDate=2"),
-            "{info}"
-        );
-        assert_eq!(fs::metadata(&trash).unwrap().mode() & 0o777, 0o700);
+        if world.trash_kind == TrashKind::Ours {
+            let user = fs::metadata(world.path("")).unwrap().uid();
+            let trash = world.far(format!(".Trash-{user}"));
+            assert_eq!(read(trash.join("files/one")), "from b");
+            let info = read(trash.join("info/one.trashinfo"));
+            assert!(
+                info.starts_with("[Trash Info]\nPath=x/one\nDeletionDate=2"),
+                "{info}"
+            );
+            assert_eq!(fs::metadata(&trash).unwrap().mode() & 0o777, 0o700);
+        } else {
+            assert_eq!(names_in(&world.far(".Trashes/501")).len(), 1);
+        }
         world.done(world.engine().undo().unwrap());
         assert_eq!(read(world.path("a/one")), "from a");
         assert_eq!(read(world.far("x/one")), "from b");

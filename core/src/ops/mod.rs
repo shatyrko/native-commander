@@ -21,12 +21,15 @@ mod run;
 mod sys;
 mod transfer;
 mod trash;
+#[cfg(target_os = "macos")]
+mod trash_mac;
 mod tree;
 mod types;
 mod undo;
 mod volume;
 
 pub use engine::{Config, Engine};
+pub use trash::SystemTrash;
 pub use types::{
     Amount, Answer, Conflict, ConflictState, Contents, Expected, Failure, FailureKind, JobId,
     JobKind, JobSnapshot, JobState, Label, Note, NoteKind, PlanId, PlanSnapshot, PlanState,

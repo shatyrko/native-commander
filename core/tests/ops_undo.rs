@@ -114,7 +114,9 @@ fn an_empty_trash_is_told() {
             .unwrap(),
     );
     fs::remove_file(world.path("data/Trash/files/one")).unwrap();
-    fs::remove_file(world.path("data/Trash/info/one.trashinfo")).unwrap();
+    if world.trash_kind == TrashKind::Ours {
+        fs::remove_file(world.path("data/Trash/info/one.trashinfo")).unwrap();
+    }
     let job = world.wait(world.engine().undo().unwrap());
     assert_eq!(job.failures.len(), 1);
     assert_eq!(job.failures[0].kind, FailureKind::Missing);

@@ -17,6 +17,7 @@ use super::plan::Plan;
 use super::queue::Queue;
 use super::run::{Task, run};
 use super::sys;
+use super::trash::{SystemTrash, Trashes};
 use super::tree::split;
 use super::types::{
     Answer, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PlanId, PlanSnapshot, Refused,
@@ -35,6 +36,8 @@ pub struct Config {
     pub notify: Box<dyn Fn() + Send + Sync>,
     /// Who answers questions about disks and file systems.
     pub volumes: Arc<dyn Volumes>,
+    /// The trash of the system, if it has one of its own. Then `trash_home` is not used.
+    pub system_trash: Option<Arc<dyn SystemTrash>>,
 }
 
 impl Config {
@@ -49,6 +52,7 @@ impl Config {
             trash_home: trash_home.into(),
             notify: Box::new(notify),
             volumes: Arc::new(SystemVolumes),
+            system_trash: super::trash::of_the_system(),
         }
     }
 }
@@ -56,7 +60,7 @@ impl Config {
 /// What all jobs have in common.
 pub struct Shared {
     pub state_dir: PathBuf,
-    pub trash_home: PathBuf,
+    pub trashes: Trashes,
     pub volumes: Arc<dyn Volumes>,
     pub queue: Queue,
     /// `None` if the state folder cannot be used. Jobs then work without a journal and say so.
@@ -88,6 +92,7 @@ impl Engine {
             trash_home,
             notify,
             volumes,
+            system_trash,
         } = config;
         let library = Library::open(&state_dir).ok();
         let past = library
@@ -101,7 +106,10 @@ impl Engine {
         };
         let shared = Arc::new(Shared {
             state_dir,
-            trash_home,
+            trashes: Trashes {
+                home: trash_home,
+                system: system_trash,
+            },
             volumes,
             queue: Queue::default(),
             library,

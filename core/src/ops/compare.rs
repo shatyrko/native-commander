@@ -15,7 +15,7 @@ use rustix::fs::{Mode, OFlags, openat, readlinkat};
 use rustix::io::Errno;
 
 use super::sys::{self, Info, Item, Result};
-use super::trash::Trash;
+use super::trash::Trashes;
 use super::tree::{Key, OpenFolders, Tree, Way, parent_of};
 use super::types::{
     Answer, Conflict, Failure, FailureKind, Problem, ProblemKind, Relation, Side, TransferKind,
@@ -218,7 +218,7 @@ pub fn compare(
     tree: &Tree,
     order: &Order,
     volumes: &dyn Volumes,
-    trash_home: &Path,
+    trashes: &Trashes,
     go_on: &mut dyn FnMut() -> bool,
 ) -> std::result::Result<Option<Comparison>, Failure> {
     let mut work = Work {
@@ -230,7 +230,7 @@ pub fn compare(
         above_source: Vec::new(),
         go_on,
     };
-    work.find_places(volumes, trash_home)?;
+    work.find_places(volumes, trashes)?;
     work.check_sources();
     if !work.check_everything() || !work.look_up() {
         return Ok(None);
@@ -268,7 +268,7 @@ impl Work<'_> {
     fn find_places(
         &mut self,
         volumes: &dyn Volumes,
-        trash_home: &Path,
+        trashes: &Trashes,
     ) -> std::result::Result<(), Failure> {
         let mut destinations: HashMap<&Path, usize> = HashMap::new();
         for goal in &self.order.goals {
@@ -284,7 +284,7 @@ impl Work<'_> {
                     self.result.destinations.push(Destination {
                         path: goal.folder.clone(),
                         id: info.id(),
-                        has_trash: Trash::is_possible(trash_home, &volume),
+                        has_trash: trashes.is_possible(&goal.folder, &volume),
                         volume,
                     });
                     let index = self.result.destinations.len() - 1;

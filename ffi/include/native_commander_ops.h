@@ -280,7 +280,8 @@ typedef void (*NcNotify)(void *context);
  * Starts the engine. Jobs that were cut off earlier are in the first nc_jobs_view.
  *
  *   state_folder  a folder of the program for its journals; made if it is missing
- *   trash_home    the folder in which the trash of the person is: XDG_DATA_HOME, or ~/.local/share
+ *   trash_home    the folder in which the trash of the person is: XDG_DATA_HOME, or ~/.local/share.
+ *                 Not used on macOS, where the system has its own trash, but not to be left out
  *   notify        may be NULL; context is handed to it as it is
  *   error         filled in on success (NC_OK) and on failure; may be NULL
  *

@@ -2,6 +2,8 @@
 //!
 //! <https://specifications.freedesktop.org/trash-spec/latest/>
 //!
+//! macOS has a trash of its own, which only the system may fill: see [`SystemTrash`].
+//!
 //! Nothing is ever copied into a trash: a file goes to a trash on its own file system or to none. The
 //! caller then has to ask the person. Nothing here deletes instead.
 
@@ -11,6 +13,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustix::fs::{Access, AtFlags, accessat};
 use rustix::io::Errno;
@@ -23,13 +26,56 @@ const INFO_ENDING: &str = ".trashinfo";
 /// So that the name with its ending and a number still fits.
 const LONGEST_NAME: usize = 255 - INFO_ENDING.len();
 
+/// A trash that belongs to the system. It takes things by their path, chooses the name in the trash
+/// itself, and tells only afterwards where they are.
+pub trait SystemTrash: Send + Sync {
+    /// The trash for the things in this folder. `None` if there is none for them.
+    fn folder_for(&self, folder: &Path) -> Option<PathBuf>;
+
+    /// Moves something there and returns where it is now. A link is moved itself, not what it leads to.
+    /// The error `CrossesDevices` says that there is no trash for it.
+    fn put(&self, path: &Path) -> std::io::Result<PathBuf>;
+}
+
+/// The trash of this system, if it has one of its own.
+#[cfg(target_os = "macos")]
+pub fn of_the_system() -> Option<Arc<dyn SystemTrash>> {
+    Some(Arc::new(super::trash_mac::FinderTrash))
+}
+
+/// The trash of this system, if it has one of its own.
+#[cfg(not(target_os = "macos"))]
+pub fn of_the_system() -> Option<Arc<dyn SystemTrash>> {
+    None
+}
+
+/// Where deleted things go.
+#[derive(Clone)]
+pub struct Trashes {
+    /// The folder in which the trash of the person is: `XDG_DATA_HOME`. Not used if the system has its
+    /// own trash.
+    pub home: PathBuf,
+    pub system: Option<Arc<dyn SystemTrash>>,
+}
+
 /// All trash folders that were needed so far.
 pub struct Trash {
-    /// The folder in which the trash of the person is: `XDG_DATA_HOME`.
-    home: PathBuf,
-    cans: HashMap<u64, Option<Rc<Can>>>,
+    trashes: Trashes,
+    cans: HashMap<u64, Option<Rc<AnyCan>>>,
     /// The last folder something was taken from, and its path without links.
     last: Option<(PathBuf, PathBuf)>,
+}
+
+/// A trash folder that is filled by us or by the system.
+pub enum AnyCan {
+    Ours(Can),
+    System(SystemCan),
+}
+
+/// A trash folder that only the system fills.
+pub struct SystemCan {
+    trash: Arc<dyn SystemTrash>,
+    folder: PathBuf,
 }
 
 /// One trash folder.
@@ -46,46 +92,37 @@ pub struct Can {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub file: PathBuf,
+    /// Its description. Empty in a trash of the system, which has none.
     pub info: PathBuf,
+}
+
+impl Place {
+    fn without_description(file: PathBuf) -> Self {
+        Self {
+            file,
+            info: PathBuf::new(),
+        }
+    }
 }
 
 /// Hears where something will be before it goes there, and that it did not go there after all.
 pub trait Witness {
     fn before(&mut self, place: &Place);
     fn not_after_all(&mut self);
+    /// It went to another place than was said before.
+    fn in_fact(&mut self, place: &Place);
 }
 
-impl Trash {
-    pub fn new(home: PathBuf) -> Self {
-        Self {
-            home,
-            cans: HashMap::new(),
-            last: None,
+impl Trashes {
+    /// Whether there would be a trash for the things in a folder. Makes nothing.
+    pub fn is_possible(&self, folder: &Path, volume: &Volume) -> bool {
+        if let Some(system) = &self.system {
+            return system.folder_for(folder).is_some();
         }
-    }
-
-    /// The trash for the things in this folder. Made if it can be made.
-    pub fn for_folder(&mut self, device: u64, volume: impl FnOnce() -> Volume) -> Option<Rc<Can>> {
-        let home = &self.home;
-        self.cans
-            .entry(device)
-            .or_insert_with(|| {
-                let can = if device_near(home) == Some(device) {
-                    open_home(home).ok()
-                } else {
-                    open_top(&volume().root, device)
-                };
-                can.map(Rc::new)
-            })
-            .clone()
-    }
-
-    /// Whether there would be a trash. Makes nothing.
-    pub fn is_possible(home: &Path, volume: &Volume) -> bool {
         if !cfg!(target_os = "linux") {
             return false;
         }
-        if device_near(home) == Some(volume.device) {
+        if device_near(&self.home) == Some(volume.device) {
             return true;
         }
         let Ok(top) = sys::open_folder(&volume.root) else {
@@ -107,6 +144,44 @@ impl Trash {
             )
             .is_ok(),
         }
+    }
+}
+
+impl Trash {
+    pub fn new(trashes: Trashes) -> Self {
+        Self {
+            trashes,
+            cans: HashMap::new(),
+            last: None,
+        }
+    }
+
+    /// The trash for the things in this folder. Made if it can be made.
+    pub fn for_folder(
+        &mut self,
+        device: u64,
+        path: &Path,
+        volume: impl FnOnce() -> Volume,
+    ) -> Option<Rc<AnyCan>> {
+        let Trashes { home, system } = &self.trashes;
+        self.cans
+            .entry(device)
+            .or_insert_with(|| {
+                if let Some(trash) = system {
+                    let can = SystemCan {
+                        trash: trash.clone(),
+                        folder: trash.folder_for(path)?,
+                    };
+                    return Some(Rc::new(AnyCan::System(can)));
+                }
+                let can = if device_near(home) == Some(device) {
+                    open_home(home).ok()
+                } else {
+                    open_top(&volume().root, device)
+                };
+                can.map(|can| Rc::new(AnyCan::Ours(can)))
+            })
+            .clone()
     }
 
     /// The path without links of something in a folder.
@@ -162,7 +237,7 @@ fn open_home(home: &Path) -> Result<Can> {
     Can::open(&trash, path, None)
 }
 
-/// macOS keeps its trash in its own way. The window asks the system for that.
+/// Other systems have no such trash.
 #[cfg(not(target_os = "linux"))]
 fn open_home(_: &Path) -> Result<Can> {
     Err(Errno::OPNOTSUPP)
@@ -214,6 +289,70 @@ fn make_if_missing(folder: &OwnedFd, name: &OsStr) -> Result<()> {
     }
 }
 
+impl AnyCan {
+    /// Whether a path is in this trash already, or has this trash inside.
+    pub fn touches(&self, path: &Path) -> bool {
+        let trash = match self {
+            Self::Ours(can) => &can.path,
+            Self::System(can) => &can.folder,
+        };
+        let trash = trash.canonicalize().unwrap_or_else(|_| trash.clone());
+        path.starts_with(&trash) || trash.starts_with(path)
+    }
+
+    /// Moves something to the trash. `path` is its full path without links.
+    pub fn put(
+        &self,
+        folder: &OwnedFd,
+        name: &OsStr,
+        path: &Path,
+        witness: &mut dyn Witness,
+    ) -> Result<Place> {
+        match self {
+            Self::Ours(can) => can.put(folder, name, path, witness),
+            Self::System(can) => can.put(name, path, witness),
+        }
+    }
+
+    /// See [`Can::exchange`]. The system knows no such thing.
+    pub fn exchange(
+        &self,
+        folder: &OwnedFd,
+        new: &OsStr,
+        name: &OsStr,
+        path: &Path,
+        witness: &mut dyn Witness,
+    ) -> Result<Option<Place>> {
+        match self {
+            Self::Ours(can) => can.exchange(folder, new, name, path, witness),
+            Self::System(_) => Ok(None),
+        }
+    }
+}
+
+impl SystemCan {
+    /// The journal has to say where something goes before it goes there, but the system tells the name
+    /// only afterwards. So the journal gets the likely name first and the right one then. If a crash
+    /// comes in between, the recovery looks through the trash.
+    fn put(&self, name: &OsStr, path: &Path, witness: &mut dyn Witness) -> Result<Place> {
+        let likely = Place::without_description(self.folder.join(name));
+        witness.before(&likely);
+        match self.trash.put(path) {
+            // An empty answer: the system does not say where it is.
+            Ok(file) if file == likely.file || file.as_os_str().is_empty() => Ok(likely),
+            Ok(file) => {
+                let place = Place::without_description(file);
+                witness.in_fact(&place);
+                Ok(place)
+            }
+            Err(error) => {
+                witness.not_after_all();
+                Err(Errno::from_io_error(&error).unwrap_or(Errno::IO))
+            }
+        }
+    }
+}
+
 impl Can {
     fn open(trash: &OwnedFd, path: PathBuf, top: Option<PathBuf>) -> Result<Self> {
         let part = |name: &str| {
@@ -226,15 +365,6 @@ impl Can {
             path,
             top,
         })
-    }
-
-    /// Whether a path is in this trash already, or has this trash inside.
-    pub fn touches(&self, path: &Path) -> bool {
-        let trash = self
-            .path
-            .canonicalize()
-            .unwrap_or_else(|_| self.path.clone());
-        path.starts_with(&trash) || trash.starts_with(path)
     }
 
     /// Moves something to the trash. `path` is its full path without links.
@@ -444,6 +574,7 @@ mod tests {
     impl Witness for Nobody {
         fn before(&mut self, _: &Place) {}
         fn not_after_all(&mut self) {}
+        fn in_fact(&mut self, _: &Place) {}
     }
 
     /// A folder that plays the top folder of a disk.
@@ -594,14 +725,23 @@ mod tests {
     fn the_home_trash_is_used_on_its_own_disk_and_stores_full_paths() {
         let fixture = Fixture::new();
         let home = fixture.temp.path().join("data");
-        let mut trash = Trash::new(home.clone());
+        let trashes = Trashes {
+            home: home.clone(),
+            system: None,
+        };
+        let mut trash = Trash::new(trashes.clone());
         let folder = sys::open_folder(fixture.temp.path()).unwrap();
         let volume = || SystemVolumes.of(folder.as_fd(), fixture.temp.path());
-        assert!(Trash::is_possible(&home, &volume()));
+        assert!(trashes.is_possible(fixture.temp.path(), &volume()));
         assert!(!home.exists());
-        let can = trash.for_folder(fixture.device, volume).unwrap();
+        let can = trash
+            .for_folder(fixture.device, fixture.temp.path(), volume)
+            .unwrap();
         fs::write(fixture.temp.path().join("a b"), "").unwrap();
-        let place = fixture.put(&can, OsStr::new("a b"));
+        let AnyCan::Ours(ours) = &*can else {
+            panic!("there is no trash of the system here");
+        };
+        let place = fixture.put(ours, OsStr::new("a b"));
         assert_eq!(place.file, home.join("Trash/files/a b"));
         let real = fixture.temp.path().canonicalize().unwrap();
         assert_eq!(path_in(&place.info), real.join("a b"));

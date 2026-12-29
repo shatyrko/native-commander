@@ -90,7 +90,17 @@ impl<'a> Look<'a> {
         match fact {
             Fact::Placed { path, item } | Fact::MadeFile { path, item } => self.is_file(path, item),
             Fact::Moved { to, item, .. } => self.is_file(to, item),
-            Fact::Trashed { file, item, .. } => self.is_file(file, item),
+            // In a trash of the system, something else can have had the likely name before. Where files do
+            // not keep their numbers, only the old place tells the difference.
+            Fact::Trashed {
+                from,
+                file,
+                info,
+                item,
+            } => {
+                let is_certain = !info.as_os_str().is_empty();
+                self.is_file(file, item) && (is_certain || !self.is_file(from, item))
+            }
             Fact::MadeFolder { path, inode } => {
                 let is_folder = |(info, _): (Info, bool)| info.is_folder();
                 self.has(path, *inode) && self.on_disk(path).is_none_or(is_folder)
@@ -183,6 +193,7 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
     let mut wrong = Vec::new();
     let mut look = Look::new(worker);
     let mut is_newest = true;
+    let mut moved_further = Vec::new();
     for index in (record.durable..record.facts.len()).rev() {
         let Some(fact) = record.facts[index].clone() else {
             continue;
@@ -202,14 +213,30 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
                 file: file.clone(),
                 info: info.clone(),
             };
-            if !is_true {
+            if !is_true && info.as_os_str().is_empty() {
+                let is_known = |found: &PathBuf| {
+                    let mut known = record.facts.iter().flatten();
+                    known.any(|fact| matches!(fact, Fact::Trashed { file, .. } if file == found))
+                };
+                // The right name may have been written down already, but the likely one not yet crossed out.
+                let found = find_in_trash(&mut look, &fact).filter(|found| !is_known(found));
+                if let Some(found) = found {
+                    let place = Place {
+                        file: found.clone(),
+                        info: PathBuf::new(),
+                    };
+                    let is_back = is_transfer
+                        && look.on_disk(from).is_none()
+                        && matches!(bring_back(from, &place), Some(Ok(())));
+                    if !is_back {
+                        moved_further.push(with_place(&fact, found));
+                    }
+                }
+            } else if !is_true {
                 clean_trash(&mut look, record, from, &place);
             } else if is_transfer && look.on_disk(from).is_none() {
                 // It made room for something that then did not come.
-                let back = split(from).map(|(folder, name)| {
-                    super::undo::restore(&place, &sys::open_folder(folder)?, name)
-                });
-                is_true = !matches!(back, Some(Ok(())));
+                is_true = !matches!(bring_back(from, &place), Some(Ok(())));
             }
         }
         if is_true {
@@ -222,6 +249,43 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
     for index in wrong {
         worker.void(index);
     }
+    for fact in moved_further {
+        worker.fact(&fact);
+        record.facts.push(Some(fact));
+    }
+}
+
+fn bring_back(from: &Path, place: &Place) -> Option<sys::Result<()>> {
+    let (folder, name) = split(from)?;
+    Some(sys::open_folder(folder).and_then(|folder| super::undo::restore(place, &folder, name)))
+}
+
+/// Something went to the trash of the system, but the program died before it could write down the name
+/// that the system chose. Its number still tells which one it is.
+fn find_in_trash(look: &mut Look<'_>, fact: &Fact) -> Option<PathBuf> {
+    let Fact::Trashed {
+        from, file, item, ..
+    } = fact
+    else {
+        return None;
+    };
+    if look.is_file(from, item) {
+        return None;
+    }
+    let folder = file.parent()?;
+    let names = names_in(&sys::open_folder(folder).ok()?).ok()?;
+    names.iter().map(|name| folder.join(name)).find(|path| {
+        look.on_disk(path)
+            .is_some_and(|(info, stable)| stable && info.item.inode == item.inode)
+    })
+}
+
+fn with_place(fact: &Fact, place: PathBuf) -> Fact {
+    let mut fact = fact.clone();
+    if let Fact::Trashed { file, .. } = &mut fact {
+        *file = place;
+    }
+    fact
 }
 
 /// Some file systems cannot refuse a taken name. There, a file gets its new name as a second one before

@@ -5,6 +5,8 @@
 //! All tests can also run as if they were on another file system:
 //! - `NC_TEST_PLAIN=1`: without the calls that only some file systems know (Linux only);
 //! - `NC_TEST_VAGUE=1`: the numbers of files (inodes) prove nothing;
+//! - `NC_TEST_TRASH=finder`: the system has a trash of its own, as macOS does, and `NC_TEST_TRASH=odd`: it
+//!   never keeps the name of what it gets;
 //! - `TMPDIR` chooses a real one.
 
 #![allow(dead_code, clippy::unwrap_used)] // Each test file uses its own part of this.
@@ -21,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use nc_core::ops::{
     Config, Engine, JobId, JobSnapshot, JobState, PlanId, PlanSnapshot, PlanState, Request,
-    SystemVolumes, TransferKind, Volume, Volumes,
+    SystemTrash, SystemVolumes, TransferKind, Volume, Volumes,
 };
 use tempfile::TempDir;
 
@@ -55,7 +57,80 @@ impl Volumes for TestVolumes {
     }
 }
 
+/// A trash like the one of macOS, but in the temporary folders of the test.
+struct TestTrash {
+    /// Each disk by its number, with its trash.
+    folders: Vec<(u64, PathBuf)>,
+    /// Also gives another name to what could keep its own.
+    is_odd: bool,
+    count: AtomicUsize,
+}
+
+impl SystemTrash for TestTrash {
+    fn folder_for(&self, folder: &Path) -> Option<PathBuf> {
+        let device = fs::metadata(folder).ok()?.dev();
+        let known = self.folders.iter().find(|(known, _)| *known == device);
+        known.map(|(_, trash)| trash.clone())
+    }
+
+    fn put(&self, path: &Path) -> std::io::Result<PathBuf> {
+        let trash = self
+            .folder_for(path.parent().unwrap())
+            .ok_or(std::io::ErrorKind::CrossesDevices)?;
+        fs::create_dir_all(&trash)?;
+        let name = path.file_name().unwrap();
+        let mut place = trash.join(name);
+        if self.is_odd || exists(&place) {
+            let mut other = name.to_owned();
+            // Several processes may use the same trash, one after the other.
+            loop {
+                let number = self.count.fetch_add(1, Ordering::Relaxed);
+                other.push(format!(" 12.30.{number}"));
+                place = trash.join(&other);
+                if !exists(&place) {
+                    break;
+                }
+                other = name.to_owned();
+            }
+        }
+        fs::rename(path, &place)?;
+        Ok(place)
+    }
+}
+
+/// Which trash the engine of a test finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrashKind {
+    /// The one of freedesktop.org, on Linux.
+    Ours,
+    /// One of the system, which keeps a name if it can.
+    Finder,
+    /// One of the system that always chooses another name.
+    Odd,
+}
+
+impl TrashKind {
+    fn of_these_tests() -> Self {
+        match std::env::var("NC_TEST_TRASH").as_deref() {
+            Ok("finder") => Self::Finder,
+            Ok("odd") => Self::Odd,
+            Ok(other) => panic!("NC_TEST_TRASH={other}?"),
+            Err(_) => Self::Ours,
+        }
+    }
+
+    /// What another process of the test has to have in `NC_TEST_TRASH`.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Ours => None,
+            Self::Finder => Some("finder"),
+            Self::Odd => Some("odd"),
+        }
+    }
+}
+
 pub struct World {
+    pub trash_kind: TrashKind,
     first: PathBuf,
     second: Option<PathBuf>,
     /// The same folders, which disappear with this.
@@ -71,6 +146,7 @@ impl World {
             fs::create_dir(first.path().join(name)).unwrap();
         }
         let mut world = Self {
+            trash_kind: TrashKind::of_these_tests(),
             first: first.path().to_owned(),
             second: None,
             temp: vec![first],
@@ -79,6 +155,13 @@ impl World {
         };
         world.start(None);
         world
+    }
+
+    /// With another trash than the other tests of this run.
+    pub fn with_trash(mut self, kind: TrashKind) -> Self {
+        self.trash_kind = kind;
+        self.start(None);
+        self
     }
 
     /// With a second file system in the memory of the computer.
@@ -97,6 +180,7 @@ impl World {
     /// The world of another process, which also removes the folders.
     pub fn of_somebody_else(first: PathBuf, second: Option<PathBuf>) -> Self {
         let mut world = Self {
+            trash_kind: TrashKind::of_these_tests(),
             first,
             second,
             temp: Vec::new(),
@@ -135,6 +219,24 @@ impl World {
                 (path, device)
             }),
             tweak,
+        });
+        // Never the real one: on macOS that would be the trash of whoever runs the tests.
+        config.system_trash = (self.trash_kind != TrashKind::Ours).then(|| {
+            let device = |path: &Path| fs::metadata(path).unwrap().dev();
+            let mut folders = vec![(device(&self.first), self.path("data/Trash/files"))];
+            if let Some(second) = &self.second {
+                let open = fs::File::open(second).unwrap();
+                // A test that takes the root away means a disk without a trash.
+                if config.volumes.of(open.as_fd(), second).root != Path::new("/nowhere") {
+                    folders.push((device(second), second.join(".Trashes/501")));
+                }
+            }
+            let trash: Arc<dyn SystemTrash> = Arc::new(TestTrash {
+                folders,
+                is_odd: self.trash_kind == TrashKind::Odd,
+                count: AtomicUsize::new(0),
+            });
+            trash
         });
         self.engine = Some(Engine::new(config));
     }
@@ -244,7 +346,9 @@ impl World {
             names.sort();
             names
         };
-        assert_eq!(names("files"), names("info"), "the trash is not in order");
+        if self.trash_kind == TrashKind::Ours {
+            assert_eq!(names("files"), names("info"), "the trash is not in order");
+        }
     }
 
     /// The names of the things in the trash of the person.

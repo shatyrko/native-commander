@@ -41,6 +41,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Test with a trash like the one of macOS
+        env:
+          NC_TEST_TRASH: finder
+        run: cargo test --locked --package nc-core --no-fail-fast --test '*'
+      - name: Test the real trash of macOS
+        if: runner.os == 'macOS'
+        run: cargo test --locked --package nc-core --lib -- --ignored
       - name: Measure
         run: cargo run --release --locked --package nc-bench
 

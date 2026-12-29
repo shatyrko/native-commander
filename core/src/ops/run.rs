@@ -335,7 +335,7 @@ fn transfer(
         &tree,
         &order,
         &*shared.volumes,
-        &shared.trash_home,
+        &shared.trashes,
         &mut || job.halt().is_none(),
     );
     let comparison = match compared {

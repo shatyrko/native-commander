@@ -119,6 +119,13 @@ const FOLDER: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
 
+/// Opens a folder only to work with names in it, not to list them.
+#[cfg(target_vendor = "apple")]
+#[allow(clippy::cast_sign_loss)] // It is a set of bits.
+fn only_enter() -> OFlags {
+    OFlags::from_bits_retain(libc::O_SEARCH as _)
+}
+
 /// Opens a folder that a person named. Links on the way are followed: they are part of the name.
 pub fn open_folder(path: &Path) -> Result<OwnedFd> {
     if !path.is_absolute() {
@@ -129,6 +136,11 @@ pub fn open_folder(path: &Path) -> Result<OwnedFd> {
     #[cfg(target_os = "linux")]
     if matches!(opened, Err(Errno::ACCESS)) {
         return fs::open(path, FOLDER | OFlags::PATH, Mode::empty());
+    }
+    // macOS also protects some folders of the person, for example the trash.
+    #[cfg(target_vendor = "apple")]
+    if matches!(opened, Err(Errno::ACCESS | Errno::PERM)) {
+        return fs::open(path, FOLDER | only_enter(), Mode::empty());
     }
     opened
 }
@@ -145,6 +157,11 @@ pub fn open_folder_at(folder: impl AsFd, name: &OsStr) -> Result<OwnedFd> {
     #[cfg(target_os = "linux")]
     if matches!(opened, Err(Errno::ACCESS)) {
         let flags = FOLDER | OFlags::NOFOLLOW | OFlags::PATH;
+        return fs::openat(folder, name, flags, Mode::empty());
+    }
+    #[cfg(target_vendor = "apple")]
+    if matches!(opened, Err(Errno::ACCESS | Errno::PERM)) {
+        let flags = FOLDER | OFlags::NOFOLLOW | only_enter();
         return fs::openat(folder, name, flags, Mode::empty());
     }
     opened

@@ -55,7 +55,11 @@ Linux: the [specification of freedesktop.org](https://specifications.freedesktop
 with the trash of the person and the ones at the top of other disks. If there is no usable trash, the
 job says so. It never deletes instead. The optional file `directorysizes` is not written.
 
-macOS: the engine has no trash there yet and says so. The window can use the one of the system.
+macOS: the system moves things to its trash itself, so that "Put Back" works in the Finder. It takes a path,
+chooses the name in the trash and tells it only afterwards. So the journal gets the likely name first and
+the right one then. If the program dies in between, the recovery finds the file in the trash by its
+number. What is replaced goes there in two steps, so its name is free for a moment. A disk without a
+trash, for example most network folders, is recognised before the start.
 
 ## Undo and redo
 
@@ -118,7 +122,8 @@ possible, the device number decides.
 - **Files do not keep their numbers** (FAT, exFAT, NTFS, network and FUSE file systems): size and time
   have to do instead. Two names are never exchanged there, because nobody could tell afterwards.
 
-The tests can imitate both, see `core/tests/ops_common/mod.rs`.
+The tests can imitate both, and on Linux also a trash like the one of macOS, see
+`core/tests/ops_common/mod.rs`.
 
 ## Known limits
 
@@ -130,5 +135,8 @@ The tests can imitate both, see `core/tests/ops_common/mod.rs`.
 - On a file system that has neither second names nor a renaming that refuses taken names, a crash in the
   wrong moment can leave an empty file.
 - Cancelling waits up to three seconds if the disk is just confirming what it has.
-- macOS: the code is written for it but was only run on Linux. It does not share blocks there yet.
+- macOS: the tests that kill the program and those with two disks only run on Linux. Blocks are not shared
+  there yet.
+- macOS protects the trash. Without full access to the disk, the system may refuse to bring something back
+  from it. The file stays in the trash then, and the job says so.
 - Reasons for failures are in English. Each also has a number, so that a window can use its own words.

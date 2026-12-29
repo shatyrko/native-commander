@@ -221,6 +221,9 @@ fn a_part_of_a_new_folder_may_exist() {
 #[test]
 fn the_trash_follows_the_specification() {
     let world = World::new();
+    if world.trash_kind != TrashKind::Ours {
+        return; // The system decides about its own trash.
+    }
     let odd = world.path("a").join("100% größer");
     fs::write(&odd, "1").unwrap();
     world.write("a/f/deep", "2");
@@ -288,6 +291,9 @@ fn where_there_is_no_trash_things_stay() {
 #[test]
 fn a_shared_trash_must_be_safe() {
     let world = World::with_two_disks();
+    if world.trash_kind != TrashKind::Ours {
+        return; // The system decides about its own trash.
+    }
     let user = fs::metadata(world.path("")).unwrap().uid();
     // Without the sticky bit everybody could take things out of it.
     fs::create_dir(world.far(".Trash")).unwrap();

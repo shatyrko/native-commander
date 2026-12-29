@@ -18,7 +18,7 @@ use super::meter::{Bell, Meter};
 use super::queue::Wish;
 use super::sys::{self, Item};
 use super::transfer::Options;
-use super::trash::{Can, Place, Trash, Witness};
+use super::trash::{AnyCan, Place, Trash, Witness};
 use super::tree::{Found, Tree};
 use super::types::{
     Amount, Answer, Conflict, Expected, Failure, FailureKind, JobId, JobKind, JobSnapshot,
@@ -568,7 +568,7 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(shared: Arc<Shared>, job: Arc<Job>, token: String) -> Self {
-        let trash = Trash::new(shared.trash_home.clone());
+        let trash = Trash::new(shared.trashes.clone());
         // A job that goes on after a crash has the same token, and must not find a name of the first run.
         let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let seconds = clock.map_or(0, |passed| passed.as_secs());
@@ -785,11 +785,11 @@ impl Worker {
     }
 
     /// The trash for the things in a folder.
-    fn can_for(&mut self, folder: &OwnedFd, path: &Path) -> Option<Rc<Can>> {
+    fn can_for(&mut self, folder: &OwnedFd, path: &Path) -> Option<Rc<AnyCan>> {
         let device = sys::info_of(folder).ok()?.device;
         let volumes = self.shared.volumes.clone();
         self.trash
-            .for_folder(device, || volumes.of(folder.as_fd(), path))
+            .for_folder(device, path, || volumes.of(folder.as_fd(), path))
     }
 
     /// Moves something to the trash. `path` is the folder it is in.
@@ -878,6 +878,13 @@ impl Witness for TrashWitness<'_> {
             item: self.item,
         });
         self.worker.last_trashed = self.fact;
+    }
+
+    fn in_fact(&mut self, place: &Place) {
+        // The right one first: a crash must not leave none at all.
+        let likely = self.fact;
+        self.before(place);
+        self.worker.void(likely);
     }
 
     fn not_after_all(&mut self) {

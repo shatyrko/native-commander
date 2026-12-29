@@ -371,7 +371,7 @@ impl Plan {
         generation: u64,
     ) -> Option<Result<Comparison, Failure>> {
         let go_on = &mut || self.is_current(generation);
-        let compared = compare(tree, order, &*shared.volumes, &shared.trash_home, go_on);
+        let compared = compare(tree, order, &*shared.volumes, &shared.trashes, go_on);
         compared.transpose()
     }
 
