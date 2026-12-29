@@ -51,6 +51,7 @@ final class FileTests: WindowTestCase {
 
     func testThePlanCanGoElsewhereAndUnderAnotherName() async throws {
         store.settings.askBeforeCopy = true
+        try make(folder: "new/place")
         choose("one.txt")
         press("f5")
         let model = try sheet
