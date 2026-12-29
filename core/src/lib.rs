@@ -13,6 +13,8 @@ pub mod ops;
 mod order;
 mod pattern;
 mod read;
+#[cfg(target_os = "macos")]
+mod read_bulk;
 mod tree;
 mod visits;
 

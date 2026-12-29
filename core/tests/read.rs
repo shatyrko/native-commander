@@ -141,3 +141,59 @@ fn a_name_that_is_not_utf8_leads_back_to_its_file() {
     let contents = fs::read(temp.path().join(entry.name())).unwrap();
     assert_eq!(contents, b"latin-1");
 }
+
+/// macOS answers one question about many files, and one about each file. Both answers have to be the same,
+/// for ordinary folders and for the special ones of the system.
+#[cfg(target_os = "macos")]
+#[test]
+fn both_ways_of_reading_say_the_same() {
+    type Row = (String, Kind, Target, Option<u64>, Option<Timestamp>);
+    fn rows(path: &Path, threads: usize) -> io::Result<Vec<Row>> {
+        let listing = Listing::open(path, ReadOptions { threads })?;
+        Ok((0..listing.len())
+            .map(|row| listing.row(row).unwrap().1)
+            .map(|entry| {
+                let name = entry.display_name().to_owned();
+                (name, entry.kind, entry.target, entry.size, entry.modified)
+            })
+            .collect())
+    }
+
+    let temp = tempdir().unwrap();
+    let many = temp.path().join("many");
+    fs::create_dir(&many).unwrap();
+    for number in 0..6_000 {
+        let name = format!("{number} {}", "я".repeat(number % 100));
+        fs::write(many.join(name), "x".repeat(number % 50)).unwrap();
+    }
+    fs::create_dir(many.join("folder")).unwrap();
+    symlink("folder", many.join("link")).unwrap();
+    symlink("nowhere", many.join("broken")).unwrap();
+    assert_eq!(rows(&many, 0).unwrap().len(), 6_003);
+
+    let system = [
+        "/",
+        "/usr",
+        "/usr/bin",
+        "/usr/lib",
+        "/usr/share/man/man1",
+        "/private/etc",
+        "/Volumes",
+        "/System",
+        "/System/Applications",
+        "/System/Library/Frameworks",
+        "/System/Volumes",
+        "/Applications",
+        "/Library",
+        "/bin",
+    ];
+    for path in system.iter().map(Path::new).chain([many.as_path()]) {
+        let (Ok(at_once), Ok(each)) = (rows(path, 0), rows(path, 1)) else {
+            continue;
+        };
+        for (at_once, each) in at_once.iter().zip(&each) {
+            assert_eq!(at_once, each, "in {}", path.display());
+        }
+        assert_eq!(at_once.len(), each.len(), "in {}", path.display());
+    }
+}

@@ -139,8 +139,9 @@ build() {
     done
 
     rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$here/Info.plist" "$app/Contents/Info.plist"
+    cp "$here/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
     join "$app/Contents/MacOS/NativeCommander" "$@"
     built_for="$(lipo -archs "$app/Contents/MacOS/NativeCommander")"
     for architecture in $architectures; do

@@ -29,12 +29,19 @@ pub fn measure(folder: &Path, runs: usize) -> io::Result<Report> {
     // Not measured: afterwards the system has the folder in memory for all runs alike.
     let mut listing = Listing::open(folder, ReadOptions::default())?;
 
+    if cfg!(target_os = "macos") {
+        let times = repeat(runs, || Listing::open(folder, ReadOptions::default()))?;
+        lines.push(Line::new(
+            "read (many files at once, default)".into(),
+            times,
+        ));
+    }
     let mut threads = vec![1, 2, 4, 8];
     threads.retain(|&count| count == 1 || count <= available_cores());
     for count in threads {
         let options = ReadOptions { threads: count };
         let times = repeat(runs, || Listing::open(folder, options))?;
-        let default = if count == default_threads() {
+        let default = if count == default_threads() && !cfg!(target_os = "macos") {
             ", default"
         } else {
             ""

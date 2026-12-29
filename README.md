@@ -2,10 +2,9 @@
 
 A file manager for macOS and Linux with a native window on each system.
 
-Work on the first version for Linux is under way. The macOS window is still the first prototype: it
-shows, sorts and filters one folder.
+The first version is nearly done on both systems and has not been released yet.
 
-## What the Linux version does
+## What it does
 
 - **Two panes or one**, tabs, a path that can be typed, and Places with the disks.
 - **Folders open in their place** in the list, below their own row.
@@ -16,9 +15,10 @@ shows, sorts and filters one folder.
 - **The progress is honest**: it counts what has reached the disk. Jobs can be paused, wait for a busy disk,
   and try again only what did not work.
 - **Undo** for copying, moving, renaming and the trash.
-- **Quick View** with the space bar: pictures, text, code, Markdown and PDF.
-- **Go to a folder by two or three letters** with `Ctrl+P`.
-- Nine themes, light and dark.
+- **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
+  PDF.
+- **Go to a folder by two or three letters** with `Ctrl+P`, or `Cmd+P` on macOS.
+- Nine themes on Linux, light and dark. The Mac version looks like macOS.
 
 Settings, tabs and the journal of the operations are in `~/.native-commander`.
 

@@ -40,8 +40,31 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Build
         run: macos/build.sh
+      - name: Reading folders in both ways
+        run: cargo test --locked --package nc-core --test read && cargo run --release --locked --package nc-bench | head -20
       - name: Tests
         run: cd macos && swift test
+      - name: How macOS shows the icon
+        if: always()
+        run: |
+          cat > "$RUNNER_TEMP/icon.swift" <<'END'
+          import AppKit
+          let icon = NSWorkspace.shared.icon(forFile: CommandLine.arguments[1])
+          let side = 32
+          let bitmap = NSBitmapImageRep(
+              bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+              hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+          for y in 0..<side {
+              print((0..<side).map { x in
+                  let color = bitmap.colorAt(x: x, y: y)!
+                  if color.alphaComponent < 0.3 { return "  " }
+                  return String(format: "%x%x", Int(color.redComponent * 15), Int(color.blueComponent * 15))
+              }.joined(separator: " "))
+          }
+          END
+          swift "$RUNNER_TEMP/icon.swift" macos/build/NativeCommander.app
       - name: Measure
         if: always()
         timeout-minutes: 8

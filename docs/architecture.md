@@ -70,6 +70,23 @@ row takes well below a microsecond, and a sort sends nothing across the border a
 - **Operations** (`Operations`) sends commands to the engine of the core and asks it for a picture of all jobs a
   few times a second while something is going on. No thread of the engine calls the window.
 
+## The macOS window
+
+- **What macOS has is used**: the menu bar, Quick Look, sharing, tags, the trash, "Open With", services, and the
+  window for permissions. Only the list, the tabs and the job bar are made here.
+- **AppKit for the window, SwiftUI for forms.** The list, the panes and the toolbar are AppKit. The settings,
+  the plan of a copy and the list of jobs are SwiftUI, which gives them the look of the system.
+- **One list of commands** here too (`Commands`). The menu bar, the toolbar, the menus of the right mouse
+  button and the page of the keys come from it. Commands that text fields know as well, such as Copy and
+  Undo, go to whoever has the keys.
+- **The selection of the list is the marks of the core.** The table tells the core what is selected, so sorting,
+  filtering and reading the folder again keep it.
+- **The list follows the disk** with FSEvents (`FolderWatcher`), and holds still like the one on Linux.
+
+The tests in `macos/Tests` open real windows with real folders, press keys and look at the disk. `cd macos &&
+swift test` runs them after `macos/build.sh`; they need the whole Xcode, because the command line tools have
+no XCTest.
+
 ## Apple silicon and Intel
 
 The macOS version runs on both. The code has no part that is written for one processor, so there is one
@@ -87,8 +104,9 @@ download, but not tested with every change. So the tests also run on an Intel Ma
 - Sorting and filtering run on the thread of the window. They take a few milliseconds for 100,000
   files. If they ever become slow, they can move to the background too.
 - An answer that arrives after another folder was opened is thrown away.
-- Inside the core several threads ask for sizes and dates. `nc-bench` measures how many are useful;
-  the default of four comes from Linux and has to be checked on macOS.
+- Inside the core several threads ask for sizes and dates. `nc-bench` measures how many are useful. On macOS
+  the core asks one question for many files at once instead (`getattrlistbulk`), and goes back to the threads
+  if a file system does not answer it.
 
 Two threads may read a listing at the same time. While one changes or frees it, nobody else may use it.
 The core does not lock; the windows keep this rule.
@@ -108,8 +126,5 @@ The core does not lock; the windows keep this rule.
 
 ## What to look at next
 
-- **Reading on macOS.** `getattrlistbulk` returns names, sizes and dates of many files in one call. The
-  Rust standard library asks for each file. If reading is slow on macOS, this is the first thing to try.
-- **Changes on the disk.** The Linux window follows them with inotify. macOS does not yet.
 - **Links into a dead network folder** can hold up reading, because the core looks where a link leads.
 - **Stopping.** A read that has started cannot be stopped, only ignored.

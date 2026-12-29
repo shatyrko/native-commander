@@ -1,5 +1,6 @@
 //! Reading a folder from the disk.
 
+use std::ffi::OsString;
 use std::fs::{self, DirEntry, FileType, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -14,7 +15,8 @@ const ENTRIES_PER_THREAD: usize = 2_000;
 /// How to read a folder.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReadOptions {
-    /// Threads that ask the system for size and date; 0 chooses [`default_threads`].
+    /// Threads that ask the system for the size and date of each file. 0 chooses the fastest way:
+    /// [`default_threads`], and on macOS one question for many files.
     pub threads: usize,
 }
 
@@ -33,6 +35,12 @@ pub struct Folder {
 }
 
 pub fn read_folder(path: &Path, options: ReadOptions) -> io::Result<Folder> {
+    #[cfg(target_os = "macos")]
+    if options.threads == 0 {
+        if let Ok(folder) = crate::read_bulk::read_folder(path) {
+            return Ok(folder);
+        }
+    }
     let mut found = Vec::new();
     let mut complete = true;
     for item in fs::read_dir(path)? {
@@ -74,13 +82,28 @@ pub fn read_folder(path: &Path, options: ReadOptions) -> io::Result<Folder> {
 
 fn describe_all(folder: &Path, items: &[DirEntry]) -> Vec<Entry> {
     let mut entries = Vec::with_capacity(items.len());
-    entries.extend(items.iter().filter_map(|item| describe(folder, item)));
+    entries.extend(items.iter().filter_map(|item| {
+        let kind = || item.file_type().map_or(Kind::Other, kind_of);
+        describe_with(folder, item.file_name(), item.metadata(), kind)
+    }));
     entries
 }
 
+/// Asks the system about one file. `kind` is what is known already, for a file that may not be looked at.
+#[cfg(target_os = "macos")]
+pub fn describe(folder: &Path, name: OsString, kind: impl FnOnce() -> Kind) -> Option<Entry> {
+    let metadata = fs::symlink_metadata(folder.join(&name));
+    describe_with(folder, name, metadata, kind)
+}
+
 /// `None` if the file was deleted after the folder had been read.
-fn describe(folder: &Path, item: &DirEntry) -> Option<Entry> {
-    let metadata = match item.metadata() {
+fn describe_with(
+    folder: &Path,
+    name: OsString,
+    metadata: io::Result<Metadata>,
+    kind: impl FnOnce() -> Kind,
+) -> Option<Entry> {
+    let metadata = match metadata {
         Ok(metadata) => Some(metadata),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         // The folder may be read but not entered: the names are known and the details are not.
@@ -88,22 +111,27 @@ fn describe(folder: &Path, item: &DirEntry) -> Option<Entry> {
     };
     let kind = match &metadata {
         Some(metadata) => kind_of(metadata.file_type()),
-        None => item.file_type().map_or(Kind::Other, kind_of),
+        None => kind(),
     };
 
-    let mut entry = Entry::new(item.file_name(), kind);
+    let mut entry = Entry::new(name, kind);
     if kind == Kind::Symlink {
-        entry.target = match fs::metadata(folder.join(item.file_name())) {
-            Ok(target) if target.is_dir() => Target::Folder,
-            Ok(_) => Target::File,
-            Err(_) => Target::Broken,
-        };
+        entry.target = target_of(&folder.join(entry.name()));
     }
     if let Some(metadata) = metadata {
         entry.size = (kind == Kind::File).then_some(metadata.len());
         entry.modified = Some(modified(&metadata));
     }
     Some(entry)
+}
+
+/// Where a link leads.
+pub fn target_of(link: &Path) -> Target {
+    match fs::metadata(link) {
+        Ok(target) if target.is_dir() => Target::Folder,
+        Ok(_) => Target::File,
+        Err(_) => Target::Broken,
+    }
 }
 
 fn kind_of(file_type: FileType) -> Kind {

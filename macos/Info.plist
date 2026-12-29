@@ -22,6 +22,8 @@
     </array>
     <key>CFBundleExecutable</key>
     <string>NativeCommander</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>local.native-commander</string>
     <key>CFBundleInfoDictionaryVersion</key>
