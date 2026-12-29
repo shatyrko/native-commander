@@ -47,6 +47,9 @@ pub struct Config {
     /// How long a copy rests after each part of a file, which has at most 8 MiB. Only for tests: they
     /// have to look at jobs that are at work, also where the disk is very fast.
     pub rest: Duration,
+    /// Which run of the system this is, or empty if not known. Only tests change it: they cannot restart
+    /// the computer.
+    pub boot: String,
 }
 
 impl Config {
@@ -63,6 +66,7 @@ impl Config {
             volumes: Arc::new(SystemVolumes),
             system_trash: super::trash::of_the_system(),
             rest: Duration::ZERO,
+            boot: super::journal::boot(),
         }
     }
 }
@@ -78,6 +82,7 @@ pub struct Shared {
     pub history: Mutex<History>,
     pub bell: Arc<Bell>,
     pub rest: Duration,
+    pub boot: String,
 }
 
 /// Copies, moves, trashes, deletes, renames and creates, and turns all of that back.
@@ -105,6 +110,7 @@ impl Engine {
             volumes,
             system_trash,
             rest,
+            boot,
         } = config;
         let library = Library::open(&state_dir).ok();
         let past = library
@@ -128,6 +134,7 @@ impl Engine {
             history: Mutex::new(History::of(&past)),
             bell,
             rest,
+            boot,
         });
         let engine = Self {
             shared,

@@ -109,8 +109,12 @@ impl Transfer<'_> {
         let mut node = tree.tops()[top];
         let end = tree.node(node).end;
         while node < end {
-            let is_left_out = self.comparison.blocked.contains_key(&node)
-                || matches!(self.choices.get(&node), Some((Some(Answer::Skip), _)));
+            // A copy that the disk may have lost is there already, but it has to be compared.
+            let is_doubtful = !self.options.doubtful.is_empty()
+                && self.options.doubtful.contains(&self.target_path(node));
+            let is_left_out = !is_doubtful
+                && (self.comparison.blocked.contains_key(&node)
+                    || matches!(self.choices.get(&node), Some((Some(Answer::Skip), _))));
             if is_left_out {
                 node = tree.node(node).end;
                 continue;

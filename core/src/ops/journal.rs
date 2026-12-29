@@ -981,9 +981,32 @@ pub fn token() -> String {
 }
 
 /// A text that is different after each start of the system, or empty if there is none.
+#[cfg(not(target_os = "macos"))]
 pub fn boot() -> String {
     fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map_or_else(|_| String::new(), |text| text.trim().to_owned())
+}
+
+/// A text that is different after each start of the system, or empty if there is none.
+#[cfg(target_os = "macos")]
+pub fn boot() -> String {
+    let mut text = [0_u8; 64];
+    let mut length = text.len();
+    // SAFETY: the name ends with a zero, and the system writes at most `length` bytes into the text.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            text.as_mut_ptr().cast(),
+            &raw mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let end = text.iter().position(|&byte| byte == 0).unwrap_or(0);
+    match std::str::from_utf8(&text[..end]) {
+        Ok(text) if result == 0 => text.to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// The first name of a list of paths, for messages.

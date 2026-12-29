@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::ptr::{self, NonNull};
 use std::sync::OnceLock;
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::Trouble;
 use crate::entry::{Kind, Timestamp};
 
@@ -489,7 +491,21 @@ impl Drop for Reader<'_> {
 /// A copy of a text of the library.
 unsafe fn text(text: *const c_char) -> Option<Vec<u8>> {
     // SAFETY: the caller promises null or a text that ends with a zero.
-    (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_bytes().to_vec())
+    let text = (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_bytes().to_vec());
+    if cfg!(target_os = "macos") {
+        text.map(joined_accents)
+    } else {
+        text
+    }
+}
+
+/// The library of macOS splits letters and their accents, as the file system of old Macs did. Every other
+/// program, and most archives, have them in one piece.
+fn joined_accents(text: Vec<u8>) -> Vec<u8> {
+    match std::str::from_utf8(&text) {
+        Ok(valid) if !valid.is_ascii() => valid.nfc().collect::<String>().into_bytes(),
+        _ => text,
+    }
 }
 
 #[allow(clippy::useless_conversion)] // The types differ between systems.

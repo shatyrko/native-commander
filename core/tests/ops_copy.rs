@@ -647,3 +647,38 @@ fn a_source_that_changes_while_it_is_copied_is_noted() {
     let job = world.done(job);
     assert_eq!(job.notes[0].kind, NoteKind::ChangedMeanwhile);
 }
+
+#[test]
+fn copies_that_the_disk_has_lost_in_a_power_cut_are_made_again() {
+    let mut world = World::with_some_trash();
+    world.write("a/f/a", "new");
+    for name in ["b", "c", "d"] {
+        world.write(Path::new("a/f").join(name), "good");
+    }
+    world.write("b/f/a", "old");
+    let job = world.copy(&[world.path("a/f")], &world.path("b"));
+    assert_eq!(job.state, JobState::NeedsAnswer);
+    // One file has its name, size and time, but not what was in it. Another one is empty.
+    let lost = world.path("b/f/b");
+    let time = fs::metadata(&lost).unwrap().modified().unwrap();
+    fs::write(&lost, "\0\0\0\0").unwrap();
+    let file = fs::File::options().write(true).open(&lost).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    fs::write(world.path("b/f/c"), "").unwrap();
+    world.restart_computer();
+    let interrupted = world.engine().interrupted();
+    world.engine().resume(interrupted[0].id);
+    world.wait_until(interrupted[0].id, |job| job.state == JobState::NeedsAnswer);
+    // "a" was never answered. Where the numbers of files prove nothing, "c" could be somebody else's.
+    world
+        .engine()
+        .answer_all(interrupted[0].id, Answer::Replace);
+    world.done(interrupted[0].id);
+    for name in ["b", "c", "d"] {
+        assert_eq!(read(world.path("b/f").join(name)), "good", "{name}");
+    }
+    assert_eq!(read(world.path("b/f/a")), "new");
+    assert_eq!(names_in(&world.path("b/f")), ["a", "b", "c", "d"]);
+    world.assert_tidy();
+}

@@ -11,9 +11,7 @@ use super::compare::{Order, compare, default_answer};
 use super::engine::Shared;
 use super::history::{Entry, Way};
 use super::job::{Halt, Job, Worker, lock};
-use super::journal::{
-    Decided, End, Fact, Header, Held, Journal, Record, Selected, Start, boot, token,
-};
+use super::journal::{Decided, End, Fact, Header, Held, Journal, Record, Selected, Start, token};
 use super::plan::{Outcome, Plan, Ready};
 use super::sys::{self, Item};
 use super::transfer::{Options, Transfer, decisions};
@@ -78,7 +76,7 @@ fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
         items: job.items,
         first_name: job.first_name.clone(),
         undoes,
-        boot: boot(),
+        boot: shared.boot.clone(),
     };
     let (task, plan) = match task {
         // As long as it is counting, nothing happens that a journal has to know.
@@ -448,7 +446,7 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
     let goal = first.and_then(|selected| selected.goal.clone());
     match (record.header.kind, goal) {
         (JobKind::Copy | JobKind::Move | JobKind::Unpack, _) => {
-            let (order, options) = recover::rest_of_transfer(record);
+            let (order, options) = recover::rest_of_transfer(record, &worker.shared.boot);
             if order.sources.is_empty() {
                 return Ok(());
             }

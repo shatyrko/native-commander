@@ -49,6 +49,10 @@ jobs:
         env:
           NC_TEST_TRASH: finder
         run: cargo test --locked --package nc-core --no-fail-fast --test '*'
+      - name: Test as if the computer had been restarted each time
+        env:
+          NC_TEST_REBOOT: 1
+        run: cargo test --locked --package nc-core --no-fail-fast --test '*'
       - name: Test the real trash of macOS
         if: runner.os == 'macOS'
         run: cargo test --locked --package nc-core --lib -- --ignored

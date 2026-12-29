@@ -182,7 +182,7 @@ const FORMATS: [(&str, PackFormat); 6] = [
 
 #[test]
 fn an_archive_is_listed_like_a_folder() {
-    let world = World::new();
+    let world = World::with_some_trash();
     world.write("a/trip/notes.txt", "sunny");
     world.write("a/trip/photos/beach.jpg", "blue");
     fs::create_dir(world.path("a/trip/empty")).unwrap();
@@ -228,7 +228,7 @@ fn an_archive_is_listed_like_a_folder() {
 
 #[test]
 fn a_changed_archive_is_read_again() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let path = world.path("a/x.tar");
     Tar::new().file("one", "1").save(path.clone());
     assert_eq!(list(&path).len(), 1);
@@ -241,7 +241,7 @@ fn a_changed_archive_is_read_again() {
 
 #[test]
 fn reading_a_large_archive_can_be_watched_and_stopped() {
-    let world = World::new();
+    let world = World::with_some_trash();
     // Small as a file, and long to read.
     fs::write(world.path("a/zeros"), vec![0; 400 << 20]).unwrap();
     let archive = pack(
@@ -275,7 +275,7 @@ fn reading_a_large_archive_can_be_watched_and_stopped() {
 
 #[test]
 fn what_is_no_archive_says_so() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let text = world.write(
         "a/text.zip",
         "this is only a text, and quite a long one for a text",
@@ -296,7 +296,7 @@ fn what_is_no_archive_says_so() {
 
 #[test]
 fn one_compressed_file_is_an_archive_with_one_file() {
-    let world = World::new();
+    let world = World::with_some_trash();
     // A stored block: gzip without any compression.
     let mut bytes = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255, 1, 5, 0, 0xFA, 0xFF];
     bytes.extend(b"hello");
@@ -313,7 +313,7 @@ fn one_compressed_file_is_an_archive_with_one_file() {
 
 #[test]
 fn old_russian_names_can_be_read() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let path = world.path("a/old.zip");
     // "Привет/мир.txt" as DOS wrote it, and "Café.txt" from the West.
     old_zip(
@@ -336,7 +336,7 @@ fn old_russian_names_can_be_read() {
 #[test]
 fn everything_comes_back_as_it_was() {
     for (ending, format) in FORMATS {
-        let world = World::new();
+        let world = World::with_some_trash();
         world.write("a/trip/notes.txt", "sunny");
         world.write("a/trip/photos/beach.jpg", &"blue ".repeat(100_000));
         world.write("a/trip/photos/empty", "");
@@ -393,7 +393,7 @@ fn everything_comes_back_as_it_was() {
 
 #[test]
 fn a_part_of_an_archive_is_copied_like_files() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let archive = Tar::new()
         .file("top.txt", "top")
         .file("f/one.txt", "one")
@@ -421,7 +421,7 @@ fn a_part_of_an_archive_is_copied_like_files() {
 
 #[test]
 fn several_things_get_a_folder_of_their_own() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let many = Tar::new()
         .file("one", "1")
         .file("two", "2")
@@ -444,7 +444,7 @@ fn several_things_get_a_folder_of_their_own() {
 
 #[test]
 fn taken_names_are_asked_about_before_anything_is_unpacked() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let archive = Tar::new()
         .file("f/same", "same")
         .file("f/other", "from the archive")
@@ -486,7 +486,7 @@ fn taken_names_are_asked_about_before_anything_is_unpacked() {
 
 #[test]
 fn a_file_in_an_archive_can_be_compared_with_one_on_the_disk() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let text = "0123456789".repeat(50_000);
     world.write("a/f/same", &text);
     world.write("a/f/longer", &text);
@@ -520,7 +520,7 @@ fn a_file_in_an_archive_can_be_compared_with_one_on_the_disk() {
 
 #[test]
 fn an_unanswered_question_survives_the_end_of_the_program() {
-    let mut world = World::new();
+    let mut world = World::with_some_trash();
     let archive = Tar::new()
         .file("f/a", "new")
         .file("f/b", "b")
@@ -551,11 +551,42 @@ fn an_unanswered_question_survives_the_end_of_the_program() {
     world.assert_tidy();
 }
 
+#[test]
+fn after_a_restart_of_the_computer_the_archive_has_the_last_word() {
+    let mut world = World::with_some_trash();
+    let archive = Tar::new()
+        .file("f/a", "new")
+        .file("f/b", "good")
+        .file("f/c", "good")
+        .save(world.path("a/x.tar"));
+    world.write("b/f/a", "old");
+    let job = world.copy(&[archive.join("f")], &world.path("b"));
+    assert_eq!(job.state, JobState::NeedsAnswer);
+    // The disk has the name, the size and the time of one of them, but not what was in it.
+    let lost = world.path("b/f/b");
+    let time = fs::metadata(&lost).unwrap().modified().unwrap();
+    fs::write(&lost, "\0\0\0\0").unwrap();
+    let file = fs::File::options().write(true).open(&lost).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    world.restart_computer();
+    let interrupted = world.engine().interrupted();
+    world.engine().resume(interrupted[0].id);
+    let job = world.wait_until(interrupted[0].id, |job| job.state == JobState::NeedsAnswer);
+    world.engine().answer_all(job.id, Answer::Skip);
+    world.done(job.id);
+    for name in ["b", "c"] {
+        assert_eq!(read(world.path("b/f").join(name)), "good", "{name}");
+    }
+    assert_eq!(names_in(&world.path("b/f")), ["a", "b", "c"]);
+    world.assert_tidy();
+}
+
 // ---- Archives that want to do harm -------------------------------------------------------------
 
 #[test]
 fn nothing_ever_leaves_the_folder() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let outside = world.path("outside");
     fs::create_dir(&outside).unwrap();
     world.write("secret", "secret");
@@ -621,7 +652,7 @@ fn nothing_ever_leaves_the_folder() {
 
 #[test]
 fn a_link_at_the_destination_is_not_followed() {
-    let world = World::new();
+    let world = World::with_some_trash();
     fs::create_dir(world.path("outside")).unwrap();
     symlink(world.path("outside"), world.path("b/f")).unwrap();
     let archive = Tar::new().file("f/file", "x").save(world.path("a/x.tar"));
@@ -635,7 +666,7 @@ fn a_link_at_the_destination_is_not_followed() {
 
 #[test]
 fn dangerous_permissions_do_not_come_out() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let mut tar = Tar::new()
         .file("root", "x")
         .folder("closed")
@@ -662,7 +693,7 @@ fn dangerous_permissions_do_not_come_out() {
 
 #[test]
 fn a_damaged_archive_gives_what_is_still_good() {
-    let world = World::new();
+    let world = World::with_some_trash();
     world.write("a/f/1", &"first ".repeat(1000));
     world.write("a/f/2", &"second ".repeat(50_000));
     world.write("a/f/3", &"third ".repeat(1000));
@@ -694,7 +725,7 @@ fn a_damaged_archive_gives_what_is_still_good() {
 
 #[test]
 fn an_archive_with_names_in_the_way_of_each_other() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let archive = Tar::new()
         .file("a", "file first")
         .file("a/b", "then a folder")
@@ -714,7 +745,7 @@ fn an_archive_with_names_in_the_way_of_each_other() {
 
 #[test]
 fn a_password_opens_an_archive() {
-    let world = World::new();
+    let world = World::with_some_trash();
     world.write("a/f/secret.txt", "the plan");
     let locked = PackRequest {
         password: Some("пароль 1".to_owned()),
@@ -771,7 +802,7 @@ fn a_password_opens_an_archive() {
 
 #[test]
 fn one_file_is_taken_out_for_a_look() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let archive = Tar::new()
         .file("f/other", "other")
         .file("f/page.html", "text")
@@ -797,7 +828,7 @@ fn one_file_is_taken_out_for_a_look() {
 
 #[test]
 fn a_new_archive_never_takes_a_name_by_surprise() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let file = world.write("a/file", "x");
     world.write("a/x.zip", "old");
     let second = pack(&world, slice::from_ref(&file), "x.zip", PackFormat::Zip);
@@ -821,7 +852,7 @@ fn a_new_archive_never_takes_a_name_by_surprise() {
 
 #[test]
 fn what_cannot_be_read_is_reported_and_the_rest_is_packed() {
-    let world = World::new();
+    let world = World::with_some_trash();
     world.write("a/f/good", "good");
     let bad = world.write("a/f/bad", "bad");
     set_mode(&bad, 0);
@@ -845,7 +876,7 @@ fn what_cannot_be_read_is_reported_and_the_rest_is_packed() {
 
 #[test]
 fn an_archive_can_be_made_in_the_folder_that_goes_into_it() {
-    let world = World::new();
+    let world = World::with_some_trash();
     world.write("a/one", "1");
     let job = pack_with(
         &world,
@@ -858,7 +889,7 @@ fn an_archive_can_be_made_in_the_folder_that_goes_into_it() {
 
 #[test]
 fn files_of_the_same_name_both_go_in() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let sources = [
         world.write("a/1/same.txt", "1"),
         world.write("a/2/same.txt", "2"),
@@ -870,7 +901,7 @@ fn files_of_the_same_name_both_go_in() {
 
 #[test]
 fn a_stopped_job_leaves_nothing_behind() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let big: String = (0..3_000_000_u64)
         .map(|n| char::from(b'a' + (n * n % 26) as u8))
         .collect();
@@ -904,7 +935,7 @@ fn a_stopped_job_leaves_nothing_behind() {
 
 #[test]
 fn nothing_can_be_changed_in_an_archive() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let archive = Tar::new().file("f/x", "x").save(world.path("a/x.tar"));
     let (inside, folder) = (archive.join("f/x"), archive.join("f"));
     let engine = world.engine();
@@ -951,7 +982,7 @@ fn nothing_can_be_changed_in_an_archive() {
 
 #[test]
 fn a_broken_link_in_an_archive_is_shown_as_one() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let archive = Tar::new()
         .symlink("nowhere", "missing")
         .symlink("round", "round")
@@ -1009,7 +1040,7 @@ fn assert_all_there(folder: &Path, about: &str) {
 
 #[test]
 fn other_programs_can_read_our_archives() {
-    let world = World::new();
+    let world = World::with_some_trash();
     some_files(&world);
     for (ending, format) in FORMATS {
         let archive = pack(&world, &[world.path("a/f")], &format!("x.{ending}"), format);
@@ -1046,7 +1077,7 @@ fn other_programs_can_read_our_archives() {
 
 #[test]
 fn we_can_read_archives_of_other_programs() {
-    let world = World::new();
+    let world = World::with_some_trash();
     some_files(&world);
     let inside = world.path("a");
     for line in [

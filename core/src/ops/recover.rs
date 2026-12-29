@@ -16,7 +16,7 @@ use super::compare::{Goal, Order};
 use super::copy::copy_details;
 use super::delete::remove_tree;
 use super::job::Worker;
-use super::journal::{Fact, Record, Selected, boot};
+use super::journal::{Fact, Record, Selected};
 use super::names::{free_names, is_aside, is_unfinished_of};
 use super::sys::{self, Info, Item};
 use super::transfer::{Options, Ours, is_same};
@@ -529,7 +529,7 @@ pub fn finish_folders(record: &Record) {
 }
 
 /// What is left of a copy or a move, with everything that the first run has found out.
-pub fn rest_of_transfer(record: &Record) -> (Order, Options) {
+pub fn rest_of_transfer(record: &Record, boot: &str) -> (Order, Options) {
     let kind = match record.header.kind {
         JobKind::Move => TransferKind::Move,
         JobKind::Unpack => TransferKind::Unpack,
@@ -540,7 +540,7 @@ pub fn rest_of_transfer(record: &Record) -> (Order, Options) {
         replace_for_good: record.replace_for_good,
         ..Options::default()
     };
-    let was_restarted = record.header.boot.is_empty() || record.header.boot != boot();
+    let was_restarted = record.header.boot.is_empty() || record.header.boot != boot;
     let mut gone: HashSet<&Path> = HashSet::new();
     for (index, fact) in record.facts.iter().enumerate() {
         match fact {

@@ -733,7 +733,14 @@ impl<'w> Transfer<'w> {
                 let (source, relation) = self.relate_source(node, (&folder, &name, &there))?;
                 let is_ours = is_same(&there.item, &item, stable);
                 if self.options.doubtful.contains(&path) && self.is_damaged(node, &path, is_ours)? {
-                    if stable && there.item.inode == item.inode {
+                    // Where numbers prove nothing, the same size and time have to do. Without this it
+                    // would pass for a file that is there already.
+                    let is_our_own = if stable {
+                        there.item.inode == item.inode
+                    } else {
+                        is_ours
+                    };
+                    if is_our_own {
                         // Our own copy, which the disk has not kept. A new one takes its place.
                         self.choices
                             .insert(node, (Some(Answer::Replace), there.item));

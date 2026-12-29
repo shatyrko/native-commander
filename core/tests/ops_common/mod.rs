@@ -5,6 +5,7 @@
 //! All tests can also run as if they were on another file system:
 //! - `NC_TEST_PLAIN=1`: without the calls that only some file systems know (Linux only);
 //! - `NC_TEST_VAGUE=1`: the numbers of files (inodes) prove nothing;
+//! - `NC_TEST_REBOOT=1`: each start of the engine is one after a restart of the computer;
 //! - `NC_TEST_TRASH=finder`: the system has a trash of its own, as macOS does, and `NC_TEST_TRASH=odd`: it
 //!   never keeps the name of what it gets;
 //! - `TMPDIR` chooses a real one.
@@ -139,6 +140,7 @@ pub struct World {
     pub notes: Arc<AtomicUsize>,
     /// How long a copy rests after each part of a file.
     pub rest: Duration,
+    is_other_boot: bool,
 }
 
 impl World {
@@ -155,9 +157,20 @@ impl World {
             engine: None,
             notes: Arc::default(),
             rest: Duration::ZERO,
+            is_other_boot: false,
         };
         world.start(None);
         world
+    }
+
+    /// With a trash on every system. The usual one of these tests does not exist on macOS.
+    pub fn with_some_trash() -> Self {
+        let world = Self::new();
+        if cfg!(target_os = "macos") && world.trash_kind == TrashKind::Ours {
+            world.with_trash(TrashKind::Finder)
+        } else {
+            world
+        }
     }
 
     /// With another trash than the other tests of this run.
@@ -190,6 +203,7 @@ impl World {
             engine: None,
             notes: Arc::default(),
             rest: Duration::ZERO,
+            is_other_boot: false,
         };
         world.start(None);
         world
@@ -198,6 +212,14 @@ impl World {
     /// Ends the engine and starts a new one, as if the program was closed and opened again.
     pub fn restart(&mut self) {
         self.start(None);
+    }
+
+    /// The same, but the computer was restarted in between: the disk may have lost what it had not
+    /// confirmed.
+    pub fn restart_computer(&mut self) {
+        self.is_other_boot = true;
+        self.start(None);
+        self.is_other_boot = false;
     }
 
     /// The same with other answers about disks.
@@ -217,6 +239,11 @@ impl World {
             notes.fetch_add(1, Ordering::Relaxed);
         });
         config.rest = self.rest;
+        if self.is_other_boot || std::env::var_os("NC_TEST_REBOOT").is_some() {
+            static STARTS: AtomicUsize = AtomicUsize::new(0);
+            let number = STARTS.fetch_add(1, Ordering::Relaxed);
+            config.boot = format!("{} {number}", std::process::id());
+        }
         let second = self.second.clone();
         config.volumes = Arc::new(TestVolumes {
             second: second.map(|path| {
