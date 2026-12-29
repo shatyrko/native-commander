@@ -81,15 +81,15 @@ jobs:
               }.joined(separator: " "))
           }
           END
-          swift "$RUNNER_TEMP/icon.swift" macos/build/NativeCommander.app
+          swift "$RUNNER_TEMP/icon.swift" "$PWD/macos/build/NativeCommander.app"
   compare:
     name: Compare (${{ matrix.system }})
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-26-intel, macos-15]
+        system: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,14 +106,15 @@ jobs:
           folder="$(target/release/nc-bench --files 100000 --make-only)"
           new=macos/build/NativeCommander.app/Contents/MacOS/NativeCommander
           old=../before/$new
+          limited() { perl -e 'alarm shift; exec @ARGV' "$@" || echo "stopped: $?"; }
           for round in 1 2; do
-            echo "== before, $round"; "$old" --bench "$folder" || true
-            echo "== now, $round"; "$new" --bench "$folder" || true
+            echo "== before, $round $(date +%T)"; limited 100 "$old" --bench "$folder"
+            echo "== now, $round $(date +%T)"; limited 100 "$new" --bench "$folder"
           done
           echo "== where the time goes"
-          "$new" --bench "$folder" --seconds 8 > /dev/null & window=$!
+          limited 60 "$new" --bench "$folder" --seconds 8 > /dev/null & window=$!
           sleep 8
-          sample "$window" 8 1 -mayDie -file "$RUNNER_TEMP/sample.txt" > /dev/null || true
+          sample NativeCommander 8 1 -mayDie -file "$RUNNER_TEMP/sample.txt" > /dev/null || true
           wait "$window" || true
           grep -nE "^ +[+!:| ]*[0-9]+ " "$RUNNER_TEMP/sample.txt" | awk '{ n = $0; gsub(/[^0-9 ].*/, "", n) } 1' | head -150
           sed -n '/Sort by top of stack/,/Binary Images/p' "$RUNNER_TEMP/sample.txt" | head -50

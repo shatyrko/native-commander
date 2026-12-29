@@ -29,28 +29,37 @@ pub fn measure(folder: &Path, runs: usize) -> io::Result<Report> {
     // Not measured: afterwards the system has the folder in memory for all runs alike.
     let mut listing = Listing::open(folder, ReadOptions::default())?;
 
+    let mut ways = Vec::new();
     if cfg!(target_os = "macos") {
-        let times = repeat(runs, || Listing::open(folder, ReadOptions::default()))?;
-        lines.push(Line::new(
-            "read (many files at once, default)".into(),
-            times,
+        ways.push((
+            "read (many files at once, default)".to_owned(),
+            ReadOptions::default(),
         ));
     }
-    let mut threads = vec![1, 2, 4, 8];
-    threads.retain(|&count| count == 1 || count <= available_cores());
-    for count in threads {
-        let options = ReadOptions { threads: count };
-        let times = repeat(runs, || Listing::open(folder, options))?;
+    for count in [1, 2, 4, 8] {
+        if count > 1 && count > available_cores() {
+            continue;
+        }
         let default = if count == default_threads() && !cfg!(target_os = "macos") {
             ", default"
         } else {
             ""
         };
         let plural = if count == 1 { "" } else { "s" };
-        lines.push(Line::new(
+        ways.push((
             format!("read ({count} thread{plural}{default})"),
-            times,
+            ReadOptions { threads: count },
         ));
+    }
+    // In turns: while the system is still busy with the new files, all of them have the same trouble.
+    let mut times = vec![Vec::with_capacity(runs); ways.len()];
+    for _ in 0..runs {
+        for ((_, options), times) in ways.iter().zip(&mut times) {
+            times.extend(repeat(1, || Listing::open(folder, *options))?);
+        }
+    }
+    for ((name, _), times) in ways.into_iter().zip(times) {
+        lines.push(Line::new(name, times));
     }
 
     for (name, key) in SORTS {
