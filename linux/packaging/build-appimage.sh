@@ -99,6 +99,9 @@ unset LD_LIBRARY_PATH
 for name in libdbus-1 libsystemd libgcrypt liblz4 liblzma libcap; do
     rm -f "$work/AppDir/usr/lib/$name".so.*
 done
+# The bundler takes the library of Kerberos, which Qt's network part needs, but leaves out this small one
+# that belongs to it. A minimal Debian does not have it.
+cp -L /lib/x86_64-linux-gnu/libcom_err.so.2 "$work/AppDir/usr/lib/"
 appimagetool-x86_64.AppImage --no-appstream --runtime-file "$work/tools/runtime-x86_64" \
     "$work/AppDir" "$output"
 
