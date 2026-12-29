@@ -134,10 +134,11 @@ pub fn undo(
         folders: Vec::new(),
         ours: handled.ours,
     };
+    let made_room = work.make_room(&facts, &gone)?;
     work.make_folders_again(&facts)?;
     work.move_back(&facts)?;
     work.bring_back_from_other_disks(&facts, &gone)?;
-    let in_trash = work.trash_copies(&facts, &gone)?;
+    let in_trash = work.trash_copies(&facts, &gone, &made_room)?;
     work.remove_folders(&facts, &in_trash)?;
     work.restore_from_trash(&facts)?;
     work.empty_files(&facts)?;
@@ -209,6 +210,46 @@ impl Work<'_> {
     }
 
     // ---- The steps, in the only order that works for all kinds of jobs --------------------------
+
+    /// A redo of something that has replaced a file: the undo has first moved the new one away and then
+    /// brought the old one back, so the old one has to go before the new one can come. Returns the
+    /// places of these facts.
+    fn make_room(
+        &mut self,
+        facts: &[Fact],
+        gone: &HashMap<PathBuf, PathBuf>,
+    ) -> std::result::Result<HashSet<usize>, Halt> {
+        let mut left: HashSet<&Path> = HashSet::new();
+        let mut made_room = HashSet::new();
+        for (index, fact) in facts.iter().enumerate() {
+            match fact {
+                Fact::Moved { from, .. } | Fact::SourceGone { from, .. } => {
+                    left.insert(from);
+                }
+                Fact::RemovedFolder { path, .. } => {
+                    left.insert(path);
+                }
+                Fact::Placed { path, item }
+                    if left.contains(path.as_path()) && !gone.contains_key(path) =>
+                {
+                    self.worker.check()?;
+                    let result = self.trash_copy(path, item);
+                    self.settle(result);
+                    made_room.insert(index);
+                }
+                _ => {}
+            }
+        }
+        Ok(made_room)
+    }
+
+    fn trash_copy(&mut self, path: &Path, item: &Item) -> std::result::Result<(), Failure> {
+        let found = self.look(path)?;
+        found.unchanged(item)?;
+        self.worker
+            .put_in_trash(&found.folder, found.folder_path, found.name)
+            .map(|_| ())
+    }
 
     /// Folders that were removed when they had become empty. What comes back needs them.
     fn make_folders_again(&mut self, facts: &[Fact]) -> std::result::Result<(), Halt> {
@@ -426,12 +467,15 @@ impl Work<'_> {
         &mut self,
         facts: &[Fact],
         gone: &HashMap<PathBuf, PathBuf>,
+        made_room: &HashSet<usize>,
     ) -> std::result::Result<HashSet<PathBuf>, Halt> {
         let mut copies: HashMap<&Path, &Item> = HashMap::new();
         let mut folders: HashMap<&Path, u64> = HashMap::new();
-        for fact in facts {
+        for (index, fact) in facts.iter().enumerate() {
             match fact {
-                Fact::Placed { path, item } if !gone.contains_key(path) => {
+                Fact::Placed { path, item }
+                    if !gone.contains_key(path) && !made_room.contains(&index) =>
+                {
                     copies.insert(path, item);
                 }
                 Fact::MadeFolder { path, inode } => {
@@ -468,20 +512,15 @@ impl Work<'_> {
             }
         }
         let is_in_trash = |path: &Path| path.ancestors().any(|above| in_trash.contains(above));
-        for fact in facts.iter().rev() {
+        for (index, fact) in facts.iter().enumerate().rev() {
             let Fact::Placed { path, item } = fact else {
                 continue;
             };
-            if gone.contains_key(path) || is_in_trash(path) {
+            if gone.contains_key(path) || is_in_trash(path) || made_room.contains(&index) {
                 continue;
             }
             self.worker.check()?;
-            let result = self.look(path).and_then(|found| {
-                found.unchanged(item)?;
-                self.worker
-                    .put_in_trash(&found.folder, found.folder_path, found.name)
-                    .map(|_| ())
-            });
+            let result = self.trash_copy(path, item);
             self.settle(result);
         }
         Ok(in_trash)

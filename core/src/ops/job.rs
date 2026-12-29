@@ -43,7 +43,7 @@ const QUIT: u8 = 4;
 #[derive(Clone, Debug)]
 pub enum Again {
     Nothing,
-    Transfer(TransferKind, Vec<(PathBuf, Goal)>, Options),
+    Transfer(TransferKind, Vec<(PathBuf, Goal)>, Box<Options>),
     Paths(Vec<PathBuf>),
     Rename(Vec<(PathBuf, OsString)>),
 }

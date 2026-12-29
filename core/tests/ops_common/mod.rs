@@ -23,7 +23,7 @@ use tempfile::TempDir;
 /// Longer than anything here should take, also on a busy machine.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-type Tweak = Box<dyn Fn(&Path, &mut Volume) + Send + Sync>;
+pub type Tweak = Box<dyn Fn(&Path, &mut Volume) + Send + Sync>;
 
 /// The real answers of the system, except that the second disk ends at its temporary folder. So its
 /// trash is in there as well.
@@ -45,6 +45,23 @@ impl Volumes for TestVolumes {
         }
         volume
     }
+}
+
+/// Starts an engine for the folders of a [`World`], perhaps one that belongs to another process.
+pub fn engine_in(
+    first: &Path,
+    second: Option<&Path>,
+    tweak: Option<Tweak>,
+    notes: Arc<AtomicUsize>,
+) -> Engine {
+    let mut config = Config::new(first.join("state"), first.join("data"), move || {
+        notes.fetch_add(1, Ordering::Relaxed);
+    });
+    config.volumes = Arc::new(TestVolumes {
+        second: second.map(|path| (path.to_owned(), fs::metadata(path).unwrap().dev())),
+        tweak,
+    });
+    Engine::new(config)
 }
 
 pub struct World {
@@ -93,20 +110,20 @@ impl World {
     }
 
     fn start(&mut self, tweak: Option<Tweak>) {
+        // The old one first: two engines at once would be two windows of the program.
         self.engine = None;
-        let notes = self.notes.clone();
-        let mut config = Config::new(self.path("state"), self.path("data"), move || {
-            notes.fetch_add(1, Ordering::Relaxed);
-        });
-        config.volumes = Arc::new(TestVolumes {
-            second: self.second.as_ref().map(|second| {
-                let path = second.path().to_owned();
-                let device = fs::metadata(&path).unwrap().dev();
-                (path, device)
-            }),
+        let second = self.second.as_ref().map(TempDir::path);
+        self.engine = Some(engine_in(
+            self.first.path(),
+            second,
             tweak,
-        });
-        self.engine = Some(Engine::new(config));
+            self.notes.clone(),
+        ));
+    }
+
+    /// The folder on the second disk.
+    pub fn second(&self) -> Option<&Path> {
+        self.second.as_ref().map(TempDir::path)
     }
 
     pub fn stop(&mut self) {

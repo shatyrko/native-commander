@@ -1,0 +1,260 @@
+//! Turning back: never over something else, never what somebody has changed, and not forgotten when
+//! the program ends.
+
+#![allow(clippy::unwrap_used)]
+
+mod ops_common;
+
+use std::fs;
+use std::path::Path;
+use std::slice;
+
+use nc_core::ops::{Answer, FailureKind, JobKind, JobState, TransferKind};
+use ops_common::*;
+
+#[test]
+fn there_is_nothing_to_undo_at_first() {
+    let world = World::new();
+    assert_eq!(world.engine().undo_label(), None);
+    assert_eq!(world.engine().undo(), None);
+    assert_eq!(world.engine().redo(), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn copies_go_to_the_trash_and_nothing_is_deleted() {
+    let world = World::new();
+    world.write("a/f/sub/one", "1");
+    let two = world.write("a/two", "2");
+    let sources = [world.path("a/f"), two];
+    world.copy(&sources, &world.path("b"));
+    let label = world.engine().undo_label().unwrap();
+    assert_eq!((label.kind, label.items), (JobKind::Copy, 2));
+    assert_eq!(label.first_name, "f");
+    let job = world.done(world.engine().undo().unwrap());
+    assert_eq!((job.kind, job.items), (JobKind::Undo, 2));
+    assert_eq!(names_in(&world.path("b")), [""; 0]);
+    assert_eq!(world.trash(), ["f", "two"]);
+    assert_eq!(read(world.path("data/Trash/files/f/sub/one")), "1");
+    assert_eq!(world.engine().undo_label(), None);
+    assert_eq!(world.engine().redo_label(), Some(label));
+
+    world.done(world.engine().redo().unwrap());
+    assert_eq!(read(world.path("b/f/sub/one")), "1");
+    assert_eq!(world.trash(), [""; 0]);
+    assert_eq!(world.engine().redo_label(), None);
+    world.done(world.engine().undo().unwrap());
+    assert_eq!(names_in(&world.path("b")), [""; 0]);
+    world.assert_tidy();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_somebody_has_changed_since_stays() {
+    let world = World::new();
+    for name in ["same", "changed", "sub/deep"] {
+        world.write(Path::new("a/f").join(name), "from a");
+    }
+    world.copy(&[world.path("a/f")], &world.path("b"));
+    world.write("b/f/changed", "worked on it");
+    world.write("b/f/added", "new");
+    let job = world.wait(world.engine().undo().unwrap());
+    assert_eq!(job.state, JobState::DoneWithFailures);
+    assert_eq!(job.failures.len(), 1, "{:#?}", job.failures);
+    assert_eq!(job.failures[0].path, world.path("b/f/changed"));
+    assert_eq!(job.failures[0].kind, FailureKind::Changed);
+    assert_eq!(names_in(&world.path("b/f")), ["added", "changed"]);
+    assert_eq!(read(world.path("b/f/changed")), "worked on it");
+    assert_eq!(read(world.path("a/f/changed")), "from a");
+    world.assert_tidy();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_undo_never_overwrites() {
+    let world = World::new();
+    let one = world.write("a/one", "old");
+    world.done(world.engine().trash(vec![one.clone()]).unwrap());
+    fs::write(&one, "new").unwrap();
+    let job = world.wait(world.engine().undo().unwrap());
+    assert_eq!(job.state, JobState::DoneWithFailures);
+    assert_eq!(job.failures[0].kind, FailureKind::Taken);
+    assert_eq!(read(&one), "new");
+    assert_eq!(read(world.path("data/Trash/files/one")), "old");
+    world.assert_tidy();
+}
+
+#[test]
+fn a_move_back_never_overwrites_either() {
+    let world = World::new();
+    let one = world.write("a/one", "1");
+    let two = world.write("a/two", "2");
+    world.move_to(&[one.clone(), two.clone()], &world.path("b"));
+    fs::write(&one, "in the way").unwrap();
+    let job = world.wait(world.engine().undo().unwrap());
+    assert_eq!(job.state, JobState::DoneWithFailures);
+    assert_eq!(job.failures.len(), 1);
+    assert_eq!(job.failures[0].kind, FailureKind::Taken);
+    assert_eq!(read(&one), "in the way");
+    assert_eq!(read(world.path("b/one")), "1");
+    assert_eq!(read(&two), "2");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_empty_trash_is_told() {
+    let world = World::new();
+    let (one, two) = (world.write("a/one", "1"), world.write("a/two", "2"));
+    world.done(
+        world
+            .engine()
+            .trash(vec![one.clone(), two.clone()])
+            .unwrap(),
+    );
+    fs::remove_file(world.path("data/Trash/files/one")).unwrap();
+    fs::remove_file(world.path("data/Trash/info/one.trashinfo")).unwrap();
+    let job = world.wait(world.engine().undo().unwrap());
+    assert_eq!(job.failures.len(), 1);
+    assert_eq!(job.failures[0].kind, FailureKind::Missing);
+    assert_eq!(job.failures[0].path, one);
+    assert_eq!(read(two), "2");
+}
+
+#[test]
+fn the_last_job_comes_first_and_a_new_job_ends_the_redo() {
+    let world = World::new();
+    let engine = world.engine();
+    for name in ["one", "two", "three"] {
+        world.done(
+            engine
+                .make_folder(&world.path("a"), Path::new(name))
+                .unwrap(),
+        );
+    }
+    world.done(engine.undo().unwrap());
+    assert_eq!(names_in(&world.path("a")), ["one", "two"]);
+    world.done(engine.undo().unwrap());
+    assert_eq!(names_in(&world.path("a")), ["one"]);
+    world.done(engine.redo().unwrap());
+    assert_eq!(names_in(&world.path("a")), ["one", "two"]);
+    assert_eq!(engine.redo_label().unwrap().first_name, "three");
+    world.done(
+        engine
+            .make_folder(&world.path("a"), Path::new("four"))
+            .unwrap(),
+    );
+    assert_eq!(engine.redo_label(), None);
+    // What cannot be undone does not count, and it does not hide what can.
+    world.done(engine.delete_for_good(vec![world.path("a/four")]).unwrap());
+    assert_eq!(engine.undo_label().unwrap().first_name, "four");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_program_can_end_in_between() {
+    let mut world = World::with_two_disks();
+    let one = world.write("a/one", "1");
+    let two = world.write("a/f/two", "2");
+    world.copy(slice::from_ref(&one), &world.path("b"));
+    world.move_to(&[world.path("a/f")], &world.far(""));
+    world.done(world.engine().trash(vec![one.clone()]).unwrap());
+    world.restart();
+    let label = world.engine().undo_label().unwrap();
+    assert_eq!(
+        (label.kind, label.first_name),
+        (JobKind::Trash, "one".into())
+    );
+    world.done(world.engine().undo().unwrap());
+    assert_eq!(read(&one), "1");
+    world.restart();
+    assert_eq!(world.engine().redo_label().unwrap().kind, JobKind::Trash);
+    world.done(world.engine().undo().unwrap());
+    assert_eq!(read(&two), "2");
+    assert_eq!(names_in(&world.far("")), [""; 0]);
+    world.restart();
+    world.done(world.engine().redo().unwrap());
+    assert_eq!(read(world.far("f/two")), "2");
+    world.done(world.engine().undo().unwrap());
+    world.done(world.engine().undo().unwrap());
+    assert_eq!(names_in(&world.path("b")), [""; 0]);
+    assert_eq!(world.engine().undo_label(), None);
+    assert!(world.engine().interrupted().is_empty());
+    world.assert_tidy();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cancelled_copy_can_be_undone() {
+    let world = World::new();
+    world.write("a/one", "1");
+    world.write("a/two", "2");
+    let sources = [world.path("a/one"), world.path("a/two")];
+    let plan = world.plan(TransferKind::Copy, &sources, &world.path("b"));
+    world.ready(plan);
+    set_time(&world.write("b/two", "other"), 1000);
+    let job = world.wait(world.engine().start(plan).unwrap());
+    assert_eq!(job.state, JobState::NeedsAnswer);
+    world.engine().cancel(job.id);
+    world.wait_until(job.id, |job| job.state == JobState::Cancelled);
+    assert_eq!(names_in(&world.path("b")), ["one", "two"]);
+    world.done(world.engine().undo().unwrap());
+    assert_eq!(names_in(&world.path("b")), ["two"]);
+    assert_eq!(read(world.path("b/two")), "other");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn everything_at_once_and_back_again() {
+    let world = World::with_two_disks();
+    for (path, text, time) in [
+        ("a/f/new", "new", 1000),
+        ("a/f/sub/replaces", "from a", 2000),
+        ("a/f/sub/both", "from a", 2000),
+        ("a/f/skipped", "from a", 1000),
+        ("a/f/empty/deep/file", "file", 1000),
+    ] {
+        set_time(&world.write(path, text), time);
+    }
+    for (path, text) in [
+        ("x/f/sub/replaces", "from b"),
+        ("x/f/sub/both", "from b!"),
+        ("x/f/skipped", "from b"),
+        ("x/f/other", "other"),
+    ] {
+        set_time(&write(&world.far(path), text), 1500);
+    }
+    let texts = |folder: &Path| -> Vec<_> {
+        let all = everything_in(folder).into_iter();
+        all.map(|(path, seen)| (path, seen.what)).collect()
+    };
+    let (a, x) = (world.path("a"), world.far("x"));
+    let before = (texts(&a), texts(&x));
+    let plan = world.plan(TransferKind::Move, &[world.path("a/f")], &x);
+    let snapshot = world.ready(plan);
+    for (place, state) in snapshot.conflicts.iter().enumerate() {
+        let target = &state.conflict.target;
+        let answer = if target.ends_with("replaces") {
+            Answer::Replace
+        } else if target.ends_with("both") {
+            Answer::KeepBoth
+        } else if target.ends_with("skipped") {
+            Answer::Skip
+        } else {
+            continue;
+        };
+        let version = snapshot.version;
+        assert!(world.engine().answer_conflict(plan, version, place, answer));
+    }
+    world.done(world.engine().start(plan).unwrap());
+    let after = (texts(&a), texts(&x));
+    assert_eq!(names_in(&world.path("a/f")), ["skipped"]);
+    assert_eq!(names_in(&x.join("f/sub")), ["both", "both (2)", "replaces"]);
+    assert_eq!(read(x.join("f/sub/replaces")), "from a");
+    for _ in 0..3 {
+        world.done(world.engine().undo().unwrap());
+        assert_eq!((texts(&a), texts(&x)), before);
+        world.done(world.engine().redo().unwrap());
+        assert_eq!((texts(&a), texts(&x)), after);
+    }
+    world.assert_tidy();
+}

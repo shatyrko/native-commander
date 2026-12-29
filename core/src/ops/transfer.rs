@@ -11,7 +11,7 @@
 //!
 //! Folders wait in the same lines behind their contents.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ use super::names::free_names;
 use super::plan::same_contents;
 use super::rename::change_case;
 use super::sys::{self, Info, Item};
-use super::tree::{Found, Key, OUTSIDE, OpenFolders, SourceWay, Tree, Way, parent_of};
+use super::tree::{Found, Key, OUTSIDE, OpenFolders, SourceWay, Tree, Way, parent_of, split};
 use super::types::{
     Answer, Conflict, Failure, FailureKind, JobState, NoteKind, Relation, TransferKind,
 };
@@ -77,6 +77,9 @@ pub struct Options {
     /// Those of `ours` that the disk may have lost, because the system was restarted before it had
     /// confirmed them.
     pub doubtful: HashSet<PathBuf>,
+    /// Folders around the sources of a second try. The first one could not remove them, because these
+    /// sources were still in them.
+    pub around: BTreeSet<PathBuf>,
     /// What the same job has counted before.
     pub before: Found,
     /// The sources were not looked into. A folder that turns out to need more than a new name is left
@@ -236,6 +239,7 @@ pub struct Transfer<'w> {
     no_ranges: HashSet<(u64, u64)>,
     again: Vec<(PathBuf, Goal)>,
     again_ours: HashMap<PathBuf, Ours>,
+    again_around: BTreeSet<PathBuf>,
     left: Vec<usize>,
     /// Folders that the journal knows as places with something unfinished.
     known_places: HashSet<Place>,
@@ -305,6 +309,7 @@ impl<'w> Transfer<'w> {
             no_ranges: HashSet::new(),
             again: Vec::new(),
             again_ours: HashMap::new(),
+            again_around: BTreeSet::new(),
             left: Vec::new(),
             known_places: HashSet::new(),
             tree,
@@ -324,11 +329,12 @@ impl<'w> Transfer<'w> {
             let options = Options {
                 ours: std::mem::take(&mut self.again_ours),
                 replace_for_good: self.options.replace_for_good,
+                around: std::mem::take(&mut self.again_around),
                 ..Options::default()
             };
             self.worker
                 .job
-                .try_again_with(Again::Transfer(self.kind, again, options));
+                .try_again_with(Again::Transfer(self.kind, again, Box::new(options)));
         }
         result.map(|()| self.left)
     }
@@ -360,6 +366,7 @@ impl<'w> Transfer<'w> {
             self.land_all()?;
             self.settle()?;
         }
+        self.remove_folders_around();
         self.confirm_the_rest()
     }
 
@@ -544,6 +551,14 @@ impl<'w> Transfer<'w> {
             name: self.view.name(node),
         };
         self.again.push((self.tree.path(node), goal));
+        if self.kind == TransferKind::Move {
+            let mut above = self.tree.node(node).parent;
+            while above != OUTSIDE && self.again_around.insert(self.tree.path(above)) {
+                above = self.tree.node(above).parent;
+            }
+            // What this second try could not do is left for a third one.
+            self.again_around.append(&mut self.options.around.clone());
+        }
     }
 
     // ---- The walk ------------------------------------------------------------------------------
@@ -1800,6 +1815,31 @@ impl<'w> Transfer<'w> {
             Err(error) => {
                 let failure = Failure::system(self.tree.path(node), error);
                 self.fail_afterwards(node, failure);
+            }
+        }
+    }
+
+    /// The inner ones first. The first try has looked into them, so nothing but these sources and
+    /// what stays on purpose was left in there.
+    fn remove_folders_around(&mut self) {
+        for path in std::mem::take(&mut self.options.around).iter().rev() {
+            let Some((parent, name)) = split(path) else {
+                continue;
+            };
+            let Ok(parent) = sys::open_folder(parent) else {
+                continue;
+            };
+            let Ok(info) = sys::info_at(&parent, name) else {
+                continue;
+            };
+            let fact = self.worker.fact(&Fact::RemovedFolder {
+                path: path.clone(),
+                mode: info.mode,
+                modified: info.item.modified,
+            });
+            // If it is not empty, it stays, and that is no failure.
+            if sys::remove_folder(&parent, name).is_err() {
+                self.worker.void(fact);
             }
         }
     }
