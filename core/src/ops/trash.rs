@@ -414,7 +414,7 @@ fn now_here() -> String {
 }
 
 /// Reads the path back from a description. Only the tests need it: the journal knows more.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub fn decoded(text: &str) -> PathBuf {
     use std::os::unix::ffi::OsStringExt;
     let mut out = Vec::new();

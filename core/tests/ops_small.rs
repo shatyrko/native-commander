@@ -1,6 +1,8 @@
 //! New names, new folders and files, the trash, and deleting for good.
 
 #![allow(clippy::unwrap_used)]
+// Many of these tests need a trash or a second disk, which they only have on Linux.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod ops_common;
 

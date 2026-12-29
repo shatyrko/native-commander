@@ -2,6 +2,8 @@
 //! the program ends.
 
 #![allow(clippy::unwrap_used)]
+// Many of these tests need a trash or a second disk, which they only have on Linux.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod ops_common;
 

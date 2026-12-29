@@ -1,5 +1,8 @@
 //! Copying: what arrives, what stays, and what a taken name means.
 
+// Many of these tests need a trash or a second disk, which they only have on Linux.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
+
 mod ops_common;
 
 use std::ffi::OsStr;

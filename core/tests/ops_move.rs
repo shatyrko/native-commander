@@ -1,6 +1,8 @@
 //! Moving: a source may only go away when its copy is safe, and only if it is still what was copied.
 
 #![allow(clippy::unwrap_used)]
+// Many of these tests need a trash or a second disk, which they only have on Linux.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod ops_common;
 
