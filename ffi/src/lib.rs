@@ -1,5 +1,6 @@
 //! The C interface of the core. `include/native_commander.h` describes it for the callers and is
-//! the contract; this file only keeps it. The file operations have a header and a module of their own.
+//! the contract; this file only keeps it. The file operations and the terminal have a header and
+//! a module of their own.
 
 mod archive;
 mod error;
@@ -7,6 +8,7 @@ mod guard;
 mod marks;
 mod ops;
 mod search;
+mod terminal;
 mod types;
 mod visits;
 
@@ -25,6 +27,7 @@ use guard::guarded;
 pub use marks::*;
 pub use ops::*;
 pub use search::*;
+pub use terminal::*;
 pub use types::{NcMarks, NcRow};
 pub use visits::*;
 
