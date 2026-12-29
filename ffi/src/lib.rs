@@ -1,9 +1,10 @@
 //! The C interface of the core. `include/native_commander.h` describes it for the callers and is
-//! the contract; this file only keeps it.
+//! the contract; this file only keeps it. The file operations have a header and a module of their own.
 
 mod error;
 mod guard;
 mod marks;
+mod ops;
 mod types;
 mod visits;
 
@@ -19,6 +20,7 @@ use nc_core::{Direction, ReadOptions, SortKey, Tree};
 pub use error::{NcError, NcErrorCode};
 use guard::guarded;
 pub use marks::*;
+pub use ops::*;
 pub use types::{NcMarks, NcRow};
 pub use visits::*;
 

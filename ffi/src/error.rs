@@ -50,6 +50,11 @@ impl NcError {
         Self::new(NcErrorCode::Internal, 0, "internal error")
     }
 
+    /// A command was refused, and nothing has happened.
+    pub(crate) fn refused(reason: &str) -> Self {
+        Self::new(NcErrorCode::InvalidArgument, 0, reason)
+    }
+
     fn new(code: NcErrorCode, os_code: i32, text: &str) -> Self {
         let mut length = text.len().min(MESSAGE_SIZE - 1);
         while !text.is_char_boundary(length) {

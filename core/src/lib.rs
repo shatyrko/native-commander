@@ -3,10 +3,13 @@
 //! [`Listing`] is one folder read into memory, together with the order and the filter in which it is
 //! shown. [`Tree`] is what a pane shows: a listing, the folders opened inside of it, and the marks. A
 //! front end asks it for one row at a time.
+//!
+//! [`ops`] is everything that changes files.
 
 mod entry;
 mod listing;
 mod names;
+pub mod ops;
 mod order;
 mod pattern;
 mod read;

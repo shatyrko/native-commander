@@ -1,0 +1,803 @@
+//! A job as the window sees it, and the thread that works on it.
+
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{OsStr, OsString};
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use rustix::io::Errno;
+
+use super::compare::Goal;
+use super::engine::Shared;
+use super::journal::{Fact, Journal};
+use super::meter::{Bell, Meter};
+use super::queue::Wish;
+use super::sys::{self, Item};
+use super::transfer::Options;
+use super::trash::{Can, Place, Trash, Witness};
+use super::tree::{Found, Tree};
+use super::types::{
+    Amount, Answer, Conflict, Expected, Failure, FailureKind, JobId, JobKind, JobSnapshot,
+    JobState, Note, NoteKind, Question, TransferKind,
+};
+use super::volume::Disk;
+
+/// Why a job stops in the middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// A person cancelled it. Everything unfinished is cleaned up.
+    Cancelled,
+    /// The program ends. What takes long stays for the next start.
+    Quitting,
+}
+
+const PAUSE: u8 = 1;
+const CANCEL: u8 = 2;
+const QUIT: u8 = 4;
+
+/// What a second try would be about.
+#[derive(Clone, Debug)]
+pub enum Again {
+    Nothing,
+    Transfer(TransferKind, Vec<(PathBuf, Goal)>, Options),
+    Paths(Vec<PathBuf>),
+    Rename(Vec<(PathBuf, OsString)>),
+}
+
+/// One job. The window reads it while its thread works.
+pub struct Job {
+    pub id: JobId,
+    pub kind: JobKind,
+    pub folder: PathBuf,
+    pub first_name: OsString,
+    pub items: u64,
+    /// What a person selected.
+    pub selected: Vec<PathBuf>,
+    flags: AtomicU8,
+    start_now: AtomicBool,
+    pub files: Counter,
+    pub bytes: Counter,
+    inner: Mutex<Inner>,
+    wake: Condvar,
+    bell: Arc<Bell>,
+}
+
+/// An [`Amount`] that several threads can read while one changes it.
+#[derive(Debug, Default)]
+pub struct Counter {
+    pub total: AtomicU64,
+    pub done: AtomicU64,
+    pub skipped: AtomicU64,
+    pub failed: AtomicU64,
+}
+
+impl Counter {
+    fn read(&self) -> Amount {
+        Amount {
+            total: self.total.load(Ordering::Relaxed),
+            done: self.done.load(Ordering::Relaxed),
+            skipped: self.skipped.load(Ordering::Relaxed),
+            failed: self.failed.load(Ordering::Relaxed),
+        }
+    }
+}
+
+struct Inner {
+    state: JobState,
+    counting: bool,
+    current: Option<PathBuf>,
+    failures: Vec<Arc<Failure>>,
+    /// By their place among the selected items.
+    failed_sources: BTreeSet<usize>,
+    notes: Vec<Note>,
+    questions: Vec<Question>,
+    /// Answers that the thread has not seen yet.
+    answers: Vec<(u32, Answer)>,
+    next_question: u32,
+    created: Vec<PathBuf>,
+    again: Again,
+    view: Option<Arc<View>>,
+    meter: Meter,
+    /// The journal of an interrupted job.
+    interrupted: Option<u64>,
+}
+
+/// What a copy or a move will create, so that the window can already show it.
+pub struct View {
+    pub tree: Arc<Tree>,
+    pub goals: Vec<Goal>,
+    /// By source: the number of the folder it goes to.
+    pub places: Vec<(u64, u64)>,
+    /// By node: 0, or its [`Outcome`] plus one.
+    outcomes: Vec<AtomicU8>,
+    /// By node: bytes that have reached the disk; of a folder: of everything in it.
+    done: Vec<AtomicU64>,
+    /// The node that is being copied, or `u32::MAX`.
+    pub current: AtomicU32,
+    /// Folders that exist at the destination, by their number there.
+    pub folders: Mutex<HashMap<(u64, u64), u32>>,
+    /// Nodes that got another name than expected.
+    pub names: Mutex<HashMap<u32, OsString>>,
+}
+
+/// What became of a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Skipped,
+    Failed,
+}
+
+impl View {
+    pub fn new(tree: Arc<Tree>, goals: Vec<Goal>, places: Vec<(u64, u64)>) -> Self {
+        let length = tree.nodes().len();
+        Self {
+            goals,
+            places,
+            outcomes: (0..length).map(|_| AtomicU8::new(0)).collect(),
+            done: (0..length).map(|_| AtomicU64::new(0)).collect(),
+            current: AtomicU32::new(u32::MAX),
+            folders: Mutex::default(),
+            names: Mutex::default(),
+            tree,
+        }
+    }
+
+    /// Adds bytes to a file and to every folder it is in.
+    pub fn add(&self, node: u32, bytes: u64) {
+        let mut at = node;
+        while at != super::tree::OUTSIDE {
+            self.done[at as usize].fetch_add(bytes, Ordering::Relaxed);
+            at = self.tree.node(at).parent;
+        }
+    }
+
+    /// Takes back all bytes of a file that did not work after all. Returns how many.
+    pub fn take_back(&self, node: u32) -> u64 {
+        let bytes = self.done[node as usize].load(Ordering::Relaxed);
+        let mut at = node;
+        while at != super::tree::OUTSIDE {
+            self.done[at as usize].fetch_sub(bytes, Ordering::Relaxed);
+            at = self.tree.node(at).parent;
+        }
+        bytes
+    }
+
+    pub fn done(&self, node: u32) -> u64 {
+        self.done[node as usize].load(Ordering::Relaxed)
+    }
+
+    /// The node exists now, or it will not be created: the window need not announce it any more.
+    pub fn finish(&self, node: u32, outcome: Outcome) {
+        self.outcomes[node as usize].store(outcome as u8 + 1, Ordering::Relaxed);
+    }
+
+    pub fn outcome(&self, node: u32) -> Option<Outcome> {
+        match self.outcomes[node as usize].load(Ordering::Relaxed) {
+            0 => None,
+            1 => Some(Outcome::Done),
+            2 => Some(Outcome::Skipped),
+            _ => Some(Outcome::Failed),
+        }
+    }
+
+    pub fn name(&self, node: u32) -> OsString {
+        if let Some(name) = lock(&self.names).get(&node) {
+            return name.clone();
+        }
+        match super::tree::parent_of(&self.tree, node) {
+            super::tree::Key::Outside(top) => self.goals[top].name.clone(),
+            super::tree::Key::Node(_) => self.tree.name(node).to_owned(),
+        }
+    }
+
+    /// What this job will create directly in the folder with this number.
+    fn expected_in(&self, job: JobId, folder: (u64, u64), out: &mut Vec<Expected>) {
+        let expected = |node: u32| Expected {
+            job,
+            name: self.name(node),
+            is_folder: self.tree.node(node).is_folder(),
+            bytes_total: self.tree.node(node).size,
+            bytes_done: self.done(node),
+        };
+        let tops = self.tree.tops().iter().zip(&self.places);
+        out.extend(
+            tops.filter(|&(&node, &place)| place == folder && self.outcome(node).is_none())
+                .map(|(&node, _)| expected(node)),
+        );
+        let parent = lock(&self.folders).get(&folder).copied();
+        if let Some(parent) = parent {
+            let children = self.tree.children(parent);
+            out.extend(
+                children
+                    .filter(|&node| self.outcome(node).is_none())
+                    .map(expected),
+            );
+        }
+    }
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every change under these locks is complete before anything can panic, so what a panicking
+    // thread left behind is still right.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Job {
+    pub fn new(
+        id: JobId,
+        kind: JobKind,
+        folder: PathBuf,
+        selected: Vec<PathBuf>,
+        bell: Arc<Bell>,
+    ) -> Self {
+        Self {
+            id,
+            kind,
+            folder,
+            first_name: super::journal::first_name(&selected),
+            items: selected.len() as u64,
+            selected,
+            flags: AtomicU8::new(0),
+            start_now: AtomicBool::new(false),
+            files: Counter::default(),
+            bytes: Counter::default(),
+            inner: Mutex::new(Inner {
+                state: JobState::Running,
+                counting: true,
+                current: None,
+                failures: Vec::new(),
+                failed_sources: BTreeSet::new(),
+                notes: Vec::new(),
+                questions: Vec::new(),
+                answers: Vec::new(),
+                next_question: 0,
+                created: Vec::new(),
+                again: Again::Nothing,
+                view: None,
+                meter: Meter::default(),
+                interrupted: None,
+            }),
+            wake: Condvar::new(),
+            bell,
+        }
+    }
+
+    /// A job of an earlier run of the program that was cut off.
+    pub fn interrupted(self, journal: u64) -> Self {
+        {
+            let mut inner = lock(&self.inner);
+            inner.state = JobState::Interrupted;
+            inner.counting = false;
+            inner.interrupted = Some(journal);
+        }
+        self
+    }
+
+    /// The journal of an interrupted job, only once: two threads must not work on it.
+    pub fn take_interrupted(&self) -> Option<u64> {
+        let mut inner = lock(&self.inner);
+        let journal = inner.interrupted.take()?;
+        inner.state = JobState::Running;
+        inner.counting = true;
+        Some(journal)
+    }
+
+    /// The job stays interrupted, because it could not be continued now.
+    pub fn give_back_interrupted(&self, journal: u64) {
+        let mut inner = lock(&self.inner);
+        inner.interrupted = Some(journal);
+        inner.state = JobState::Interrupted;
+        inner.counting = false;
+        drop(inner);
+        self.bell.ring();
+    }
+
+    pub fn state(&self) -> JobState {
+        lock(&self.inner).state.clone()
+    }
+
+    pub fn set_state(&self, state: JobState) {
+        lock(&self.inner).state = state;
+        self.bell.ring();
+    }
+
+    fn set_flag(&self, flag: u8, on: bool) {
+        let inner = lock(&self.inner);
+        if on {
+            self.flags.fetch_or(flag, Ordering::Relaxed);
+        } else {
+            self.flags.fetch_and(!flag, Ordering::Relaxed);
+        }
+        drop(inner);
+        self.wake.notify_all();
+        self.bell.ring();
+    }
+
+    pub fn pause(&self) {
+        self.set_flag(PAUSE, true);
+    }
+
+    pub fn go_on(&self) {
+        self.set_flag(PAUSE, false);
+    }
+
+    pub fn cancel(&self) {
+        self.set_flag(CANCEL, true);
+    }
+
+    pub fn quit(&self) {
+        self.set_flag(QUIT, true);
+    }
+
+    pub fn start_now(&self) {
+        self.start_now.store(true, Ordering::Relaxed);
+        self.set_flag(PAUSE, false);
+    }
+
+    /// What stops the job now, apart from a pause.
+    pub fn halt(&self) -> Option<Halt> {
+        let flags = self.flags.load(Ordering::Relaxed);
+        if flags & QUIT != 0 {
+            Some(Halt::Quitting)
+        } else if flags & CANCEL != 0 {
+            Some(Halt::Cancelled)
+        } else {
+            None
+        }
+    }
+
+    fn is_paused(&self) -> bool {
+        self.flags.load(Ordering::Relaxed) & PAUSE != 0
+    }
+
+    /// Whether anything at all wants the attention of the thread.
+    pub fn is_disturbed(&self) -> bool {
+        self.flags.load(Ordering::Relaxed) != 0
+    }
+
+    pub fn answer(&self, question: u32, answer: Answer) -> bool {
+        let mut inner = lock(&self.inner);
+        let Some(place) = inner.questions.iter().position(|q| q.id == question) else {
+            return false;
+        };
+        if !inner.questions[place].conflict.allows(answer) {
+            return false;
+        }
+        inner.questions.remove(place);
+        inner.answers.push((question, answer));
+        if inner.questions.is_empty() && inner.state == JobState::NeedsAnswer {
+            // The thread needs a moment to wake up, and until then nobody should look for a question.
+            inner.state = JobState::Running;
+        }
+        drop(inner);
+        self.wake.notify_all();
+        self.bell.ring();
+        true
+    }
+
+    pub fn answer_all(&self, answer: Answer) -> usize {
+        let questions: Vec<u32> = lock(&self.inner).questions.iter().map(|q| q.id).collect();
+        questions
+            .into_iter()
+            .filter(|&question| self.answer(question, answer))
+            .count()
+    }
+
+    pub fn set_totals(&self, found: Found, counting: bool) {
+        self.files.total.store(found.files, Ordering::Relaxed);
+        self.bytes.total.store(found.bytes, Ordering::Relaxed);
+        lock(&self.inner).counting = counting;
+        self.bell.ring();
+    }
+
+    /// The totals will not grow any more.
+    pub fn set_counted(&self) {
+        lock(&self.inner).counting = false;
+    }
+
+    pub fn set_view(&self, view: Arc<View>) {
+        lock(&self.inner).view = Some(view);
+    }
+
+    pub fn set_current(&self, path: Option<PathBuf>) {
+        lock(&self.inner).current = path;
+        self.bell.ring();
+    }
+
+    pub fn add_created(&self, path: PathBuf) {
+        lock(&self.inner).created.push(path);
+    }
+
+    /// Something did not work. `source` is the selected item it belongs to.
+    pub fn fail(&self, failure: Failure, source: usize) {
+        let mut inner = lock(&self.inner);
+        inner.failures.push(Arc::new(failure));
+        inner.failed_sources.insert(source);
+        drop(inner);
+        self.bell.ring();
+    }
+
+    pub fn has_failures(&self) -> bool {
+        !lock(&self.inner).failures.is_empty()
+    }
+
+    pub fn note(&self, kind: NoteKind, path: &Path) {
+        let mut inner = lock(&self.inner);
+        match inner.notes.iter_mut().find(|note| note.kind == kind) {
+            Some(note) => note.count += 1,
+            None => inner.notes.push(Note {
+                kind,
+                count: 1,
+                first: path.to_owned(),
+            }),
+        }
+    }
+
+    pub fn ask(&self, conflict: Arc<Conflict>) -> u32 {
+        let mut inner = lock(&self.inner);
+        let id = inner.next_question;
+        inner.next_question += 1;
+        inner.questions.push(Question { id, conflict });
+        drop(inner);
+        self.bell.ring();
+        id
+    }
+
+    pub fn try_again_with(&self, again: Again) {
+        lock(&self.inner).again = again;
+    }
+
+    /// Hands out the second try, once.
+    pub fn take_again(&self) -> Again {
+        let mut inner = lock(&self.inner);
+        if !inner.state.is_finished() {
+            return Again::Nothing;
+        }
+        std::mem::replace(&mut inner.again, Again::Nothing)
+    }
+
+    /// Something was done; the window should hear it.
+    pub fn moved_on(&self) {
+        let (bytes, files) = (
+            self.bytes.done.load(Ordering::Relaxed),
+            self.files.done.load(Ordering::Relaxed),
+        );
+        lock(&self.inner).meter.tick(Instant::now(), bytes, files);
+        self.bell.ring();
+    }
+
+    pub fn finish(&self, state: JobState) {
+        let mut inner = lock(&self.inner);
+        inner.state = state;
+        inner.counting = false;
+        inner.current = None;
+        inner.questions.clear();
+        inner.view = None;
+        drop(inner);
+        self.bell.ring();
+    }
+
+    /// Whether it creates something.
+    pub fn has_view(&self) -> bool {
+        lock(&self.inner).view.is_some()
+    }
+
+    pub fn expected_in(&self, folder: (u64, u64), out: &mut Vec<Expected>) {
+        let view = lock(&self.inner).view.clone();
+        if let Some(view) = view {
+            view.expected_in(self.id, folder, out);
+        }
+    }
+
+    pub fn snapshot(&self) -> JobSnapshot {
+        let (files, bytes) = (self.files.read(), self.bytes.read());
+        let mut inner = lock(&self.inner);
+        let running = matches!(inner.state, JobState::Running | JobState::Finishing);
+        if running {
+            // Also without progress, so that the speed of a disk that hangs goes down.
+            inner.meter.tick(Instant::now(), bytes.done, files.done);
+        }
+        let left = |amount: Amount| {
+            amount
+                .total
+                .saturating_sub(amount.done + amount.skipped + amount.failed)
+        };
+        let current = match &inner.view {
+            Some(view) => match view.current.load(Ordering::Relaxed) {
+                u32::MAX => None,
+                node => Some(view.tree.path(node)),
+            },
+            None => inner.current.clone(),
+        };
+        JobSnapshot {
+            id: self.id,
+            kind: self.kind,
+            state: inner.state.clone(),
+            counting: inner.counting,
+            folder: self.folder.clone(),
+            first_name: self.first_name.clone(),
+            items: self.items,
+            files,
+            bytes,
+            current: current.filter(|_| running),
+            speed: if running { inner.meter.speed() } else { 0 },
+            remaining: (running && !inner.counting)
+                .then(|| inner.meter.remaining(left(bytes), left(files)))
+                .flatten(),
+            failures: inner.failures.clone(),
+            failed_sources: inner
+                .failed_sources
+                .iter()
+                .filter_map(|&source| self.selected.get(source).cloned())
+                .collect(),
+            notes: inner.notes.clone(),
+            questions: inner.questions.clone(),
+            created: inner.created.clone(),
+            can_retry: inner.state.is_finished() && !matches!(inner.again, Again::Nothing),
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Also after a panic, others must get their turn.
+        self.leave_queue();
+    }
+}
+
+/// What the thread of a job carries with it.
+pub struct Worker {
+    pub shared: Arc<Shared>,
+    pub job: Arc<Job>,
+    pub journal: Option<Journal>,
+    trash: Trash,
+    /// Marks the unfinished files of this job.
+    pub token: String,
+    unfinished: u64,
+    /// The number of the fact about the last thing that went to the trash.
+    pub last_trashed: usize,
+    /// The disks this job uses, once it needs a turn.
+    disks: Option<Vec<Disk>>,
+    has_turn: bool,
+}
+
+impl Worker {
+    pub fn new(shared: Arc<Shared>, job: Arc<Job>, token: String) -> Self {
+        let trash = Trash::new(shared.trash_home.clone());
+        // A job that goes on after a crash has the same token, and must not find a name of the first run.
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let seconds = clock.map_or(0, |passed| passed.as_secs());
+        Self {
+            shared,
+            job,
+            journal: None,
+            trash,
+            token,
+            unfinished: (seconds & 0xFFFF_FFFF) << 24,
+            last_trashed: usize::MAX,
+            disks: None,
+            has_turn: false,
+        }
+    }
+
+    /// Between two small steps: goes on, waits while the job is paused, or ends the job.
+    pub fn check(&mut self) -> Result<(), Halt> {
+        if !self.job.is_disturbed() {
+            return Ok(());
+        }
+        if let Some(halt) = self.job.halt() {
+            return Err(halt);
+        }
+        if self.job.is_paused() {
+            // Others may use the disk in the meantime.
+            self.leave_queue();
+            return self.enter_queue();
+        }
+        Ok(())
+    }
+
+    /// From now on the job uses these disks and takes turns with others that do.
+    pub fn use_disks(&mut self, disks: Vec<Disk>) -> Result<(), Halt> {
+        self.disks = Some(disks);
+        self.enter_queue()
+    }
+
+    fn enter_queue(&mut self) -> Result<(), Halt> {
+        loop {
+            self.wait_while_paused()?;
+            let Some(disks) = &self.disks else {
+                break;
+            };
+            let job = &self.job;
+            let waits = |disk: &str| {
+                let disk = disk.to_owned();
+                job.set_state(JobState::Waiting { disk });
+            };
+            let wish = || {
+                if job.is_disturbed() {
+                    Wish::GiveUp
+                } else if job.start_now.load(Ordering::Relaxed) {
+                    Wish::StartNow
+                } else {
+                    Wish::Wait
+                }
+            };
+            if self.shared.queue.enter(job.id, disks, waits, wish) {
+                self.has_turn = true;
+                break;
+            }
+        }
+        lock(&self.job.inner).meter.forget();
+        self.job.set_state(JobState::Running);
+        Ok(())
+    }
+
+    fn wait_while_paused(&self) -> Result<(), Halt> {
+        let job = &self.job;
+        if job.is_paused() && job.halt().is_none() {
+            job.set_state(JobState::Paused);
+        }
+        let mut inner = lock(&job.inner);
+        while job.is_paused() && job.halt().is_none() {
+            inner = job.wake.wait(inner).unwrap_or_else(PoisonError::into_inner);
+        }
+        job.halt().map_or(Ok(()), Err)
+    }
+
+    pub fn leave_queue(&mut self) {
+        if std::mem::take(&mut self.has_turn) {
+            self.shared.queue.leave(self.job.id);
+        }
+    }
+
+    /// Waits until a person has answered something. Others may use the disk in the meantime.
+    pub fn wait_for_answers(&mut self) -> Result<Vec<(u32, Answer)>, Halt> {
+        let job = self.job.clone();
+        let take = |inner: &mut Inner| std::mem::take(&mut inner.answers);
+        let mut answers = take(&mut lock(&job.inner));
+        if answers.is_empty() {
+            self.leave_queue();
+            job.set_state(JobState::NeedsAnswer);
+            let mut inner = lock(&job.inner);
+            while inner.answers.is_empty() && job.halt().is_none() {
+                inner = job.wake.wait(inner).unwrap_or_else(PoisonError::into_inner);
+            }
+            answers = take(&mut inner);
+            drop(inner);
+            self.enter_queue()?;
+        }
+        self.check()?;
+        Ok(answers)
+    }
+
+    /// A new name for something unfinished.
+    pub fn unfinished_name(&mut self) -> OsString {
+        self.unfinished += 1;
+        super::names::unfinished(&self.token, self.unfinished)
+    }
+
+    /// A name for something of the person that has to make room for a moment.
+    pub fn aside_name(&mut self) -> OsString {
+        self.unfinished += 1;
+        super::names::aside(&self.token, self.unfinished)
+    }
+
+    /// Writes down what is about to happen. The number is for [`Worker::void`].
+    pub fn fact(&mut self, fact: &Fact) -> usize {
+        self.journal
+            .as_mut()
+            .map_or(usize::MAX, |journal| journal.fact(fact))
+    }
+
+    /// It did not happen.
+    pub fn void(&mut self, fact: usize) {
+        if let Some(journal) = &mut self.journal {
+            journal.void(fact);
+        }
+    }
+
+    /// The trash for the things in a folder.
+    fn can_for(&mut self, folder: &OwnedFd, path: &Path) -> Option<Rc<Can>> {
+        let device = sys::info_of(folder).ok()?.device;
+        let volumes = self.shared.volumes.clone();
+        self.trash
+            .for_folder(device, || volumes.of(folder.as_fd(), path))
+    }
+
+    /// Moves something to the trash. `path` is the folder it is in.
+    pub fn put_in_trash(
+        &mut self,
+        folder: &OwnedFd,
+        path: &Path,
+        name: &OsStr,
+    ) -> Result<Place, Failure> {
+        self.trash_with(folder, path, name, None).map(|place| {
+            // Without `new` there is always a place.
+            place.unwrap_or_else(|| Place {
+                file: PathBuf::new(),
+                info: PathBuf::new(),
+            })
+        })
+    }
+
+    /// Lets a finished file with the name `new` and an old one change places, and the old one is in the
+    /// trash afterwards. `None` if the file system cannot do that in one step.
+    pub fn exchange_with_trash(
+        &mut self,
+        folder: &OwnedFd,
+        path: &Path,
+        name: &OsStr,
+        new: &OsStr,
+    ) -> Result<Option<Place>, Failure> {
+        self.trash_with(folder, path, name, Some(new))
+    }
+
+    fn trash_with(
+        &mut self,
+        folder: &OwnedFd,
+        path: &Path,
+        name: &OsStr,
+        new: Option<&OsStr>,
+    ) -> Result<Option<Place>, Failure> {
+        let full = path.join(name);
+        let no_trash = |reason: &str| Failure::because(&full, FailureKind::NoTrash, reason);
+        let item = sys::info_at(folder, name)
+            .map_err(|error| Failure::system(&full, error))?
+            .item;
+        let Some(can) = self.can_for(folder, path) else {
+            return Err(no_trash("there is no trash on this disk"));
+        };
+        let real = self.trash.real_path(path, name);
+        if can.touches(&real) {
+            return Err(Failure::because(
+                &full,
+                FailureKind::NotPossible,
+                "it is in the trash already, or the trash is in it",
+            ));
+        }
+        let mut witness = TrashWitness {
+            worker: self,
+            from: &full,
+            item,
+            fact: usize::MAX,
+        };
+        let result = match new {
+            None => can.put(folder, name, &real, &mut witness).map(Some),
+            Some(new) => can.exchange(folder, new, name, &real, &mut witness),
+        };
+        result.map_err(|error| match error {
+            // The same number can be another part of the disk, for example a subvolume.
+            Errno::XDEV => no_trash("this part of the disk has no trash"),
+            error => Failure::system(&full, error),
+        })
+    }
+}
+
+/// Writes into the journal where something goes in the trash.
+struct TrashWitness<'a> {
+    worker: &'a mut Worker,
+    from: &'a Path,
+    item: Item,
+    fact: usize,
+}
+
+impl Witness for TrashWitness<'_> {
+    fn before(&mut self, place: &Place) {
+        self.fact = self.worker.fact(&Fact::Trashed {
+            from: self.from.to_owned(),
+            file: place.file.clone(),
+            info: place.info.clone(),
+            item: self.item,
+        });
+        self.worker.last_trashed = self.fact;
+    }
+
+    fn not_after_all(&mut self) {
+        self.worker.void(self.fact);
+    }
+}
