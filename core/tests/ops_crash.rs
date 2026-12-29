@@ -503,6 +503,9 @@ fn run_with(
     if let Some(trash) = world.trash_kind.name() {
         command.env("NC_TEST_TRASH", trash);
     }
+    if world.is_vague {
+        command.env("NC_TEST_VAGUE", "1");
+    }
     // SAFETY: the closure makes one system call, which is allowed between fork and exec.
     unsafe {
         command.pre_exec(|| match libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) {
@@ -749,6 +752,14 @@ impl Drop for At {
 
 /// The person lets the job go on, and it dies again.
 fn die_twice(name: &str) {
+    // All pairs would take minutes. NC_TEST_ALL=1 tries them all.
+    let is_all = env::var_os("NC_TEST_ALL").is_some();
+    die_twice_with(name, if is_all { 1 } else { 7 }, usize::MAX, false);
+}
+
+/// Every `step`th moment for the two deaths, the second one at most before change `most`. `is_vague`: the
+/// numbers of files prove nothing.
+fn die_twice_with(name: &str, step: usize, most: usize, is_vague: bool) {
     let scenario = SCENARIOS
         .iter()
         .find(|scenario| scenario.name == name)
@@ -760,18 +771,13 @@ fn die_twice(name: &str) {
         (scenario.act)(&world);
         state(&world)
     };
-    // All pairs would take minutes. NC_TEST_ALL=1 tries them all.
-    let step = if env::var_os("NC_TEST_ALL").is_some() {
-        1
-    } else {
-        7
-    };
     for first in (step..).step_by(step) {
-        for second in (1 + first % step..).step_by(step) {
+        for second in (1 + first % step..=most).step_by(step) {
             let at = At(format!(
                 "{name}, dead before change {first} and then {second}"
             ));
             let (mut world, before) = new_world(scenario);
+            world.is_vague |= is_vague;
             let known = texts(&world);
             if run_until(&world, name, first) {
                 return;
@@ -797,6 +803,13 @@ fn die_twice(name: &str) {
             }
         }
     }
+}
+
+/// The first recovery brings back what had made room, and dies before it has written that down. Then the old
+/// file has the name of the new one, and here also its size and date.
+#[test]
+fn what_came_back_is_not_taken_for_what_did_not_come() {
+    die_twice_with("move", 1, 8, true);
 }
 
 macro_rules! die_everywhere {

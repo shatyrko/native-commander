@@ -37,6 +37,7 @@ type Tweak = Box<dyn Fn(&Path, &mut Volume) + Send + Sync>;
 /// trash is in there as well.
 struct TestVolumes {
     second: Option<(PathBuf, u64)>,
+    is_vague: bool,
     tweak: Option<Tweak>,
 }
 
@@ -48,7 +49,7 @@ impl Volumes for TestVolumes {
             // No test may ever put a trash at the top of a real disk.
             _ => volume.root = PathBuf::from("/nowhere"),
         }
-        if std::env::var_os("NC_TEST_VAGUE").is_some() {
+        if self.is_vague {
             volume.stable_ids = false;
         }
         if let Some(tweak) = &self.tweak {
@@ -148,6 +149,8 @@ pub struct World {
     /// How much of a large file is made safe at once. `None`: as usual.
     pub part_size: Option<u64>,
     is_other_boot: bool,
+    /// The numbers of files prove nothing, also for other processes.
+    pub is_vague: bool,
 }
 
 impl World {
@@ -166,6 +169,7 @@ impl World {
             rest: Duration::ZERO,
             part_size: None,
             is_other_boot: false,
+            is_vague: std::env::var_os("NC_TEST_VAGUE").is_some(),
         };
         world.start(None);
         world
@@ -213,6 +217,7 @@ impl World {
             rest: Duration::ZERO,
             part_size: None,
             is_other_boot: false,
+            is_vague: std::env::var_os("NC_TEST_VAGUE").is_some(),
         };
         world.start(None);
         world
@@ -264,6 +269,7 @@ impl World {
                     .unwrap();
                 (path, found.dev())
             }),
+            is_vague: self.is_vague,
             tweak,
         });
         // Never the real one: on macOS that would be the trash of whoever runs the tests.

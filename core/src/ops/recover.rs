@@ -87,6 +87,24 @@ impl<'a> Look<'a> {
         }
     }
 
+    /// Whether something was not moved although its new name is taken by something that looks the same.
+    ///
+    /// Where files do not keep their numbers, that can be an old file with the same size and date, which made
+    /// room and has come back. Then what was to be moved is still in its old place.
+    fn is_left_behind(&mut self, from: &Path, to: &Path, item: &Item) -> bool {
+        if self.before.contains_key(to) {
+            return false;
+        }
+        let Some((there, false)) = self.on_disk(to) else {
+            return false;
+        };
+        // With the same number it is one file with two names, or one name written in two ways.
+        self.never_left(from, item)
+            && self
+                .on_disk(from)
+                .is_some_and(|(here, _)| here.id() != there.id())
+    }
+
     /// The same if only the number is known.
     fn has(&mut self, path: &Path, inode: u64) -> bool {
         match self.before.get(path) {
@@ -122,7 +140,9 @@ impl<'a> Look<'a> {
     fn has_happened(&mut self, fact: &Fact) -> bool {
         match fact {
             Fact::Placed { path, item } | Fact::MadeFile { path, item } => self.is_file(path, item),
-            Fact::Moved { to, item, .. } => self.is_file(to, item),
+            Fact::Moved { from, to, item } => {
+                self.is_file(to, item) && !self.is_left_behind(from, to, item)
+            }
             // In a trash of the system, something else can have had the likely name before. Where files do
             // not keep their numbers, only the old place tells the difference.
             Fact::Trashed {
