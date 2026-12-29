@@ -78,6 +78,38 @@ pub enum Check {
     Always = 2,
 }
 
+/// Which permissions to give and which to take. The others stay as they are, so that it fits many files that
+/// are not alike. The bits are those of `chmod`: `0o644`, and `0o7000` for the special ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModeChange {
+    /// Bits that are set afterwards, also if they are in `take`.
+    pub give: u32,
+    /// Bits that are not set afterwards.
+    pub take: u32,
+    /// Also for everything in the selected folders. Files in there keep what makes them programs or not, and
+    /// their special bits.
+    pub inside: bool,
+}
+
+/// What the permissions of several files and folders have in common.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModeSummary {
+    /// Bits that all of them have.
+    pub all: u32,
+    /// Bits that at least one of them has.
+    pub any: u32,
+    /// Everything that is neither a folder nor a link.
+    pub files: u64,
+    /// Folders, without what is in them.
+    pub folders: u64,
+    /// Links, which have no permissions of their own.
+    pub links: u64,
+    /// Those that belong to somebody else, so that only an administrator can change them.
+    pub foreign: u64,
+    /// Those that nobody can ask any more.
+    pub unknown: u64,
+}
+
 /// The kinds of archives that can be made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -395,6 +427,8 @@ pub enum JobKind {
     Pack = 10,
     /// A file with contents that the program had in its memory, such as a text from the clipboard.
     WriteFile = 11,
+    /// Changes permissions.
+    Mode = 12,
 }
 
 /// Where a job is.

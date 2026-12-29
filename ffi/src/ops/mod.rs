@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use nc_core::ops::{
-    Check, Config, Engine, JobId, Manner, PackRequest, PlanId, Request, TransferKind, proposed_name,
+    Check, Config, Engine, JobId, Manner, ModeChange, PackRequest, PlanId, Request, TransferKind,
+    proposed_name, summary_of_modes,
 };
 
 use crate::bytes;
@@ -18,8 +19,8 @@ use crate::error::NcError;
 use crate::guard::guarded;
 use crate::marks::NcBytes;
 pub use types::{
-    NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcManner, NcNote, NcPlan,
-    NcProblem, NcStep, NcText, NcVolume,
+    NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcManner, NcModeChange,
+    NcModeSummary, NcNote, NcPlan, NcProblem, NcStep, NcText, NcVolume,
 };
 pub use views::*;
 
@@ -435,6 +436,57 @@ pub unsafe extern "C" fn nc_engine_rename(
     };
     // SAFETY: the same promises.
     unsafe { command(engine, 0, error, begin) }
+}
+
+/// Gives and takes permissions.
+///
+/// # Safety
+/// `engine` is null or a living engine. `paths` is null or points to `paths_length` readable bytes.
+/// `change` is null or readable. `error` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_engine_change_mode(
+    engine: *mut NcEngine,
+    paths: *const u8,
+    paths_length: usize,
+    change: *const NcModeChange,
+    error: *mut NcError,
+) -> u64 {
+    // SAFETY: the caller promises that the bytes and the change are readable.
+    let (paths, change) = unsafe { (self::paths(paths, paths_length), change.as_ref()) };
+    let change = change.copied().unwrap_or_default();
+    let begin = |engine: &Engine| {
+        let paths = paths.iter().map(PathBuf::from).collect();
+        let change = ModeChange {
+            give: change.give,
+            take: change.take,
+            inside: change.inside,
+        };
+        Ok(engine.change_mode(paths, change)?.0)
+    };
+    // SAFETY: the same promises.
+    unsafe { command(engine, 0, error, begin) }
+}
+
+/// Asks the disk for the permissions of these files and folders.
+///
+/// # Safety
+/// `paths` is null or points to `paths_length` readable bytes. `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_mode_summary(
+    paths: *const u8,
+    paths_length: usize,
+    out: *mut NcModeSummary,
+) -> bool {
+    // SAFETY: the caller promises that the bytes are readable and that `out` is writable.
+    let (paths, out) = unsafe { (self::paths(paths, paths_length), out.as_mut()) };
+    let Some(out) = out else {
+        return false;
+    };
+    *out = guarded(NcModeSummary::default(), || {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        summary_of_modes(&paths).into()
+    });
+    out.files + out.folders + out.links > 0
 }
 
 /// Makes an archive.

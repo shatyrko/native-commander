@@ -472,12 +472,18 @@ pub struct Seen {
     pub modified: (i64, i64),
 }
 
-/// Everything in a folder, by its path in there.
+/// Everything in a folder, by its path in there. What is locked is opened for the look.
 pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Seen> {
     fn add(root: &Path, folder: &Path, all: &mut BTreeMap<PathBuf, Seen>) {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             let info = fs::symlink_metadata(&path).unwrap();
+            let mode = info.permissions().mode() & 0o7777;
+            let is_locked = !info.is_symlink() && mode & 0o400 == 0;
+            let is_locked = is_locked || info.is_dir() && mode & 0o100 == 0;
+            if is_locked {
+                set_mode(&path, 0o700);
+            }
             let what = if info.is_symlink() {
                 format!("link to {}", fs::read_link(&path).unwrap().display())
             } else if info.is_dir() {
@@ -489,18 +495,43 @@ pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Seen> {
             };
             let seen = Seen {
                 what,
-                mode: info.permissions().mode() & 0o7777,
+                mode,
                 modified: (info.mtime(), info.mtime_nsec()),
             };
             all.insert(path.strip_prefix(root).unwrap().to_owned(), seen);
             if info.is_dir() {
                 add(root, &path, all);
             }
+            if is_locked {
+                set_mode(&path, mode);
+            }
         }
     }
     let mut all = BTreeMap::new();
     add(folder, folder, &mut all);
     all
+}
+
+/// Opens all folders again, so that they can be removed.
+fn open_all(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let path = entry.path();
+            if fs::metadata(&path).is_ok_and(|info| info.permissions().mode() & 0o700 != 0o700) {
+                set_mode(&path, 0o700);
+            }
+            open_all(&path);
+        }
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.stop();
+        for folder in &self.temp {
+            open_all(folder.path());
+        }
+    }
 }
 
 /// Sets the time of the last change, in seconds since 1970.

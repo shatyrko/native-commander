@@ -75,6 +75,19 @@ the right one then. If the program dies in between, the recovery finds the file 
 number. What is replaced goes there in two steps, so its name is free for a moment. A disk without a
 trash, for example most network folders, is recognised before the start.
 
+## Permissions
+
+A change says which permissions to give and which to take. Everything else stays as it is, so one change fits
+many files that are not alike. An exact number such as `640` is the same with everything else taken.
+
+- If it is also for what is **in the folders**, files in there keep what makes them programs or not, and their
+  special bits. Whoever opens a folder for others does not mean to make programs out of texts.
+- Folders that the change locks come after everything in them, and folders that it opens come before.
+- Links are left alone, and so is what they lead to. They have no permissions of their own.
+- What is on another disk that is attached inside a folder is left alone.
+- The engine looks at the result. If the file system has no permissions and says nothing about it, that is a
+  failure and not a success.
+
 ## Undo and redo
 
 | Done | Undone by |
@@ -84,6 +97,7 @@ trash, for example most network folders, is recognised before the start.
 | Replaced | Moving back or to the trash as above, then bringing the old one back |
 | Moved to the trash | Bringing it back |
 | Created | Removing it, if it is still empty |
+| Permissions changed | Giving back the old ones, if they are still as they were set |
 
 Undoing follows the same rules: it never overwrites, and it leaves alone what was changed in the
 meantime. It lists what it could not undo and why. Redo is undoing the undo. Deleting for good, and

@@ -1,5 +1,6 @@
 //! What the thread of a job does from its first to its last moment.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -18,11 +19,12 @@ use super::sys::{self, Item};
 use super::transfer::{Options, Transfer, decisions};
 use super::tree::{Depth, Found, Look, Tree, split};
 use super::types::{
-    Answer, Failure, FailureKind, JobKind, JobState, NoteKind, PackRequest, TransferKind,
+    Answer, Failure, FailureKind, JobKind, JobState, ModeChange, NoteKind, PackRequest,
+    TransferKind,
 };
 use super::undo::{Handled, undo};
 use super::volume::Attached;
-use super::{delete, make, pack, recover, rename};
+use super::{delete, make, mode, pack, recover, rename};
 
 /// What a job is about.
 pub enum Task {
@@ -35,6 +37,7 @@ pub enum Task {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     Rename(Vec<(PathBuf, OsString)>),
+    Mode(Vec<PathBuf>, ModeChange),
     MakeFolder(PathBuf, PathBuf),
     MakeFile(PathBuf, OsString),
     WriteFile(PathBuf, OsString, Vec<u8>),
@@ -170,6 +173,10 @@ fn begin_journal(shared: &Shared, header: &Header, task: &Task, job: &Job) -> Op
             Task::Transfer(order, _) => Some(&order.manner),
             _ => None,
         },
+        mode: match task {
+            Task::Mode(_, change) => Some(*change),
+            _ => None,
+        },
     };
     shared.library.as_ref()?.create(&start).ok()
 }
@@ -190,7 +197,7 @@ fn selected_by(task: &Task, job: &Job) -> Vec<Selected> {
         Task::Planned(plan) => transfer(plan.order()),
         Task::Ready(ready, ..) => transfer(ready.order.clone()),
         Task::Transfer(order, _) => transfer(order.clone()),
-        Task::Trash(paths) | Task::Delete(paths) => {
+        Task::Trash(paths) | Task::Delete(paths) | Task::Mode(paths, _) => {
             let items = items_of(paths);
             let pairs = paths.iter().zip(items);
             pairs
@@ -271,6 +278,7 @@ fn work(worker: &mut Worker, task: Task) -> Result<(), Halt> {
             worker.job.set_counted();
             rename::rename(worker, changes)
         }
+        Task::Mode(paths, change) => mode::change(worker, &paths, change, &[], HashSet::new()),
         Task::MakeFolder(parent, inside) => {
             worker.job.set_counted();
             make::make_folder(worker, &parent, &inside);
@@ -602,6 +610,10 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
         (JobKind::Delete, _) => {
             let (paths, items) = pairs(recover::rest_of_selection(worker, record));
             delete::delete(worker, paths, &items)
+        }
+        (JobKind::Mode, _) => {
+            let (paths, items) = pairs(recover::rest_of_selection(worker, record));
+            mode::change(worker, &paths, record.mode, &items, mode::closed_by(record))
         }
         (JobKind::Rename, _) => {
             job.set_counted();

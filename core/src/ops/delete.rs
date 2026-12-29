@@ -14,7 +14,7 @@ use super::types::{Failure, FailureKind};
 use super::volume::Disk;
 
 /// Many files take a while, and then other jobs on the disk come first or wait.
-const SMALL: u64 = 500;
+pub const SMALL: u64 = 500;
 
 /// Removes something of our own with everything in it, for example an unfinished folder.
 pub fn remove_tree(folder: &OwnedFd, name: &OsStr) -> Result<()> {

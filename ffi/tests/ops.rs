@@ -416,7 +416,20 @@ fn small_commands_do_what_they_say() {
         world.done(made);
         assert_eq!(fs::read(world.path("a/file (2)")).unwrap(), b"text");
 
-        let gone = list(&[&world.path("a/x")]);
+        let mut summary = NcModeSummary::default();
+        let private = NcModeChange {
+            give: 0o600,
+            take: 0o7777,
+            inside: false,
+        };
+        let (list, length) = (paths.as_ptr(), paths.len());
+        let changed = nc_engine_change_mode(engine, list, length, &private, &mut error);
+        world.done(changed);
+        assert!(nc_mode_summary(list, length, &mut summary));
+        assert_eq!((summary.all, summary.any), (0o600, 0o600));
+        assert_eq!((summary.files, summary.folders), (2, 0));
+
+        let gone = self::list(&[&world.path("a/x")]);
         let id = nc_engine_delete_for_good(engine, gone.as_ptr(), gone.len(), &mut error);
         world.done(id);
         assert!(!world.path("a/x").exists());
@@ -515,6 +528,10 @@ fn null_and_unknown_numbers_are_harmless() {
             assert_eq!(nc_engine_trash(engine, null(), 0, e), 0);
             assert_eq!(nc_engine_delete_for_good(engine, null(), 9, e), 0);
             assert_eq!(nc_engine_rename(engine, null(), 0, null(), 0, e), 0);
+            assert_eq!(nc_engine_change_mode(engine, null(), 9, null(), e), 0);
+            assert!(!nc_mode_summary(null(), 9, null_mut()));
+            let mut summary = NcModeSummary::default();
+            assert!(!nc_mode_summary(null(), 9, &mut summary));
             assert_eq!(nc_engine_make_folder(engine, null(), 0, null(), 0, e), 0);
             assert_eq!(nc_engine_make_file(engine, null(), 0, null(), 0, e), 0);
             let none = nc_engine_write_file(engine, null(), 0, null(), 0, null(), 9, e);

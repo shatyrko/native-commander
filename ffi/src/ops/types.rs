@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use nc_core::ops::{
     Amount, Answer, Check, Conflict, Contents, Expected, Failure, FailureKind, JobKind,
-    JobSnapshot, JobState, Label, Note, NoteKind, PackFormat, PackLevel, PlanSnapshot, PlanState,
-    Problem, ProblemKind, Relation, Step, TransferKind, Volume,
+    JobSnapshot, JobState, Label, ModeSummary, Note, NoteKind, PackFormat, PackLevel, PlanSnapshot,
+    PlanState, Problem, ProblemKind, Relation, Step, TransferKind, Volume,
 };
 
 /// Bytes that belong to a view.
@@ -73,6 +73,44 @@ pub struct NcManner {
     pub without: NcText,
     pub check: u8,
     pub make_destination: bool,
+}
+
+/// Which permissions to give and which to take.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct NcModeChange {
+    pub give: u32,
+    pub take: u32,
+    pub inside: bool,
+}
+
+/// What the permissions of several files and folders have in common.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct NcModeSummary {
+    pub all: u32,
+    pub any: u32,
+    pub files: u64,
+    pub folders: u64,
+    pub links: u64,
+    pub foreign: u64,
+    pub unknown: u64,
+}
+
+impl From<ModeSummary> for NcModeSummary {
+    fn from(summary: ModeSummary) -> Self {
+        Self {
+            all: summary.all,
+            any: summary.any,
+            files: summary.files,
+            folders: summary.folders,
+            links: summary.links,
+            foreign: summary.foreign,
+            unknown: summary.unknown,
+        }
+    }
 }
 
 /// The numbers of a plan.
@@ -244,6 +282,10 @@ const _: () = {
     assert!(offset_of!(NcJob, checking) == 213);
     assert!(size_of::<NcManner>() == 24);
     assert!(offset_of!(NcManner, make_destination) == 17);
+    assert!(size_of::<NcModeChange>() == 12);
+    assert!(offset_of!(NcModeChange, inside) == 8);
+    assert!(size_of::<NcModeSummary>() == 48);
+    assert!(offset_of!(NcModeSummary, files) == 8);
     assert!(size_of::<NcNote>() == 32);
     assert!(size_of::<NcLabel>() == 32);
     assert!(size_of::<NcStep>() == 96);
@@ -277,6 +319,7 @@ const _: () = {
     assert!(JobKind::MakeFile as u8 == 6 && JobKind::Undo as u8 == 7);
     assert!(JobKind::Redo as u8 == 8 && JobKind::Unpack as u8 == 9);
     assert!(JobKind::Pack as u8 == 10 && JobKind::WriteFile as u8 == 11);
+    assert!(JobKind::Mode as u8 == 12);
     assert!(FailureKind::System as u8 == 0 && FailureKind::NoTrash as u8 == 1);
     assert!(FailureKind::Changed as u8 == 2 && FailureKind::Taken as u8 == 3);
     assert!(FailureKind::NotPossible as u8 == 4 && FailureKind::Missing as u8 == 5);

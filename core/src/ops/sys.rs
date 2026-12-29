@@ -217,6 +217,32 @@ pub fn mode_bits(mode: u32) -> Mode {
     Mode::from_raw_mode(mode as fs::RawMode)
 }
 
+/// Changes the permissions of a file or a folder, which must still be the one that was looked at. Never what
+/// a link leads to.
+#[cfg(target_os = "linux")]
+pub fn change_mode(folder: impl AsFd, name: &OsStr, info: &Info, mode: u32) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let folder = folder.as_fd();
+    // Opened this way, it also works for a file that its owner may not read.
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = fs::openat(folder, name, flags, Mode::empty())?;
+    if info_of(&file)?.id() != info.id() {
+        return Err(Errno::NOENT);
+    }
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    match fs::chmod(path, mode_bits(mode)) {
+        // This system hides `/proc`.
+        Err(Errno::NOENT) => fs::chmodat(folder, name, mode_bits(mode), AtFlags::empty()),
+        result => result,
+    }
+}
+
+/// Changes the permissions of a file or a folder. Never what a link leads to.
+#[cfg(not(target_os = "linux"))]
+pub fn change_mode(folder: impl AsFd, name: &OsStr, _info: &Info, mode: u32) -> Result<()> {
+    fs::chmodat(folder, name, mode_bits(mode), AtFlags::SYMLINK_NOFOLLOW)
+}
+
 /// Whether the contents may be read by the person who runs the program.
 pub fn may_read(folder: impl AsFd, name: &OsStr) -> bool {
     fs::accessat(folder, name, Access::READ_OK, AtFlags::EACCESS) != Err(Errno::ACCESS)

@@ -22,7 +22,7 @@ use super::trash::{AnyCan, Place, Trash, Witness};
 use super::tree::{Found, Tree};
 use super::types::{
     Amount, Answer, Conflict, Expected, Failure, FailureKind, JobId, JobKind, JobSnapshot,
-    JobState, Manner, Note, NoteKind, Question, TransferKind,
+    JobState, Manner, ModeChange, Note, NoteKind, Question, TransferKind,
 };
 use super::volume::{Attached, Disk, Volume};
 
@@ -49,6 +49,7 @@ pub enum Again {
     Transfer(TransferKind, Manner, Vec<(PathBuf, Goal)>, Box<Options>),
     Paths(Vec<PathBuf>),
     Rename(Vec<(PathBuf, OsString)>),
+    Mode(Vec<PathBuf>, ModeChange),
 }
 
 /// One job. The window reads it while its thread works.

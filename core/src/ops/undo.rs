@@ -19,6 +19,7 @@ use rustix::io::Errno;
 use super::compare::{Goal, Order, compare};
 use super::job::{Halt, Worker};
 use super::journal::Fact;
+use super::mode::set_mode;
 use super::sys::{self, Info, Item, Result};
 use super::transfer::{Options, Ours, Transfer, is_same};
 use super::trash::Place;
@@ -57,6 +58,8 @@ enum Step {
     FolderMade,
     FileRemoved,
     FileMade,
+    /// With the permissions it has got.
+    Mode(u32),
 }
 
 impl Handled {
@@ -77,6 +80,7 @@ impl Handled {
                 Fact::MadeFolder { path, .. } => (Step::FolderMade, path),
                 Fact::RemovedFile { path, .. } => (Step::FileRemoved, path),
                 Fact::MadeFile { path, .. } => (Step::FileMade, path),
+                Fact::Mode { path, after, .. } => (Step::Mode(*after), path),
             };
             handled.done.insert((step, path.clone()));
         }
@@ -103,6 +107,7 @@ impl Handled {
             Fact::MadeFile { path, .. } => self.has(Step::FileRemoved, path),
             Fact::RemovedFolder { path, .. } => self.has(Step::FolderMade, path),
             Fact::RemovedFile { path, .. } => self.has(Step::FileMade, path),
+            Fact::Mode { path, before, .. } => self.has(Step::Mode(*before), path),
         }
     }
 }
@@ -230,7 +235,8 @@ impl Work<'_> {
         let in_trash = self.trash_copies(facts, gone, &made_room)?;
         self.remove_folders(facts, &in_trash)?;
         self.restore_from_trash(facts)?;
-        self.empty_files(facts)
+        self.empty_files(facts)?;
+        self.change_modes_back(facts)
     }
 
     /// A redo of something that has replaced a file: the undo has first moved the new one away and then
@@ -702,6 +708,42 @@ impl Work<'_> {
             self.settle(result);
         }
         Ok(())
+    }
+
+    /// The last one first: a folder that was locked at the end has to be opened before what is in it.
+    fn change_modes_back(&mut self, facts: &[Fact]) -> std::result::Result<(), Halt> {
+        for fact in facts.iter().rev() {
+            let Fact::Mode {
+                path,
+                inode,
+                before,
+                after,
+            } = fact
+            else {
+                continue;
+            };
+            self.worker.check()?;
+            let result = self.change_mode_back(path, *inode, *before, *after);
+            self.settle(result);
+        }
+        Ok(())
+    }
+
+    fn change_mode_back(
+        &mut self,
+        path: &Path,
+        inode: u64,
+        before: u32,
+        after: u32,
+    ) -> std::result::Result<(), Failure> {
+        let found = self.look(path)?;
+        let info = found
+            .info
+            .ok_or_else(|| Failure::system(path, Errno::NOENT))?;
+        if info.mode != after || (found.stable_ids && info.item.inode != inode) {
+            return Err(changed(path));
+        }
+        set_mode(self.worker, &found.folder, path, found.name, &info, before)
     }
 
     fn remove_empty_file(&mut self, path: &Path, item: &Item) -> std::result::Result<(), Failure> {

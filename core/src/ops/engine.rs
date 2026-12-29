@@ -21,8 +21,8 @@ use super::sys;
 use super::trash::{SystemTrash, Trashes};
 use super::tree::split;
 use super::types::{
-    Answer, Check, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PackFormat, PackRequest,
-    PlanId, PlanSnapshot, Refused, Relation, Request, Step, TransferKind,
+    Answer, Check, Expected, JobId, JobKind, JobSnapshot, JobState, Label, ModeChange, PackFormat,
+    PackRequest, PlanId, PlanSnapshot, Refused, Relation, Request, Step, TransferKind,
 };
 use super::volume::{SystemVolumes, Volumes};
 use crate::archive;
@@ -399,6 +399,27 @@ impl Engine {
         .ok_or(Refused::Stopping)
     }
 
+    /// Gives and takes permissions. Links are left out: they have none of their own.
+    pub fn change_mode(&self, paths: Vec<PathBuf>, change: ModeChange) -> Result<JobId, Refused> {
+        check_paths(&paths)?;
+        refuse_archives(&paths)?;
+        let change = ModeChange {
+            give: change.give & 0o7777,
+            take: change.take & 0o7777,
+            ..change
+        };
+        if change.give | change.take == 0 {
+            return Err(Refused::Nothing);
+        }
+        self.begin(
+            JobKind::Mode,
+            folder_of(&paths),
+            paths.clone(),
+            Task::Mode(paths, change),
+        )
+        .ok_or(Refused::Stopping)
+    }
+
     /// Makes a folder, with all folders on the way: `a/b/c`.
     pub fn make_folder(&self, parent: &Path, inside: &Path) -> Result<JobId, Refused> {
         check_folder(parent)?;
@@ -519,6 +540,7 @@ impl Engine {
                     | JobKind::MakeFolder
                     | JobKind::MakeFile
                     | JobKind::WriteFile
+                    | JobKind::Mode
                     | JobKind::Undo
                     | JobKind::Redo
             )
@@ -704,6 +726,9 @@ impl Engine {
             Again::Rename(changes) => {
                 let paths = changes.iter().map(|(path, _)| path.clone()).collect();
                 self.begin(old.kind, folder, paths, Task::Rename(changes))
+            }
+            Again::Mode(paths, change) => {
+                self.begin(old.kind, folder, paths.clone(), Task::Mode(paths, change))
             }
         }
     }

@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use nc_core::archive;
-use nc_core::ops::{Answer, JobKind, JobState, PackFormat, PackLevel, PackRequest, TransferKind};
+use nc_core::ops::{
+    Answer, JobKind, JobState, ModeChange, PackFormat, PackLevel, PackRequest, TransferKind,
+};
 use nc_core::{Listing, ReadOptions};
 use ops_common::*;
 
@@ -158,6 +160,45 @@ const SCENARIOS: &[Scenario] = &[
         act: |world| give_new_names(world, &there(world)),
     },
     Scenario {
+        name: "lock",
+        two_disks: false,
+        prepare: many_things,
+        act: |world| change_modes(world, &world.path("a"), LOCK),
+    },
+    Scenario {
+        name: "open",
+        two_disks: false,
+        prepare: |world| {
+            many_things(world);
+            change_modes(world, &world.path("a"), LOCK);
+        },
+        act: |world| change_modes(world, &world.path("a"), OPEN),
+    },
+    Scenario {
+        name: "undo a lock",
+        two_disks: false,
+        prepare: |world| {
+            many_things(world);
+            change_modes(world, &world.path("a"), LOCK);
+        },
+        act: undo,
+    },
+    Scenario {
+        name: "lock on another disk",
+        two_disks: true,
+        prepare: |world| many_things_between(world, &there(world), &world.path("b")),
+        act: |world| change_modes(world, &there(world), LOCK),
+    },
+    Scenario {
+        name: "open on another disk",
+        two_disks: true,
+        prepare: |world| {
+            many_things_between(world, &there(world), &world.path("b"));
+            change_modes(world, &there(world), LOCK);
+        },
+        act: |world| change_modes(world, &there(world), OPEN),
+    },
+    Scenario {
         name: "undo a copy",
         two_disks: false,
         prepare: |world| {
@@ -188,6 +229,24 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
 ];
+
+/// Afterwards nobody can look into the folders.
+const LOCK: ModeChange = ModeChange {
+    give: 0,
+    take: 0o577,
+    inside: true,
+};
+
+const OPEN: ModeChange = ModeChange {
+    give: 0o750,
+    take: 0,
+    inside: true,
+};
+
+fn change_modes(world: &World, folder: &Path, change: ModeChange) {
+    let paths = vec![folder.join("f"), folder.join("two")];
+    world.done(world.engine().change_mode(paths, change).unwrap());
+}
 
 fn things_with_short_names(world: &World, folder: &Path) {
     for name in ["1", "2", "3", "x", "y", "p", "q", "alone"] {
@@ -534,6 +593,7 @@ fn is_about_to_change_something(thread: i32) -> bool {
             libc::SYS_ftruncate,
             libc::SYS_fallocate,
             libc::SYS_fchmod,
+            libc::SYS_fchmodat,
             libc::SYS_utimensat,
         ]
         .contains(&number),
@@ -760,6 +820,9 @@ die_everywhere! {
     the_trash_survives_every_death: "trash",
     deleting_survives_every_death: "delete",
     new_names_survive_every_death: "rename",
+    locking_survives_every_death: "lock",
+    opening_survives_every_death: "open",
+    the_undo_of_locking_survives_every_death: "undo a lock",
     the_undo_of_a_copy_survives_every_death: "undo a copy",
     the_undo_of_a_move_survives_every_death: "undo a move to another disk",
     a_redo_survives_every_death: "redo a move to another disk",
@@ -991,8 +1054,8 @@ mod away {
                 }
                 Some(_) => {}
             }
-            let is_there = |place: &usize| {
-                let link = format!("/proc/{thread}/fd/{}", args[*place] as i32);
+            let is_there = |file: i32| {
+                let link = format!("/proc/{thread}/fd/{file}");
                 fs::read_link(link).is_ok_and(|path| path.starts_with(&self.hidden))
             };
             // Details that cannot be copied are a note and not a failure, so nobody would try again.
@@ -1008,7 +1071,11 @@ mod away {
             if self.trouble == Trouble::Break && is_detail {
                 return;
             }
-            if files_in(number).iter().any(is_there) {
+            let of_mode = (number == libc::SYS_fchmodat)
+                .then(|| file_behind(thread, args[1]))
+                .flatten();
+            let files = files_in(number).iter().map(|place| args[*place] as i32);
+            if files.chain(of_mode).any(is_there) {
                 // There is no call with this number, so nothing happens.
                 change_registers(thread, |all| all.orig_rax = u64::MAX);
                 self.refused.insert(thread);
@@ -1027,6 +1094,16 @@ mod away {
                 let _ = fs::rename(&self.hidden, &self.folder);
             }
         }
+    }
+
+    /// The open file of a path like `/proc/self/fd/7`.
+    fn file_behind(thread: i32, path: u64) -> Option<i32> {
+        let mut text = [0; 32];
+        let memory = fs::File::open(format!("/proc/{thread}/mem")).ok()?;
+        memory.read_at(&mut text, path).ok()?;
+        let text = text.split(|byte| *byte == 0).next()?;
+        let number = text.strip_prefix(b"/proc/self/fd/")?;
+        std::str::from_utf8(number).ok()?.parse().ok()
     }
 
     /// Which arguments of a system call are open files.
@@ -1198,6 +1275,14 @@ make_trouble_everywhere! {
     deleting_waits_twice: "delete on another disk", Twice,
     an_undo_of_a_move_waits_twice: "undo a move to another disk", Twice,
     a_redo_of_a_move_waits_twice: "redo a move to another disk", Twice,
+    locking_waits_for_its_disk: "lock on another disk", Away,
+    opening_waits_for_its_disk: "open on another disk", Away,
+    locking_survives_a_short_absence: "lock on another disk", Blink,
+    opening_survives_a_short_absence: "open on another disk", Blink,
+    locking_waits_twice: "lock on another disk", Twice,
+    opening_waits_twice: "open on another disk", Twice,
+    locking_survives_a_broken_connection: "lock on another disk", Break,
+    opening_survives_a_broken_connection: "open on another disk", Break,
     a_copy_survives_a_broken_connection: "copy to another disk", Break,
     a_move_survives_a_broken_connection: "move to another disk", Break,
     a_move_survives_a_broken_connection_to_its_sources: "move from another disk", Break,

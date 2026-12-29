@@ -22,8 +22,8 @@
  * Threads
  *   All functions may be called on any thread, also at the same time, except the _free functions:
  *   nobody may use an object while or after it is freed.
- *   No function waits for a disk, except nc_engine_new, nc_engine_free and nc_expected_view, which may
- *   wait for a short moment.
+ *   No function waits for a disk, except nc_engine_new, nc_engine_free, nc_expected_view and
+ *   nc_mode_summary, which may wait for a short moment.
  *
  * Errors
  *   Every function accepts a null pointer for every parameter and any number for an id, a place in a
@@ -124,7 +124,8 @@ typedef enum NcJobKind {
     NC_JOB_REDO = 8,
     NC_JOB_UNPACK = 9,
     NC_JOB_PACK = 10,
-    NC_JOB_WRITE_FILE = 11
+    NC_JOB_WRITE_FILE = 11,
+    NC_JOB_MODE = 12
 } NcJobKind;
 
 /* NcJob.state */
@@ -466,6 +467,34 @@ uint64_t nc_engine_write_file(NcEngine *engine, const uint8_t *parent, size_t pa
                               const uint8_t *name, size_t name_length, const uint8_t *contents,
                               size_t contents_length, NcError *error);
 
+/*
+ * Which permissions to give and which to take, with the bits of chmod: 0644, and 07000 for the special ones.
+ * All other bits stay as they are, so it fits many files that are not alike. An exact mode: give it and take
+ * 07777.
+ */
+typedef struct NcModeChange {
+    uint32_t give; /* set afterwards, also if they are in take */
+    uint32_t take;
+    bool inside;   /* also for everything in the folders; files in there keep their x and special bits */
+} NcModeChange;
+
+/* What the permissions of several files and folders have in common. */
+typedef struct NcModeSummary {
+    uint32_t all;     /* bits that all of them have */
+    uint32_t any;     /* bits that at least one of them has */
+    uint64_t files;   /* everything that is neither a folder nor a link */
+    uint64_t folders; /* without what is in them */
+    uint64_t links;   /* they have no permissions of their own, and nothing changes them */
+    uint64_t foreign; /* belong to somebody else, so that only an administrator can change them */
+    uint64_t unknown; /* are not there any more */
+} NcModeSummary;
+
+/* Links are left out. */
+uint64_t nc_engine_change_mode(NcEngine *engine, const uint8_t *paths, size_t paths_length,
+                               const NcModeChange *change, NcError *error);
+/* Asks the disk. False if none of them is there. */
+bool nc_mode_summary(const uint8_t *paths, size_t paths_length, NcModeSummary *out);
+
 /* The kinds of archives that can be made. */
 typedef enum NcPackFormat {
     NC_PACK_ZIP = 0,
@@ -597,6 +626,10 @@ NC_CHECK(offsetof(NcPlan, failure) == 96);
 NC_CHECK(offsetof(NcPlan, makes_destination) == 140);
 NC_CHECK(sizeof(NcManner) == 24);
 NC_CHECK(offsetof(NcManner, make_destination) == 17);
+NC_CHECK(sizeof(NcModeChange) == 12);
+NC_CHECK(offsetof(NcModeChange, inside) == 8);
+NC_CHECK(sizeof(NcModeSummary) == 48);
+NC_CHECK(offsetof(NcModeSummary, files) == 8);
 NC_CHECK(sizeof(NcConflict) == 96);
 NC_CHECK(offsetof(NcConflict, vanishing) == 64);
 NC_CHECK(offsetof(NcConflict, question) == 80);

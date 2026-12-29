@@ -33,6 +33,8 @@ struct Look<'a> {
     last: Option<(PathBuf, Option<OwnedFd>, bool)>,
     /// Names that newer facts have changed, with the number of what had them before. `None`: nothing.
     before: HashMap<PathBuf, Option<u64>>,
+    /// The same for permissions.
+    modes: HashMap<PathBuf, u32>,
 }
 
 impl<'a> Look<'a> {
@@ -41,6 +43,7 @@ impl<'a> Look<'a> {
             worker,
             last: None,
             before: HashMap::new(),
+            modes: HashMap::new(),
         }
     }
 
@@ -101,6 +104,21 @@ impl<'a> Look<'a> {
         }
     }
 
+    fn has_mode(&mut self, path: &Path, inode: u64, mode: u32) -> bool {
+        if let Some(before) = self.modes.get(path) {
+            return *before == mode;
+        }
+        let Some((folder, name)) = split(path) else {
+            return false;
+        };
+        let folder = self.worker.open_folder(folder);
+        match folder.and_then(|folder| sys::info_at(folder, name)) {
+            Ok(info) => info.mode == mode && self.has(path, inode),
+            // Changing permissions can lock a folder, and that comes last. So what is in it is done.
+            Err(error) => error == Errno::ACCESS,
+        }
+    }
+
     fn has_happened(&mut self, fact: &Fact) -> bool {
         match fact {
             Fact::Placed { path, item } | Fact::MadeFile { path, item } => self.is_file(path, item),
@@ -133,6 +151,9 @@ impl<'a> Look<'a> {
             Fact::SourceGone { from: path, .. }
             | Fact::RemovedFolder { path, .. }
             | Fact::RemovedFile { path, .. } => self.is_gone(path),
+            Fact::Mode {
+                path, inode, after, ..
+            } => self.has_mode(path, *inode, *after),
         }
     }
 
@@ -156,6 +177,9 @@ impl<'a> Look<'a> {
             } => {
                 self.before.insert(a.clone(), Some(*inode_b));
                 self.before.insert(b.clone(), Some(*inode_a));
+            }
+            Fact::Mode { path, before, .. } => {
+                self.modes.insert(path.clone(), *before);
             }
             // What had the name before does not matter for any older fact.
             Fact::Trashed { .. }
