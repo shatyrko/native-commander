@@ -313,12 +313,12 @@ void JobList::build() {
             spots.append({action, job.id, {}, text, main});
         };
         if (job.state == State::NeedsAnswer)
-            add(Action::Answer, tr("Answer …"), true);
+            add(Action::Answer, tr("Answer…"), true);
         if (job.state == State::Interrupted) {
-            add(Action::Resume, tr("Go On"), true);
+            add(Action::Resume, tr("Resume"), true);
             add(Action::Cancel, tr("Clean Up"));
         } else if (job.state == State::Paused) {
-            add(Action::Resume, tr("Go On"), true);
+            add(Action::Resume, tr("Resume"), true);
         } else if (job.state == State::Waiting) {
             add(Action::StartNow, tr("Start Now"));
         } else if (job.state == State::Running && !isSmall(job)) {
@@ -331,16 +331,16 @@ void JobList::build() {
                 return failure.kind == Operations::Failure::Kind::NoTrash;
             });
         if (noTrash && job.kind == Operations::JobKind::Trash && job.isOver())
-            add(Action::Remove, tr("Delete for Good …"), true);
+            add(Action::Remove, tr("Delete Permanently…"), true);
         else if (job.canRetry)
-            add(Action::Retry, tr("Try the Failed Again"), true);
+            add(Action::Retry, tr("Retry Failed"), true);
         if (job.failureCount > 0 || !job.notes.isEmpty())
-            add(Action::Unfold, card.unfolded ? tr("Hide the Report") : tr("Report"));
+            add(Action::Unfold, card.unfolded ? tr("Hide Report") : tr("Report"));
         if (!job.folder.isEmpty() && job.isOver() && job.kind != Operations::JobKind::Trash &&
             job.kind != Operations::JobKind::Delete)
             add(Action::Open, tr("Show"));
         if (job.isOver())
-            add(Action::Dismiss, tr("Remove from the List"));
+            add(Action::Dismiss, tr("Remove from List"));
 
         const QFontMetrics metrics(uiFont(12, Weight::Medium));
         int left = px(48);
@@ -381,7 +381,7 @@ void JobList::paintEvent(QPaintEvent *event) {
     if (m_cards.isEmpty()) {
         painter.setFont(uiFont(14));
         painter.setPen(colors.second);
-        painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("Nothing is going on"));
+        painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("No jobs"));
         return;
     }
     const int offset = verticalScrollBar()->value();

@@ -53,7 +53,7 @@ Pane::Pane(QWidget *parent)
         // Only when it takes long: a text that flashes up says nothing.
         if (m_reading && m_list->folder() != tab().folder) {
             m_list->setListing(nullptr, tab().folder);
-            m_list->setMessage(tr("Reading the folder …"));
+            m_list->setMessage(tr("Reading folder…"));
         }
     });
 
@@ -71,6 +71,7 @@ Pane::Pane(QWidget *parent)
             emit fileActivated(path);
     });
     connect(m_list, &FileList::marksChanged, this, &Pane::updateCount);
+    connect(m_list, &FileList::expectedChanged, this, &Pane::updateCount);
     connect(m_list, &FileList::cursorChanged, this, &Pane::updateCount);
     connect(m_list, &FileList::menuWanted, this, &Pane::entryMenuWanted);
     connect(m_list, &FileList::headerMenuWanted, this, &Pane::columnMenuWanted);
@@ -167,9 +168,9 @@ void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
         // Never as if it were empty: the person would think the files are gone.
         QString reason = result.error;
         if (result.code == NC_ERROR_PERMISSION_DENIED)
-            reason = tr("You have no permission to look into this folder");
+            reason = tr("You do not have permission to open this folder");
         else if (result.code == NC_ERROR_NOT_FOUND)
-            reason = tr("There is no folder “%1”").arg(readable(folder));
+            reason = tr("“%1” does not exist").arg(readable(folder));
         else if (result.code == NC_ERROR_NOT_A_FOLDER)
             reason = tr("“%1” is not a folder").arg(readable(folder));
         m_list->setMessage(reason);
@@ -230,7 +231,7 @@ void Pane::refresh(const QByteArray &changed) {
                 m_list->refresh(result.listing);
             } else {
                 m_list->setListing(nullptr, folder());
-                m_list->setMessage(tr("This folder is not there any more"));
+                m_list->setMessage(tr("This folder no longer exists"));
             }
         } else {
             Listing *listing = m_list->listing();
@@ -477,8 +478,11 @@ void Pane::updateCount() {
             m_countRest += tr("%1 of %2 items").arg(formatCount(shown), formatCount(total));
         else
             m_countRest += total == 1 ? tr("1 item") : tr("%1 items").arg(formatCount(total));
+        // Their rows are below the last one, which can be far away.
+        if (const qsizetype expected = m_list->expectedCount(); expected > 0)
+            m_countRest += u"  ·  "_s + tr("%1 arriving").arg(formatCount(expected));
         if (!listing->isComplete())
-            m_countRest += u"  ·  "_s + tr("the folder could not be read to its end");
+            m_countRest += u"  ·  "_s + tr("the folder could not be read completely");
     }
     update(0, 0, width(), topHeight());
 }

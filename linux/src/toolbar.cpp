@@ -21,8 +21,7 @@ constexpr int titleMost = 260;
 Toolbar::Toolbar(Commands &commands, QWidget *parent)
     : QWidget(parent), m_commands(commands),
       m_more(new IconButton(Icon::ChevronDown, tr("More"), this)),
-      m_close(new IconButton(Icon::X, tr("Close the window"), this)),
-      m_filter(new TextField({}, this)),
+      m_close(new IconButton(Icon::X, tr("Close Window"), this)), m_filter(new TextField({}, this)),
       m_filterCount(new Label({}, 12, Weight::Normal, Ink::Second, this)) {
     const auto button = [&](const char *id, int rank) {
         if (const Command *command = commands.find(QLatin1StringView(id)))

@@ -48,18 +48,18 @@ void MainWindow::addOperationCommands() {
         return listing && (list()->cursor() || listing->marks().count > 0);
     };
     m_commands
-        .add(u"file.copy"_s, file, tr("Copy to the Other Pane"), Icon::Copy, u"F5"_s,
+        .add(u"file.copy"_s, file, tr("Copy to Other Pane"), Icon::Copy, u"F5"_s,
              [this] {
                  transfer(Transfer::Copy, list()->chosenPaths(), other()->folder(),
                           m_store.settings.askBeforeCopy);
              })
         .possible = chosen;
     m_commands
-        .add(u"file.copyHere"_s, file, tr("Copy under Another Name"), Icon::Copy, u"Shift+F5"_s,
+        .add(u"file.copyHere"_s, file, tr("Copy with New Name"), Icon::Copy, u"Shift+F5"_s,
              [this] { transfer(Transfer::Copy, list()->chosenPaths(), active()->folder(), true); })
         .possible = chosen;
     m_commands
-        .add(u"file.move"_s, file, tr("Move to the Other Pane"), Icon::Move, u"F6"_s,
+        .add(u"file.move"_s, file, tr("Move to Other Pane"), Icon::Move, u"F6"_s,
              [this] {
                  transfer(Transfer::Move, list()->chosenPaths(), other()->folder(),
                           m_store.settings.askBeforeCopy);
@@ -69,19 +69,19 @@ void MainWindow::addOperationCommands() {
         .add(u"file.rename"_s, file, tr("Rename"), Icon::Rename, u"F2 Shift+F6 Ctrl+M"_s,
              [this] { list()->startRename(); })
         .possible = [this] { return list()->cursor().has_value(); };
-    m_commands.add(u"file.newFolder"_s, file, tr("New Folder …"), Icon::FolderPlus, u"F7"_s,
+    m_commands.add(u"file.newFolder"_s, file, tr("New Folder…"), Icon::FolderPlus, u"F7"_s,
                    [this] { askForNewFolder(active()); });
-    m_commands.add(u"file.newFolderInOther"_s, file, tr("New Folder in the Other Pane …"),
+    m_commands.add(u"file.newFolderInOther"_s, file, tr("New Folder in Other Pane…"),
                    Icon::FolderPlus, u"Shift+F7"_s, [this] { askForNewFolder(other()); });
-    m_commands.add(u"file.newFile"_s, file, tr("New File …"), Icon::FilePlus, u"Shift+F4"_s,
+    m_commands.add(u"file.newFile"_s, file, tr("New File…"), Icon::FilePlus, u"Shift+F4"_s,
                    [this] { askForNewFile(); });
     m_commands
-        .add(u"file.trash"_s, file, tr("Move to the Trash"), Icon::Trash, u"F8 Del"_s,
+        .add(u"file.trash"_s, file, tr("Move to Trash"), Icon::Trash, u"F8 Del"_s,
              [this] { trash(list()->chosenPaths()); })
         .possible = chosen;
     m_commands
-        .add(u"file.delete"_s, file, tr("Delete for Good …"), Icon::Trash, u"Shift+Del Shift+F8"_s,
-             [this] { askToRemove(list()->chosenPaths()); })
+        .add(u"file.delete"_s, file, tr("Delete Permanently…"), Icon::Trash,
+             u"Shift+Del Shift+F8"_s, [this] { askToRemove(list()->chosenPaths()); })
         .possible = chosen;
 
     const QString edit = tr("Edit");
@@ -96,7 +96,7 @@ void MainWindow::addOperationCommands() {
         .add(u"edit.redo"_s, edit, tr("Redo"), Icon::Redo, u"Ctrl+Shift+Z Ctrl+Y"_s,
              [this] {
                  if (m_operations.redo() == 0)
-                     m_notice->show(tr("There is nothing to repeat"));
+                     m_notice->show(tr("There is nothing to redo"));
              })
         .possible = [this] { return m_canRedo; };
     m_commands
@@ -187,8 +187,9 @@ void MainWindow::putOnClipboard(bool cut) {
         return;
     putFilesOnClipboard(paths, cut);
     if (m_store.settings.showDone)
-        m_notice->show((cut ? tr("%1 will move when you paste") : tr("%1 copied to the clipboard"))
-                           .arg(firstNames(paths)));
+        m_notice->show(
+            (cut ? tr("%1 will be moved when you paste") : tr("%1 copied to the clipboard"))
+                .arg(firstNames(paths)));
 }
 
 void MainWindow::paste() {
@@ -211,7 +212,7 @@ void MainWindow::paste() {
 void MainWindow::rename(Pane *pane, const QByteArray &path, const QString &newName) {
     QString problem;
     if (m_operations.rename(path, newName.toUtf8(), &problem) == 0) {
-        showProblem(this, tr("The name was not changed"), problem);
+        showProblem(this, tr("Could not rename"), problem);
         return;
     }
     // The entry goes elsewhere in the order, and the cursor with it, unless the next name is
@@ -234,7 +235,7 @@ void MainWindow::askForNewFolder(Pane *pane) {
         const QByteArray name = text.toUtf8();
         const Listing *listing = pane->list()->listing();
         if (!name.contains('/') && listing && listing->find(name))
-            return tr("There is already something with this name");
+            return tr("This name is already taken");
         return {};
     };
     const auto make = [this, pane, folder](const QString &text) {
@@ -243,12 +244,12 @@ void MainWindow::askForNewFolder(Pane *pane) {
         while (name.endsWith('/'))
             name.chop(1);
         if (m_operations.makeFolder(folder, name, &problem) == 0)
-            showProblem(this, tr("The folder was not made"), problem);
+            showProblem(this, tr("Could not create the folder"), problem);
         else
             pane->expectCursor(joined(folder, name.left(name.indexOf('/'))));
     };
-    askForText(this, tr("New Folder"), readableShort(folder), {}, tr("Make"), check, make,
-               tr("a/b/c makes folders inside of each other."));
+    askForText(this, tr("New Folder"), readableShort(folder), {}, tr("Create"), check, make,
+               tr("Type a/b/c to create nested folders."));
 }
 
 void MainWindow::askForNewFile() {
@@ -260,18 +261,17 @@ void MainWindow::askForNewFile() {
         if (text.contains(u'/'))
             return tr("A name cannot contain /");
         const Listing *listing = pane->list()->listing();
-        return listing && listing->find(text.toUtf8())
-                   ? tr("There is already something with this name")
-                   : QString();
+        return listing && listing->find(text.toUtf8()) ? tr("This name is already taken")
+                                                       : QString();
     };
     const auto make = [this, pane, folder](const QString &text) {
         QString problem;
         if (m_operations.makeFile(folder, text.toUtf8(), &problem) == 0)
-            showProblem(this, tr("The file was not made"), problem);
+            showProblem(this, tr("Could not create the file"), problem);
         else
             pane->expectCursor(joined(folder, text.toUtf8()));
     };
-    askForText(this, tr("New File"), readableShort(folder), {}, tr("Make"), check, make);
+    askForText(this, tr("New File"), readableShort(folder), {}, tr("Create"), check, make);
 }
 
 // ---- Throwing away ----
@@ -288,9 +288,9 @@ void MainWindow::trash(const QList<QByteArray> &paths) {
         return;
     }
     const QString title = paths.size() == 1
-                              ? tr("Move this to the trash?")
+                              ? tr("Move this item to the trash?")
                               : tr("Move %1 items to the trash?").arg(formatCount(paths.size()));
-    askToConfirm(this, title, {}, readableNames(paths), tr("Move to the Trash"), Button::Kind::Main,
+    askToConfirm(this, title, {}, readableNames(paths), tr("Move to Trash"), Button::Kind::Main,
                  go);
 }
 
@@ -298,10 +298,10 @@ void MainWindow::askToRemove(const QList<QByteArray> &paths) {
     if (paths.isEmpty())
         return;
     const QString title = paths.size() == 1
-                              ? tr("Delete this for good?")
-                              : tr("Delete %1 items for good?").arg(formatCount(paths.size()));
+                              ? tr("Delete this item permanently?")
+                              : tr("Delete %1 items permanently?").arg(formatCount(paths.size()));
     askToConfirm(this, title, tr("This cannot be undone."), readableNames(paths),
-                 tr("Delete for Good"), Button::Kind::Danger, [this, paths] {
+                 tr("Delete Permanently"), Button::Kind::Danger, [this, paths] {
                      if (m_operations.remove(paths) != 0)
                          transferStarted();
                  });
@@ -379,9 +379,9 @@ void MainWindow::jobFinished(const Operations::Job &job) {
             for (Pane *pane : m_panes)
                 pane->expectCursor({});
             showProblem(this,
-                        job.kind == Kind::Rename       ? tr("The name was not changed")
-                        : job.kind == Kind::MakeFolder ? tr("The folder was not made")
-                                                       : tr("The file was not made"),
+                        job.kind == Kind::Rename       ? tr("Could not rename")
+                        : job.kind == Kind::MakeFolder ? tr("Could not create the folder")
+                                                       : tr("Could not create the file"),
                         u"%1: %2"_s.arg(readable(nameOf(first->path)), first->reason));
         }
         return;
@@ -392,8 +392,9 @@ void MainWindow::jobFinished(const Operations::Job &job) {
                 withoutTrash.append(failure.path);
         if (!withoutTrash.isEmpty() && !Dialog::isAnyOpen()) {
             askToConfirm(this, tr("There is no trash on this disk"),
-                         tr("Delete for good instead? This cannot be undone."),
-                         readableNames(withoutTrash), tr("Delete for Good"), Button::Kind::Danger,
+                         tr("Delete permanently instead? This cannot be undone."),
+                         readableNames(withoutTrash), tr("Delete Permanently"),
+                         Button::Kind::Danger,
                          [this, withoutTrash] { m_operations.remove(withoutTrash); });
             return;
         }
@@ -443,10 +444,12 @@ bool MainWindow::mayQuit() {
     for (const Operations::Job &job : m_operations.jobs())
         count += !job.isOver() && job.state != Operations::JobState::Interrupted;
     askToConfirm(
-        this, tr("Something is still going on"),
+        this, tr("Jobs are still running"),
         count == 1
-            ? tr("One job is not finished. You can go on with it the next time.")
-            : tr("%1 jobs are not finished. You can go on with them the next time.").arg(count),
+            ? tr("One job is not finished. You can resume it the next time you open the program.")
+            : tr("%1 jobs are not finished. You can resume them the next time you open the "
+                 "program.")
+                  .arg(count),
         {}, tr("Quit Now"), Button::Kind::Danger, [this] {
             m_quitAnyway = true;
             close();

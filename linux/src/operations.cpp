@@ -508,19 +508,19 @@ QString describe(const Operations::Job &job) {
     case Kind::Move:
         return (over ? tr("Moved %1") : tr("Moving %1")).arg(what);
     case Kind::Trash:
-        return (over ? tr("%1 to the trash") : tr("Moving %1 to the trash")).arg(what);
+        return (over ? tr("%1 moved to the trash") : tr("Moving %1 to the trash")).arg(what);
     case Kind::Delete:
         return (over ? tr("Deleted %1") : tr("Deleting %1")).arg(what);
     case Kind::Rename:
         return (over ? tr("Renamed %1") : tr("Renaming %1")).arg(what);
     case Kind::MakeFolder:
-        return (over ? tr("Made the folder %1") : tr("Making the folder %1")).arg(what);
+        return (over ? tr("Created folder %1") : tr("Creating folder %1")).arg(what);
     case Kind::MakeFile:
-        return (over ? tr("Made the file %1") : tr("Making the file %1")).arg(what);
+        return (over ? tr("Created file %1") : tr("Creating file %1")).arg(what);
     case Kind::Undo:
         return (over ? tr("Undone: %1") : tr("Undoing: %1")).arg(what);
     case Kind::Redo:
-        return (over ? tr("Done again: %1") : tr("Doing again: %1")).arg(what);
+        return (over ? tr("Redone: %1") : tr("Redoing: %1")).arg(what);
     }
     return what;
 }
@@ -570,12 +570,12 @@ QString progressText(const Operations::Job &job) {
         parts += amount();
         break;
     case State::Finishing:
-        parts << tr("Writing to the disk …");
+        parts << tr("Writing to disk…");
         break;
     case State::NeedsAnswer:
         parts << (job.questions.size() == 1
-                      ? tr("One name is taken, an answer is needed")
-                      : tr("%1 names are taken, answers are needed")
+                      ? tr("One name is already taken, waiting for your answer")
+                      : tr("%1 names are already taken, waiting for your answers")
                             .arg(count(static_cast<quint64>(job.questions.size()))));
         break;
     case State::Done:
@@ -584,8 +584,8 @@ QString progressText(const Operations::Job &job) {
             parts << tr("Done");
         break;
     case State::DoneWithFailures:
-        parts << (job.failureCount == 1 ? tr("1 did not work")
-                                        : tr("%1 did not work").arg(count(job.failureCount)));
+        parts << (job.failureCount == 1 ? tr("1 failed")
+                                        : tr("%1 failed").arg(count(job.failureCount)));
         if (job.failures.size() == 1)
             parts.last() += u": "_s + job.failures.constFirst().reason;
         parts += result();
@@ -595,7 +595,7 @@ QString progressText(const Operations::Job &job) {
         parts += result();
         break;
     case State::Interrupted:
-        parts << tr("Was interrupted when the program ended");
+        parts << tr("Interrupted when the program closed");
         parts += amount();
         break;
     }

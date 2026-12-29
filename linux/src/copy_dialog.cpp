@@ -36,7 +36,7 @@ protected:
         painter.setPen(m_plan.fits ? colors.second : colors.danger);
         const QString text = m_plan.fits
                                  ? tr("%1 will be free on %2").arg(formatSize(left), disk.name)
-                                 : tr("%1 too little room on %2")
+                                 : tr("Not enough space on %2: %1 more needed")
                                        .arg(formatSize(m_plan.bytesNeeded - disk.free), disk.name);
         painter.drawText(QRect(0, 0, width(), px(22)), Qt::AlignVCenter, text);
 
@@ -74,31 +74,33 @@ QString problemText(const Operations::Plan &plan) {
                                        : text("%1 items").arg(formatCount(count));
         switch (it.key()) {
         case Operations::Trouble::IntoItself:
-            lines << text("%1 cannot go into itself and stays out.").arg(who);
+            lines << text("%1 cannot be copied into itself and will be skipped.").arg(who);
             break;
         case Operations::Trouble::AlreadyThere:
-            lines << text("%1: already there.").arg(who);
+            lines << text("%1 is already there.").arg(who);
             break;
         case Operations::Trouble::NameNotPossible:
-            lines << text("%1: this disk cannot store such a name, so it stays out.").arg(who);
+            lines << text("%1 has a name that this disk does not allow and will be skipped.")
+                         .arg(who);
             break;
         case Operations::Trouble::SameName:
-            lines << text("%1 gets a new name, because two have the same one.").arg(who);
+            lines << text("%1 will be renamed, because two items have the same name.").arg(who);
             break;
         case Operations::Trouble::Unreadable:
-            lines << text("%1 may not be read.").arg(who);
+            lines << text("%1 cannot be read: no permission.").arg(who);
             break;
         case Operations::Trouble::TooLarge:
-            lines << text("%1 is too large for this kind of disk and stays out.").arg(who);
+            lines << text("%1 is too large for the file system of this disk and will be skipped.")
+                         .arg(who);
             break;
         case Operations::Trouble::NotAFile:
-            lines << text("%1 is a device or a connection and stays out.").arg(who);
+            lines << text("%1 is not a regular file and will be skipped.").arg(who);
             break;
         case Operations::Trouble::Missing:
-            lines << text("%1 is not there any more.").arg(who);
+            lines << text("%1 no longer exists.").arg(who);
             break;
         case Operations::Trouble::NoTrash:
-            lines << text("There is no trash there: what is replaced is gone for good.");
+            lines << text("This disk has no trash: replaced files are deleted permanently.");
             break;
         }
     }
@@ -121,7 +123,7 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
       m_sources(std::move(sources)), m_from(parentOf(m_sources.constFirst())),
       m_to(new TextField(readable(destination))), m_amount(new Label({}, 14, Weight::Medium)),
       m_problem(new Label({}, 13, Weight::Normal, Ink::Warning)),
-      m_taken(new Label({}, 13, Weight::Normal, Ink::Second)), m_decide(new Button(tr("Decide …"))),
+      m_taken(new Label({}, 13, Weight::Normal, Ink::Second)), m_decide(new Button(tr("Review…"))),
       m_space(new SpaceBar) {
     setTitle(title());
     const auto row = [this](const QString &text, QWidget *field) {
@@ -148,7 +150,7 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
     taken->addWidget(m_taken, 1);
     taken->addWidget(m_decide);
     body()->addLayout(taken);
-    auto *always = new Switch(tr("Show this every time"), showEveryTime);
+    auto *always = new Switch(tr("Always show this window"), showEveryTime);
     connect(always, &Switch::toggled, this, &CopyDialog::showEveryTimeChanged);
     addBesideButtons(always);
 
@@ -276,9 +278,9 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
     amount << formatSize(plan.bytes);
     QString text = amount.join(u"   ·   "_s);
     if (plan.state == State::Counting)
-        text += tr("   ·   counting …");
+        text += tr("   ·   counting…");
     else if (plan.bytesToDo < plan.bytes)
-        text += tr("   ·   %1 to do").arg(formatSize(plan.bytesToDo));
+        text += tr("   ·   %1 to transfer").arg(formatSize(plan.bytesToDo));
     m_amount->setText(text);
     m_space->setVisible(plan.to.has_value());
     m_space->setPlan(plan);
@@ -289,9 +291,9 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
 
     const bool taken = plan.state == State::Ready && plan.conflicts > 0;
     if (taken)
-        m_taken->setText(plan.open == 0 ? tr("%1 names are taken there, all have an answer")
+        m_taken->setText(plan.open == 0 ? tr("%1 names are already taken, all answered")
                                               .arg(formatCount(static_cast<qint64>(plan.conflicts)))
-                                        : tr("%1 names are taken there, %2 need an answer")
+                                        : tr("%1 names are already taken, %2 need an answer")
                                               .arg(formatCount(static_cast<qint64>(plan.conflicts)),
                                                    formatCount(static_cast<qint64>(plan.open))));
     m_taken->setInk(plan.open > 0 ? Ink::Warning : Ink::Second);
@@ -314,7 +316,7 @@ void CopyDialog::go() {
     if (plan->state == Operations::Plan::State::Counting) {
         // Pressed early: it starts as soon as everything is known.
         m_startWhenReady = true;
-        m_go->setText(tr("Starts soon …"));
+        m_go->setText(tr("Starting…"));
         return;
     }
     if (plan->open > 0) {
@@ -339,7 +341,7 @@ QuietStart::QuietStart(QWidget *window, Operations &operations, Operations::Tran
     QString problem;
     m_plan = operations.plan(kind, m_sources, destination, {}, &problem);
     if (m_plan == 0) {
-        showProblem(window, tr("This cannot be done"), problem);
+        showProblem(window, tr("This is not possible"), problem);
         deleteLater();
         return;
     }
@@ -353,10 +355,10 @@ void QuietStart::look() {
         return;
     disconnect(&m_operations, nullptr, this, nullptr);
     if (plan->state == Operations::Plan::State::Failed || !plan->fits) {
-        showProblem(m_window, tr("This cannot be done"),
+        showProblem(m_window, tr("This is not possible"),
                     plan->state == Operations::Plan::State::Failed
                         ? plan->failure
-                        : tr("There is not enough room on the disk."));
+                        : tr("There is not enough space on the disk."));
         m_operations.drop(m_plan);
         deleteLater();
         return;

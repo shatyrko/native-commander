@@ -182,9 +182,10 @@ Label *caption(const QString &text) {
 
 SettingsWindow::SettingsWindow(QWidget *window, Store &store, Commands &commands, Page page)
     : Dialog(window, tr("Settings"), 860), m_store(store), m_commands(commands),
-      m_tabs(new PageTabs({tr("Look"), tr("Files"), tr("Questions"), tr("Keys"), tr("About")},
-                          {Icon::Eye, Icon::Folder, Icon::Alert, Icon::Command, Icon::Info},
-                          [this](int index) { showPage(static_cast<Page>(index)); })),
+      m_tabs(new PageTabs(
+          {tr("Appearance"), tr("Files"), tr("Confirmations"), tr("Shortcuts"), tr("About")},
+          {Icon::Eye, Icon::Folder, Icon::Alert, Icon::Command, Icon::Info},
+          [this](int index) { showPage(static_cast<Page>(index)); })),
       m_place(new QWidget) {
     auto *row = new QHBoxLayout;
     row->setSpacing(px(24));
@@ -264,22 +265,22 @@ QWidget *SettingsWindow::looksPage() {
         all->addLayout(row);
     };
     auto *mode =
-        new Choice({tr("As the system"), tr("Light"), tr("Dark")}, static_cast<int>(settings.mode));
+        new Choice({tr("System"), tr("Light"), tr("Dark")}, static_cast<int>(settings.mode));
     connect(mode, &Choice::chosen, this, [this](int index) {
         m_store.settings.mode = static_cast<Theme::Mode>(index);
         Theme::the().setMode(m_store.settings.mode);
         save();
     });
-    line(tr("Brightness"), mode);
+    line(tr("Mode"), mode);
 
-    auto *style = new Choice({tr("A line around it"), tr("A coloured head")},
-                             static_cast<int>(settings.paneStyle));
+    auto *style =
+        new Choice({tr("Outline"), tr("Filled Header")}, static_cast<int>(settings.paneStyle));
     connect(style, &Choice::chosen, this, [this](int index) {
         m_store.settings.paneStyle = static_cast<Theme::PaneStyle>(index);
         Theme::the().setPaneStyle(m_store.settings.paneStyle);
         save();
     });
-    line(tr("The active pane has"), style);
+    line(tr("Active pane"), style);
 
     const QList<int> steps{80, 90, 100, 110, 125, 150};
     QStringList titles;
@@ -294,7 +295,7 @@ QWidget *SettingsWindow::looksPage() {
         done();
         emit reopenWanted();
     });
-    line(tr("Size"), zoom);
+    line(tr("Zoom"), zoom);
 
     line(tr("Accent"), new AccentDots([this](const QColor &color) {
              m_store.settings.accent = color;
@@ -318,14 +319,14 @@ QWidget *SettingsWindow::filesPage() {
     all->setContentsMargins(0, 0, 0, 0);
     all->setSpacing(px(4));
     addSwitch(all, tr("Show hidden files"), {}, &Settings::hiddenShown);
-    addSwitch(all, tr("Every other row a little lighter"), {}, &Settings::striped);
-    addSwitch(all, tr("Always show the tabs"), tr("Otherwise only when there is more than one."),
+    addSwitch(all, tr("Striped rows"), {}, &Settings::striped);
+    addSwitch(all, tr("Always show tabs"), tr("Otherwise the tab bar appears with the second tab."),
               &Settings::tabStripAlways);
-    addSwitch(all, tr("Begin with the tabs of the last time"), {}, &Settings::restoreTabs);
-    addSwitch(all, tr("Last folders in Places"), {}, &Settings::recentShown);
+    addSwitch(all, tr("Reopen last tabs at startup"), {}, &Settings::restoreTabs);
+    addSwitch(all, tr("Show recent folders in Places"), {}, &Settings::recentShown);
 
     all->addSpacing(px(12));
-    all->addWidget(caption(tr("Date")));
+    all->addWidget(caption(tr("Date format")));
     const QStringList formats{QString(), u"yyyy-MM-dd HH:mm"_s, u"dd.MM.yyyy HH:mm"_s,
                               u"d MMM yyyy, HH:mm"_s};
     QStringList examples;
@@ -348,8 +349,7 @@ QWidget *SettingsWindow::filesPage() {
     all->addSpacing(px(12));
     all->addWidget(caption(tr("Editor for F4")));
     auto *editor = new TextField(m_store.settings.editor);
-    editor->setPlaceholderText(
-        tr("The program of the system. Or a command, such as kate or code --wait"));
+    editor->setPlaceholderText(tr("System default, or a command such as kate or code --wait"));
     connect(editor, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_store.settings.editor = text.trimmed();
         m_store.save();
@@ -364,13 +364,13 @@ QWidget *SettingsWindow::questionsPage() {
     auto *all = new QVBoxLayout(page);
     all->setContentsMargins(0, 0, 0, 0);
     all->setSpacing(px(4));
-    addSwitch(all, tr("Show the plan before copying and moving"),
-              tr("Where to, how much, and whether there is room. F5 again starts."),
+    addSwitch(all, tr("Ask before copying and moving"),
+              tr("Shows the destination, the size and the free space. Press F5 again to start."),
               &Settings::askBeforeCopy);
-    addSwitch(all, tr("Ask before moving to the trash"), tr("Ctrl+Z brings files back from there."),
-              &Settings::askBeforeTrash);
-    addSwitch(all, tr("Say when something is done"),
-              tr("A short message at the bottom, with a button to undo it."), &Settings::showDone);
+    addSwitch(all, tr("Ask before moving to the trash"),
+              tr("Ctrl+Z restores files from the trash."), &Settings::askBeforeTrash);
+    addSwitch(all, tr("Show a message when something is done"),
+              tr("At the bottom of the pane, with an Undo button."), &Settings::showDone);
     all->addStretch(1);
     return page;
 }
@@ -383,19 +383,20 @@ QWidget *SettingsWindow::keysPage() {
     auto *top = new QHBoxLayout;
     auto *search = new TextField;
     search->setIcon(Icon::Search);
-    search->setPlaceholderText(tr("A command or a key"));
-    auto *reset = new Button(tr("All as usual"));
+    search->setPlaceholderText(tr("Search commands and shortcuts"));
+    auto *reset = new Button(tr("Restore Defaults"));
     top->addWidget(search, 1);
     top->addWidget(reset);
     all->addLayout(top);
     auto *list = new KeysList(m_commands);
     all->addWidget(list, 1);
-    auto *told = new Label(tr("Click a key to change it, or + to add one."), 12, Weight::Normal,
-                           Ink::Second);
+    auto *told = new Label(tr("Click a shortcut to change it, or + to add one."), 12,
+                           Weight::Normal, Ink::Second);
     all->addWidget(told);
     connect(search, &QLineEdit::textChanged, list, &KeysList::setFilter);
     connect(list, &KeysList::told, told, [told](const QString &text) {
-        told->setText(text.isEmpty() ? tr("Click a key to change it, or + to add one.") : text);
+        told->setText(text.isEmpty() ? tr("Click a shortcut to change it, or + to add one.")
+                                     : text);
     });
     const auto keep = [this] {
         m_store.settings.keys = m_commands.changedKeys();
@@ -419,10 +420,9 @@ QWidget *SettingsWindow::aboutPage() {
     all->addWidget(new Label(tr("Version %1").arg(QCoreApplication::applicationVersion()), 14,
                              Weight::Normal, Ink::Second));
     all->addSpacing(px(8));
-    auto *folder =
-        new Label(tr("Settings, the folders you visit and the journal of the jobs are kept in %1.")
-                      .arg(readableShort(QFile::encodeName(Store::folder()))),
-                  14, Weight::Normal, Ink::Second);
+    auto *folder = new Label(tr("Settings, recent folders and the job journal are stored in %1.")
+                                 .arg(readableShort(QFile::encodeName(Store::folder()))),
+                             14, Weight::Normal, Ink::Second);
     folder->setWordWrap(true);
     all->addWidget(folder);
     all->addStretch(1);

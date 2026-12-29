@@ -26,35 +26,35 @@ QString relationText(const Operations::Conflict &conflict) {
         return QCoreApplication::translate("Conflicts", source);
     };
     if (conflict.contents == Operations::Contents::Comparing)
-        return text("comparing every byte …");
+        return text("comparing contents…");
     if (conflict.contents == Operations::Contents::Same)
-        return text("every byte is the same");
+        return text("contents are identical");
     if (conflict.contents == Operations::Contents::Different)
-        return text("the contents differ");
+        return text("contents differ");
     if (conflict.contents == Operations::Contents::Unreadable)
         return text("cannot be compared");
     switch (conflict.relation) {
     case Relation::Identical:
         return text("same size and date");
     case Relation::SourceNewer:
-        return text("the new one is newer");
+        return text("source is newer");
     case Relation::SourceOlder:
-        return text("the new one is older");
+        return text("source is older");
     case Relation::DifferentSameTime:
-        return text("same date, another size");
+        return text("same date, different size");
     case Relation::FolderOverFile:
-        return text("a folder wants the name of a file");
+        return text("a folder would replace a file");
     case Relation::FileOverFolder:
-        return text("a file wants the name of a folder");
+        return text("a file would replace a folder");
     case Relation::BothFolders:
         if (conflict.answer == Answer::ReplaceWhole)
             return conflict.vanishing
-                       ? text("%1 files that are only there go to the trash")
+                       ? text("%1 files that exist only there will go to the trash")
                              .arg(formatCount(static_cast<qint64>(*conflict.vanishing)))
-                       : text("counting what would go to the trash …");
+                       : text("counting files that will go to the trash…");
         return text("both are folders");
     case Relation::SameItem:
-        return text("this is the file itself");
+        return text("this is the same file");
     }
     return {};
 }
@@ -67,7 +67,7 @@ QString answerText(Answer answer) {
     };
     switch (answer) {
     case Answer::None:
-        return text("Decide …");
+        return text("Choose…");
     case Answer::Skip:
         return text("Skip");
     case Answer::Replace:
@@ -77,7 +77,7 @@ QString answerText(Answer answer) {
     case Answer::Merge:
         return text("Merge");
     case Answer::ReplaceWhole:
-        return text("Replace Whole");
+        return text("Replace Folder");
     }
     return {};
 }
@@ -156,7 +156,7 @@ void ConflictList::paintEvent(QPaintEvent *event) {
     if (m_shown.isEmpty()) {
         painter.setFont(uiFont(14));
         painter.setPen(colors.second);
-        painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("Everything has an answer"));
+        painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("All answered"));
         return;
     }
     const int first =
@@ -217,9 +217,9 @@ void ConflictList::paintEvent(QPaintEvent *event) {
             }
             part(formatDate(one.modified), one.modified > two.modified);
         };
-        part(tr("new: "), false);
+        part(tr("source: "), false);
         side(conflict.from, conflict.to);
-        part(tr("      there: "), false);
+        part(tr("      destination: "), false);
         side(conflict.to, conflict.from);
 
         const QRect chip = chipRect(line);
@@ -316,7 +316,7 @@ void ConflictList::showAnswers(qsizetype index, const QPoint &globalPosition) {
     }
     if (!conflict.from.folder && !conflict.to.folder) {
         menu->addSeparator();
-        menu->addEntry(tr("Compare Every Byte"), Icon::Search,
+        menu->addEntry(tr("Compare Contents"), Icon::Search,
                        [this, index] { emit compareWanted(index); });
     }
     menu->openAt(globalPosition);
@@ -355,8 +355,8 @@ ConflictsDialog *ConflictsDialog::forPlan(QWidget *window, Operations &operation
 ConflictsDialog *ConflictsDialog::forJob(QWidget *window, Operations &operations,
                                          Operations::JobId job) {
     const Operations::Job *found = operations.job(job);
-    auto *dialog =
-        new ConflictsDialog(window, operations, found ? found->folder : QByteArray(), tr("Go On"));
+    auto *dialog = new ConflictsDialog(window, operations, found ? found->folder : QByteArray(),
+                                       tr("Continue"));
     dialog->m_job = job;
     dialog->load();
     return dialog;
@@ -364,12 +364,11 @@ ConflictsDialog *ConflictsDialog::forJob(QWidget *window, Operations &operations
 
 ConflictsDialog::ConflictsDialog(QWidget *window, Operations &operations,
                                  const QByteArray &destination, const QString &button)
-    : Dialog(window, tr("These names are taken"), 780), m_operations(operations),
-      m_list(new ConflictList(destination)),
-      m_filter(new Choice({tr("All"), tr("Without an answer")}, 0)),
+    : Dialog(window, tr("These names are already taken"), 780), m_operations(operations),
+      m_list(new ConflictList(destination)), m_filter(new Choice({tr("All"), tr("Unanswered")}, 0)),
       m_count(new Label({}, 13, Weight::Normal, Ink::Second)),
-      m_noTrash(new Label(tr("There is no trash on this disk: what is replaced is gone for good."),
-                          13, Weight::Medium, Ink::Warning)) {
+      m_noTrash(new Label(tr("This disk has no trash: replaced files are deleted permanently."), 13,
+                          Weight::Medium, Ink::Warning)) {
     auto *top = new QHBoxLayout;
     top->addWidget(m_count, 1);
     top->addWidget(m_filter);
@@ -379,7 +378,7 @@ ConflictsDialog::ConflictsDialog(QWidget *window, Operations &operations,
 
     auto *all = new QHBoxLayout;
     all->setSpacing(px(6));
-    all->addWidget(new Label(tr("For all of these:"), 13, Weight::Normal, Ink::Second));
+    all->addWidget(new Label(tr("Apply to all:"), 13, Weight::Normal, Ink::Second));
     const auto button3 = [&](const QString &text, std::function<void()> run) {
         auto *one = new Button(text);
         connect(one, &Button::clicked, this, std::move(run));
@@ -459,9 +458,9 @@ void ConflictsDialog::look() {
 void ConflictsDialog::updateState() {
     const int open = m_list->openCount();
     const auto all = static_cast<qint64>(m_list->conflicts().size());
-    m_count->setText(
-        open == 0 ? tr("%1 names, all have an answer").arg(formatCount(all))
-                  : tr("%1 names, %2 without an answer").arg(formatCount(all), formatCount(open)));
+    m_count->setText(open == 0
+                         ? tr("%1 names, all answered").arg(formatCount(all))
+                         : tr("%1 names, %2 unanswered").arg(formatCount(all), formatCount(open)));
     // A job goes on by itself as soon as it has all answers, and may go on with some of them.
     m_go->setEnabled(open == 0 || m_job != 0);
 }

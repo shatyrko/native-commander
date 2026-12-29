@@ -159,7 +159,7 @@ void KeysList::mouseReleaseEvent(QMouseEvent *event) {
             m_commands.setKeys(command->id, command->usualKeys);
             m_waiting = -1;
             emit changed();
-            emit told(tr("“%1” has its usual keys again.").arg(command->title));
+            emit told(tr("“%1” is back to its default shortcuts.").arg(command->title));
         } else {
             wait(m_hovered, spot.key);
         }
@@ -176,11 +176,10 @@ void KeysList::wait(int line, int key) {
     m_waitingKey = key;
     m_taken = {};
     setFocus();
-    emit told(
-        key < 0 ? tr("Press one more key for “%1”. Esc leaves everything as it is.")
-                      .arg(m_lines.at(line).command->title)
-                : tr("Press the new key for “%1”. Delete removes this one, Esc leaves it as it is.")
-                      .arg(m_lines.at(line).command->title));
+    emit told(key < 0 ? tr("Press another shortcut for “%1”, or Esc to cancel.")
+                            .arg(m_lines.at(line).command->title)
+                      : tr("Press a new shortcut for “%1”. Delete removes it, Esc cancels.")
+                            .arg(m_lines.at(line).command->title));
 }
 
 bool KeysList::event(QEvent *event) {
@@ -227,7 +226,7 @@ void KeysList::keyPressEvent(QKeyEvent *event) {
     const QString text = event->text();
     if (!(event->modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier)) && !text.isEmpty() &&
         text.front().isLetterOrNumber() && !(event->modifiers() & Qt::KeypadModifier)) {
-        emit told(tr("Plain letters look for a name in the list. Take one with Ctrl or Alt."));
+        emit told(tr("Plain letters search in the list. Use a letter with Ctrl or Alt."));
         return;
     }
     accept(QKeySequence(event->keyCombination()));
@@ -238,7 +237,7 @@ void KeysList::accept(const QKeySequence &keys) {
     const Command *owner = m_commands.ownerOf(keys);
     if (owner && owner != command && m_taken != keys) {
         m_taken = keys;
-        emit told(tr("%1 belongs to “%2”. Press it again to take it, or press another one.")
+        emit told(tr("%1 is used by “%2”. Press it again to reassign it, or press another one.")
                       .arg(keyText(keys), owner->title));
         return;
     }
@@ -251,7 +250,7 @@ void KeysList::accept(const QKeySequence &keys) {
     m_commands.setKeys(command->id, all);
     m_waiting = -1;
     emit changed();
-    emit told(tr("%1 now does “%2”.").arg(keyText(keys), command->title));
+    emit told(tr("%1 is now assigned to “%2”.").arg(keyText(keys), command->title));
     viewport()->update();
 }
 

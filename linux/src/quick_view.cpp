@@ -78,9 +78,9 @@ QuickView::QuickView(QWidget *window, FileList *list)
       m_title(new Label({}, 14, Weight::Bold)),
       m_count(new Label({}, 12, Weight::Normal, Ink::Second)),
       m_views(new Choice({tr("Page"), tr("Source")}, 0)),
-      m_smaller(new IconButton(Icon::Minus, tr("Smaller  -"))),
-      m_larger(new IconButton(Icon::Plus, tr("Larger  +"))), m_openButton(new Button(tr("Open"))),
-      m_wideButton(new IconButton(Icon::OnePane, tr("Fill the window  F"))),
+      m_smaller(new IconButton(Icon::Minus, tr("Zoom Out  -"))),
+      m_larger(new IconButton(Icon::Plus, tr("Zoom In  +"))), m_openButton(new Button(tr("Open"))),
+      m_wideButton(new IconButton(Icon::OnePane, tr("Fill Window  F"))),
       m_close(new IconButton(Icon::X, tr("Close  Esc"))),
       m_facts(new Label({}, 12, Weight::Normal, Ink::Second)),
       m_hint(new Label({}, 12, Weight::Normal, Ink::Quiet)), m_picture(new PictureView(m_card)),
@@ -179,7 +179,7 @@ QuickView::QuickView(QWidget *window, FileList *list)
     m_slow.setSingleShot(true);
     m_slow.setInterval(350);
     connect(&m_slow, &QTimer::timeout, this, [this] {
-        m_message->setText(tr("Reading …"));
+        m_message->setText(tr("Loading…"));
         showOnly(m_message);
         place();
         if (!m_opened)
@@ -470,10 +470,11 @@ void QuickView::presentPdf() {
     }
     m_message->setText(
         error == QPdfDocument::Error::IncorrectPassword
-            ? tr("This PDF is protected by a password. Press O to open it in its program.")
+            ? tr("This PDF is protected by a password. Press O to open it in another application.")
             : tr("This PDF cannot be read. It may be damaged."));
 #else
-    m_message->setText(tr("This build shows no PDF. Press O to open the file in its program."));
+    m_message->setText(
+        tr("This build cannot show PDF files. Press O to open the file in another application."));
 #endif
     showOnly(m_message);
 }

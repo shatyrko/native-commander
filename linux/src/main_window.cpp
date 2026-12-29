@@ -197,10 +197,10 @@ void MainWindow::addNavigationCommands() {
              [this] { active()->goForward(); })
         .possible = [this] { return active()->canGoForward(); };
     m_commands
-        .add(u"go.up"_s, go, tr("Folder Above"), Icon::ArrowUp, u"Backspace Ctrl+PgUp Alt+Up"_s,
+        .add(u"go.up"_s, go, tr("Parent Folder"), Icon::ArrowUp, u"Backspace Ctrl+PgUp Alt+Up"_s,
              [this] { active()->goUp(); })
         .possible = [this] { return active()->folder().size() > 1; };
-    m_commands.add(u"go.inside"_s, go, tr("Enter the Folder"), Icon::FolderOpen, u"Ctrl+PgDown"_s,
+    m_commands.add(u"go.inside"_s, go, tr("Open Folder"), Icon::FolderOpen, u"Ctrl+PgDown"_s,
                    [this] {
                        // Never starts a file.
                        const auto id = list()->cursor();
@@ -208,17 +208,17 @@ void MainWindow::addNavigationCommands() {
                        if (row && isFolderLike(*row))
                            active()->open(joined(active()->folder(), list()->listing()->path(*id)));
                    });
-    m_commands.add(u"go.root"_s, go, tr("Root of the File System"), Icon::Disk, u"Ctrl+\\"_s,
+    m_commands.add(u"go.root"_s, go, tr("File System Root"), Icon::Disk, u"Ctrl+\\"_s,
                    [this] { active()->open("/"); });
     m_commands.add(u"go.home"_s, go, tr("Home"), Icon::Home, u"Alt+Home"_s,
                    [this] { active()->open(homeFolder()); });
-    m_commands.add(u"go.folder"_s, go, tr("Go to Folder …"), Icon::Go, u"Ctrl+P Ctrl+G"_s,
+    m_commands.add(u"go.folder"_s, go, tr("Go to Folder…"), Icon::Go, u"Ctrl+P Ctrl+G"_s,
                    [this] { showGoTo(); });
-    m_commands.add(u"go.path"_s, go, tr("Edit the Path"), Icon::Pencil, u"Ctrl+L Alt+D"_s,
+    m_commands.add(u"go.path"_s, go, tr("Edit Path"), Icon::Pencil, u"Ctrl+L Alt+D"_s,
                    [this] { active()->editPath(); });
-    m_commands.add(u"go.refresh"_s, go, tr("Read Again"), Icon::Refresh, u"Ctrl+R"_s,
+    m_commands.add(u"go.refresh"_s, go, tr("Refresh"), Icon::Refresh, u"Ctrl+R"_s,
                    [this] { active()->reread(); });
-    m_commands.add(u"go.inOther"_s, go, tr("Open in the Other Pane"), Icon::TwoPanes,
+    m_commands.add(u"go.inOther"_s, go, tr("Open in Other Pane"), Icon::TwoPanes,
                    u"Ctrl+Right Ctrl+Left"_s, [this] {
                        const auto id = list()->cursor();
                        const auto row = id ? list()->listing()->entry(*id) : std::nullopt;
@@ -226,15 +226,14 @@ void MainWindow::addNavigationCommands() {
                                          ? joined(active()->folder(), list()->listing()->path(*id))
                                          : active()->folder());
                    });
-    m_commands.add(u"go.places"_s, go, tr("Keys to Places"), Icon::Places, u"Ctrl+Shift+B"_s,
-                   [this] {
-                       if (m_placesCard->isHidden())
-                           m_commands.run(u"view.places"_s);
-                       m_places->takeKeys();
-                   });
+    m_commands.add(u"go.places"_s, go, tr("Focus Places"), Icon::Places, u"Ctrl+Shift+B"_s, [this] {
+        if (m_placesCard->isHidden())
+            m_commands.run(u"view.places"_s);
+        m_places->takeKeys();
+    });
 
     m_commands
-        .add(u"go.placesMenu"_s, go, tr("Places as a Menu"), Icon::Star, u"Ctrl+Shift+L"_s,
+        .add(u"go.placesMenu"_s, go, tr("Places Menu"), Icon::Star, u"Ctrl+Shift+L"_s,
              [this] { showPlacesMenu(); })
         .possible = [this] { return !m_store.settings.placesShown; };
 
@@ -276,7 +275,7 @@ void MainWindow::addFileCommands() {
              [this] { showQuickView(); })
         .possible = [this] { return list()->cursor().has_value(); };
     m_commands
-        .add(u"file.edit"_s, file, tr("Edit in the Editor"), Icon::Pencil, u"F4"_s,
+        .add(u"file.edit"_s, file, tr("Open in Editor"), Icon::Pencil, u"F4"_s,
              [this] { editFile(joined(active()->folder(), list()->cursorPath())); })
         .possible = onFile;
 }
@@ -290,25 +289,25 @@ void MainWindow::addMarkCommands() {
         if (const auto id = list()->cursor())
             list()->changeMarks([&](Listing &listing) { listing.markSameExtension(*id, mark); });
     };
-    m_commands.add(u"mark.toggle"_s, group, tr("Select and Go Down"), Icon::CheckCircle, u"Ins"_s,
+    m_commands.add(u"mark.toggle"_s, group, tr("Select and Move Down"), Icon::CheckCircle, u"Ins"_s,
                    [this] { list()->markCursorAndGoOn(); });
     m_commands.add(u"mark.all"_s, group, tr("Select All"), Icon::Check, u"Ctrl+A"_s,
                    [all] { all(NC_MARK_ALL); });
-    m_commands.add(u"mark.none"_s, group, tr("Clear the Selection"), Icon::X, u"Num+/"_s,
+    m_commands.add(u"mark.none"_s, group, tr("Deselect All"), Icon::X, u"Num+/"_s,
                    [all] { all(NC_UNMARK_ALL); });
-    m_commands.add(u"mark.opposite"_s, group, tr("Invert the Selection"), Icon::Swap, u"Num+*"_s,
+    m_commands.add(u"mark.opposite"_s, group, tr("Invert Selection"), Icon::Swap, u"Num+*"_s,
                    [all] { all(NC_MARK_OPPOSITE); });
-    m_commands.add(u"mark.again"_s, group, tr("Bring Back the Last Selection"), Icon::Undo,
+    m_commands.add(u"mark.again"_s, group, tr("Restore Last Selection"), Icon::Undo,
                    u"Ctrl+Shift+A"_s, [all] { all(NC_MARK_AGAIN); });
-    m_commands.add(u"mark.pattern"_s, group, tr("Select by Pattern …"), Icon::Plus,
+    m_commands.add(u"mark.pattern"_s, group, tr("Select by Pattern…"), Icon::Plus,
                    u"Num++ Ctrl+="_s, [this] { askForPattern(true); });
-    m_commands.add(u"mark.unpattern"_s, group, tr("Deselect by Pattern …"), Icon::Minus, u"Num+-"_s,
+    m_commands.add(u"mark.unpattern"_s, group, tr("Deselect by Pattern…"), Icon::Minus, u"Num+-"_s,
                    [this] { askForPattern(false); });
-    m_commands.add(u"mark.extension"_s, group, tr("Select the Same Extension"), Icon::Document,
+    m_commands.add(u"mark.extension"_s, group, tr("Select Same Extension"), Icon::Document,
                    u"Alt+Num++"_s, [extension] { extension(true); });
-    m_commands.add(u"mark.unextension"_s, group, tr("Deselect the Same Extension"), Icon::Document,
+    m_commands.add(u"mark.unextension"_s, group, tr("Deselect Same Extension"), Icon::Document,
                    u"Alt+Num+-"_s, [extension] { extension(false); });
-    m_commands.add(u"mark.differences"_s, group, tr("Select What the Panes Differ In"),
+    m_commands.add(u"mark.differences"_s, group, tr("Select Differences Between Panes"),
                    Icon::TwoPanes, u"Shift+F2"_s, [this] {
                        Listing *one = active()->list()->listing();
                        Listing *two = other()->list()->listing();
@@ -321,22 +320,21 @@ void MainWindow::addMarkCommands() {
                    });
 
     const QString edit = tr("Edit");
-    m_commands.add(u"edit.copyName"_s, edit, tr("Copy the Name"), Icon::Text, u"Ctrl+Return"_s,
+    m_commands.add(u"edit.copyName"_s, edit, tr("Copy Name"), Icon::Text, u"Ctrl+Return"_s, [this] {
+        QStringList names;
+        for (const QByteArray &path : list()->chosenPaths())
+            names << readable(nameOf(path));
+        copyText(names.join(u'\n'));
+    });
+    m_commands.add(u"edit.copyPath"_s, edit, tr("Copy Path"), Icon::Link, u"Ctrl+Shift+Return"_s,
                    [this] {
-                       QStringList names;
-                       for (const QByteArray &path : list()->chosenPaths())
-                           names << readable(nameOf(path));
-                       copyText(names.join(u'\n'));
-                   });
-    m_commands.add(u"edit.copyPath"_s, edit, tr("Copy the Path"), Icon::Link,
-                   u"Ctrl+Shift+Return"_s, [this] {
                        QStringList paths;
                        for (const QByteArray &path : list()->chosenPaths())
                            paths << readable(path);
                        copyText(paths.isEmpty() ? readable(active()->folder()) : paths.join(u'\n'));
                    });
-    m_commands.add(u"edit.copyFolderPath"_s, edit, tr("Copy the Path of the Folder"), Icon::Folder,
-                   {}, [this] { copyText(readable(active()->folder())); });
+    m_commands.add(u"edit.copyFolderPath"_s, edit, tr("Copy Folder Path"), Icon::Folder, {},
+                   [this] { copyText(readable(active()->folder())); });
 }
 
 void MainWindow::addViewCommands() {
@@ -386,7 +384,7 @@ void MainWindow::addViewCommands() {
                    [this] { activate(0); });
     m_commands.add(u"pane.right"_s, panes, tr("Right Pane"), Icon::ArrowRight, u"Alt+2 Alt+F2"_s,
                    [this] { activate(1); });
-    m_commands.add(u"pane.swap"_s, panes, tr("Swap the Panes"), Icon::Swap, u"Ctrl+U"_s, [this] {
+    m_commands.add(u"pane.swap"_s, panes, tr("Swap Panes"), Icon::Swap, u"Ctrl+U"_s, [this] {
         std::swap(m_panes[0], m_panes[1]);
         // Their connections know the panes by number.
         for (Pane *pane : m_panes) {
@@ -403,26 +401,26 @@ void MainWindow::addViewCommands() {
         .add(u"view.onePane"_s, panes, tr("One Pane"), Icon::OnePane, u"Ctrl+Shift+1"_s,
              [this] { setOnePane(!m_onePane); })
         .on = [this] { return m_onePane; };
-    m_commands.add(u"pane.equal"_s, panes, tr("Panes of the Same Width"), Icon::TwoPanes, {},
+    m_commands.add(u"pane.equal"_s, panes, tr("Equal Pane Widths"), Icon::TwoPanes, {},
                    [this] { setSplit(0.5); });
 
-    m_commands.add(u"view.larger"_s, view, tr("Larger"), Icon::Plus, u"Ctrl++"_s,
+    m_commands.add(u"view.larger"_s, view, tr("Zoom In"), Icon::Plus, u"Ctrl++"_s,
                    [this] { setZoom(Theme::the().zoom() + 10); });
-    m_commands.add(u"view.smaller"_s, view, tr("Smaller"), Icon::Minus, u"Ctrl+-"_s,
+    m_commands.add(u"view.smaller"_s, view, tr("Zoom Out"), Icon::Minus, u"Ctrl+-"_s,
                    [this] { setZoom(Theme::the().zoom() - 10); });
-    m_commands.add(u"view.usualSize"_s, view, tr("Usual Size"), Icon::Search, u"Ctrl+0"_s,
+    m_commands.add(u"view.usualSize"_s, view, tr("Actual Size"), Icon::Search, u"Ctrl+0"_s,
                    [this] { setZoom(100); });
     m_commands
         .add(u"view.fullScreen"_s, view, tr("Full Screen"), Icon::Desktop, u"F11"_s,
              [this] { isFullScreen() ? showNormal() : showFullScreen(); })
         .on = [this] { return isFullScreen(); };
 
-    const QString app = tr("Program");
-    m_commands.add(u"app.palette"_s, app, tr("All Commands …"), Icon::Command, u"Ctrl+Shift+P"_s,
+    const QString app = tr("Application");
+    m_commands.add(u"app.palette"_s, app, tr("All Commands…"), Icon::Command, u"Ctrl+Shift+P"_s,
                    [this] { showPalette(); });
-    m_commands.add(u"app.settings"_s, app, tr("Settings …"), Icon::Sliders, u"Ctrl+,"_s,
+    m_commands.add(u"app.settings"_s, app, tr("Settings…"), Icon::Sliders, u"Ctrl+,"_s,
                    [this] { showSettings(SettingsWindow::Page::Looks); });
-    m_commands.add(u"app.keys"_s, app, tr("Keys …"), Icon::Command, u"F1"_s,
+    m_commands.add(u"app.keys"_s, app, tr("Keyboard Shortcuts…"), Icon::Command, u"F1"_s,
                    [this] { showSettings(SettingsWindow::Page::Keys); });
     m_commands.add(u"app.menu"_s, app, tr("Menu"), Icon::Menu, u"F10"_s, [this] { showAppMenu(); });
     m_commands.add(u"app.quit"_s, app, tr("Quit"), Icon::X, u"Ctrl+Q"_s, [this] { close(); });
@@ -535,7 +533,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 
 void MainWindow::openFile(const QByteArray &path) {
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(readable(path)))) {
-        showProblem(this, tr("No program opens this file"), readable(nameOf(path)));
+        showProblem(this, tr("No application can open this file"), readable(nameOf(path)));
     }
 }
 
@@ -565,8 +563,8 @@ void MainWindow::editFile(const QByteArray &path) {
     }
     const QString program = command.takeFirst();
     if (!QProcess::startDetached(program, command << readable(path), readable(parentOf(path))))
-        showProblem(this, tr("The editor did not start"),
-                    tr("%1 was not found. The editor is set in the settings.").arg(program));
+        showProblem(this, tr("The editor could not be started"),
+                    tr("%1 was not found. You can choose an editor in Settings.").arg(program));
 }
 
 void MainWindow::copyText(const QString &text) {
@@ -812,16 +810,14 @@ void MainWindow::showColumnMenu(const QPoint &at) {
 
 void MainWindow::showPathMenu(const QByteArray &path, const QPoint &at) {
     auto *menu = new Menu(this, readable(path.size() <= 1 ? path : nameOf(path)));
-    menu->addEntry(tr("Copy the Path"), Icon::Link, [this, path] { copyText(readable(path)); });
+    menu->addEntry(tr("Copy Path"), Icon::Link, [this, path] { copyText(readable(path)); });
     if (path.startsWith(homeFolder()))
-        menu->addEntry(tr("Copy the Path from Home"), Icon::Home,
+        menu->addEntry(tr("Copy Path from Home"), Icon::Home,
                        [this, path] { copyText(readableShort(path)); });
-    menu->addEntry(tr("Copy the Name"), Icon::Text,
-                   [this, path] { copyText(readable(nameOf(path))); });
+    menu->addEntry(tr("Copy Name"), Icon::Text, [this, path] { copyText(readable(nameOf(path))); });
     menu->addSeparator();
     menu->addEntry(tr("Open in a New Tab"), Icon::Plus, [this, path] { active()->newTab(path); });
-    menu->addEntry(tr("Open in the Other Pane"), Icon::TwoPanes,
-                   [this, path] { other()->open(path); });
+    menu->addEntry(tr("Open in Other Pane"), Icon::TwoPanes, [this, path] { other()->open(path); });
     menu->addEntry(tr("Add to Places"), Icon::Star, [this, path] { m_places->addFavorite(path); });
     menu->addSeparator();
     menu->addCommand(m_commands.find(u"go.path"_s));
@@ -832,11 +828,11 @@ void MainWindow::showTabMenu(int index, const QPoint &at) {
     Pane *pane = active();
     const QByteArray folder = pane->tabFolder(index);
     auto *menu = new Menu(this, readable(folder.size() <= 1 ? folder : nameOf(folder)));
-    menu->addEntry(tr("Copy the Path"), Icon::Link, [this, folder] { copyText(readable(folder)); });
+    menu->addEntry(tr("Copy Path"), Icon::Link, [this, folder] { copyText(readable(folder)); });
     menu->addEntry(tr("Duplicate Tab"), Icon::Copy, [pane, folder] { pane->newTab(folder); });
-    menu->addEntry(tr("Open in the Other Pane"), Icon::TwoPanes,
+    menu->addEntry(tr("Open in Other Pane"), Icon::TwoPanes,
                    [this, folder] { other()->newTab(folder); });
-    menu->addEntry(tr("Move to the Other Pane"), Icon::Move, [this, pane, folder, index] {
+    menu->addEntry(tr("Move to Other Pane"), Icon::Move, [this, pane, folder, index] {
         other()->newTab(folder);
         pane->closeTab(index);
     });
@@ -860,9 +856,9 @@ void MainWindow::showPlaceMenu(const QByteArray &folder, int favorite, const QPo
     menu->addEntry(tr("Open"), Icon::FolderOpen, [this, folder] { active()->open(folder); });
     menu->addEntry(tr("Open in a New Tab"), Icon::Plus,
                    [this, folder] { active()->newTab(folder); });
-    menu->addEntry(tr("Open in the Other Pane"), Icon::TwoPanes,
+    menu->addEntry(tr("Open in Other Pane"), Icon::TwoPanes,
                    [this, folder] { other()->open(folder); });
-    menu->addEntry(tr("Copy the Path"), Icon::Link, [this, folder] { copyText(readable(folder)); });
+    menu->addEntry(tr("Copy Path"), Icon::Link, [this, folder] { copyText(readable(folder)); });
     menu->addSeparator();
     auto &favorites = m_store.settings.favorites;
     if (favorite < 0) {
@@ -873,10 +869,10 @@ void MainWindow::showPlaceMenu(const QByteArray &folder, int favorite, const QPo
             m_store.save();
             m_places->rebuild();
         };
-        menu->addEntry(tr("Name in Places …"), Icon::Pencil, [this, favorite, folder, changed] {
+        menu->addEntry(tr("Rename in Places…"), Icon::Pencil, [this, favorite, folder, changed] {
             const QString now = m_store.settings.favorites.at(favorite).name;
             askForText(
-                this, tr("Name in Places"), {}, now.isEmpty() ? readable(nameOf(folder)) : now,
+                this, tr("Rename in Places"), {}, now.isEmpty() ? readable(nameOf(folder)) : now,
                 tr("Save"), {},
                 [this, favorite, changed](const QString &name) {
                     m_store.settings.favorites[favorite].name = name.trimmed();
@@ -946,7 +942,7 @@ void MainWindow::showSettings(SettingsWindow::Page page) {
 }
 
 void MainWindow::showPalette() {
-    auto *palette = new Palette(this, tr("What do you want to do?"), [this](const QString &text) {
+    auto *palette = new Palette(this, tr("Type a command"), [this](const QString &text) {
         QList<std::pair<int, Found>> scored;
         for (const Command *command : m_commands.all()) {
             if (!command->isPossible() || command->id == "app.palette"_L1)
@@ -971,7 +967,7 @@ void MainWindow::showPalette() {
 
 void MainWindow::showGoTo() {
     auto *palette = new Palette(
-        this, tr("Two or three letters of a folder, or a path"), [this](const QString &text) {
+        this, tr("Type a few letters of a folder, or a path"), [this](const QString &text) {
             QList<Found> found;
             QSet<QByteArray> known;
             const auto add = [&](const QByteArray &folder, Icon icon) {

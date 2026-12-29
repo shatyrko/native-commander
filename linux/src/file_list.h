@@ -97,6 +97,8 @@ public:
 
     /// Those that have a row by now are drawn there.
     void setExpected(const QList<ExpectedFile> &files);
+    /// Files on their way that have no row of their own in the folder yet.
+    qsizetype expectedCount() const { return m_expected.size(); }
     /// Files that were cut, by full path: drawn pale until they are pasted.
     void setCut(const QSet<QByteArray> &paths);
 
@@ -120,6 +122,7 @@ signals:
     void folderOpenWanted(uint32_t id);
     void cursorChanged();
     void marksChanged();
+    void expectedChanged();
     void sortChanged();
     void menuWanted(const QPoint &globalPosition, bool onEntry);
     void headerMenuWanted(const QPoint &globalPosition);

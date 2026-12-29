@@ -281,10 +281,13 @@ void FileList::setExpected(const QList<ExpectedFile> &files) {
     }
     if (expected.isEmpty() && growing.isEmpty() && m_expected.isEmpty() && m_growing.isEmpty())
         return;
+    const bool other = expected.size() != m_expected.size();
     m_expected = std::move(expected);
     m_growing = std::move(growing);
     updateScrollBar();
     viewport()->update();
+    if (other)
+        emit expectedChanged();
 }
 
 void FileList::setCut(const QSet<QByteArray> &paths) {
@@ -1235,7 +1238,7 @@ void FileList::finishRename(bool accept, int go, bool leaving) {
             problem = tr("This name is too long");
         else if (const QByteArray folder = parentOf('/' + m_listing->path(*m_cursor)).sliced(1);
                  m_listing->find(folder.isEmpty() ? wanted : folder + '/' + wanted))
-            problem = tr("There is already something with this name");
+            problem = tr("This name is already taken");
         if (!problem.isEmpty() && leaving) {
             finishRename(false);
             return;
