@@ -346,17 +346,17 @@ impl Tree {
 
     /// The entry with this path inside of the folder of the pane.
     pub fn find(&self, path: &Path) -> Option<u32> {
-        let mut index = 0;
-        let mut found = None;
-        for name in path.iter() {
-            if let Some(id) = found {
-                let (branch, local) = self.find_branch(id)?;
-                index = *self.branches[branch].opened.get(&local)?;
-            }
-            let branch = &self.branches[index];
-            found = Some(branch.base + branch.listing.find(name)?);
+        // What a search has found is one entry with a path of several names.
+        let first = &self.branches[0].listing;
+        let (mut found, start) = (path.ancestors())
+            .filter(|start| !start.as_os_str().is_empty())
+            .find_map(|start| Some((first.find(start.as_os_str())?, start)))?;
+        for name in path.strip_prefix(start).ok()?.iter() {
+            let (branch, local) = self.find_branch(found)?;
+            let branch = &self.branches[*self.branches[branch].opened.get(&local)?];
+            found = branch.base + branch.listing.find(name)?;
         }
-        found
+        Some(found)
     }
 
     /// The first row at or after `from` whose name starts with `text`, going round at the end.
@@ -523,6 +523,20 @@ impl Tree {
         };
         let mut chosen: Vec<u32> = marked.iter().copied().collect();
         chosen.retain(|&id| !inside_marked(id));
+        // A search can find a folder and also what lies in it.
+        let is_found = |id: &u32| {
+            (self.describe(*id)).is_some_and(|row| !row.entry.display_place().is_empty())
+        };
+        if chosen.iter().any(is_found) {
+            let paths: HashSet<PathBuf> = chosen.iter().map(|&id| self.path(id)).collect();
+            chosen.retain(|&id| {
+                let path = self.path(id);
+                !path
+                    .ancestors()
+                    .skip(1)
+                    .any(|folder| paths.contains(folder))
+            });
+        }
         chosen.sort_unstable();
         chosen
     }
@@ -561,6 +575,7 @@ impl Tree {
             return;
         }
         // Looking for each of 100,000 names in 100,000 entries would take minutes.
+        let whole: HashSet<&OsStr> = paths.iter().map(|path| path.as_os_str()).collect();
         let parts: HashSet<(Option<OsString>, &OsStr)> = paths
             .iter()
             .filter_map(|path| {
@@ -579,7 +594,10 @@ impl Tree {
             let branch = &mut self.branches[index];
             for (local, mark) in branch.marked.iter_mut().enumerate() {
                 if let Some(entry) = branch.listing.entry(as_id(local)) {
-                    *mark |= parts.contains(&(folder.clone(), entry.name()));
+                    *mark |= match &folder {
+                        None => whole.contains(entry.name()),
+                        Some(_) => parts.contains(&(folder.clone(), entry.name())),
+                    };
                 }
             }
         }

@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+grep-matcher = "0.1.9"
+grep-regex = "0.1.14"
+grep-searcher = "0.1.17"
+ignore = "0.4.30"
 # Only for sync_file_range, the local time and two questions to macOS, which rustix does not have.
 libc = "0.2.170"
 rustix = { version = "1.0", features = ["fs", "process"] }

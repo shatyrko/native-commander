@@ -15,13 +15,15 @@ mod pattern;
 mod read;
 #[cfg(target_os = "macos")]
 mod read_bulk;
+mod search;
 mod tree;
 mod visits;
 
-pub use entry::{Entry, Kind, Target, Timestamp};
+pub use entry::{Entry, Kind, LineFound, Target, Timestamp};
 pub use listing::Listing;
 pub use order::{Direction, SortKey};
 pub use pattern::Pattern;
 pub use read::{ReadOptions, default_threads};
+pub use search::{Kinds, Progress, Query, Search};
 pub use tree::{Marks, Tree, TreeRow};
 pub use visits::Visits;

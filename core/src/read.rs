@@ -90,7 +90,6 @@ fn describe_all(folder: &Path, items: &[DirEntry]) -> Vec<Entry> {
 }
 
 /// Asks the system about one file. `kind` is what is known already, for a file that may not be looked at.
-#[cfg(target_os = "macos")]
 pub fn describe(folder: &Path, name: OsString, kind: impl FnOnce() -> Kind) -> Option<Entry> {
     let metadata = fs::symlink_metadata(folder.join(&name));
     describe_with(folder, name, metadata, kind)
@@ -134,7 +133,7 @@ pub fn target_of(link: &Path) -> Target {
     }
 }
 
-fn kind_of(file_type: FileType) -> Kind {
+pub fn kind_of(file_type: FileType) -> Kind {
     if file_type.is_dir() {
         Kind::Folder
     } else if file_type.is_file() {

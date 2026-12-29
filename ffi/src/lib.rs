@@ -5,6 +5,7 @@ mod error;
 mod guard;
 mod marks;
 mod ops;
+mod search;
 mod types;
 mod visits;
 
@@ -21,6 +22,7 @@ pub use error::{NcError, NcErrorCode};
 use guard::guarded;
 pub use marks::*;
 pub use ops::*;
+pub use search::*;
 pub use types::{NcMarks, NcRow};
 pub use visits::*;
 

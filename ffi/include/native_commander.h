@@ -252,6 +252,96 @@ size_t nc_listing_chosen(const NcListing *listing, uint32_t *out, size_t capacit
 /* Stores the size of a folder, which the library does not know by itself. */
 void nc_listing_set_size(NcListing *listing, uint32_t id, uint64_t size);
 
+/* ---- Looking for files ---- */
+
+/*
+ * Looks for files in a folder and everything below it, on threads of its own. What it finds becomes a
+ * listing, in which the name of an entry (NcRow.name) is its path below the folder that was searched.
+ * All functions for a search may be called from any thread, also while it runs.
+ */
+typedef struct NcSearch NcSearch;
+
+typedef enum NcKinds {
+    NC_KINDS_ALL = 0,
+    NC_KINDS_FILES = 1,  /* everything except folders */
+    NC_KINDS_FOLDERS = 2
+} NcKinds;
+
+/* What to look for. All texts are UTF-8. Full of zeros it finds everything except hidden files. */
+typedef struct NcQuery {
+    /* Words that all have to be in the path, one of them in the name; or a pattern like that of
+       nc_listing_mark_pattern; or a regular expression for the whole path. */
+    const uint8_t *name;
+    size_t name_length;
+    const uint8_t *contents;   /* text in the file; with it only files are found */
+    size_t contents_length;
+    const uint8_t *extensions; /* such as "pdf, tar.gz" */
+    size_t extensions_length;
+    uint64_t min_size;         /* bytes; 0 means no limit, here and in the next three */
+    uint64_t max_size;
+    int64_t changed_after;     /* seconds since 1970-01-01 UTC */
+    int64_t changed_before;
+    uint8_t kinds;             /* NcKinds */
+    bool regex;                /* name and contents are regular expressions */
+    bool case_sensitive;
+    bool only_here;            /* do not look into the folders below */
+    bool hidden;               /* also hidden files */
+    bool skip_ignored;         /* leave out what git is told to ignore */
+} NcQuery;
+
+typedef struct NcSearchProgress {
+    uint64_t looked_at;  /* entries of any kind */
+    uint64_t found;
+    uint64_t unreadable; /* folders and files that could not be read */
+    uint64_t version;    /* grows whenever nc_search_listing would give another listing */
+    bool running;
+    bool cut_off;        /* there was more than is kept */
+} NcSearchProgress;
+
+/* Where an entry was found. The texts are UTF-8 and live until the listing changes. */
+typedef struct NcFound {
+    const uint8_t *place; /* its folder, seen from the one that was searched; empty for that one */
+    size_t place_length;
+    const uint8_t *line;  /* the first line that fits, or NULL if nobody looked for contents */
+    size_t line_length;
+    uint64_t line_number; /* the first line of a file has the number 1 */
+    uint64_t line_count;  /* how many lines fit; counting ends at 1000 */
+} NcFound;
+
+/*
+ * Starts to look and returns at once. Returns NULL, with a sentence for the person in error, if a
+ * regular expression is wrong. Free it with nc_search_free.
+ */
+NcSearch *nc_search_start(const uint8_t *folder, size_t folder_length, const NcQuery *query,
+                          NcError *error);
+
+/* Ends the search too. Listings that came from it live on. */
+void nc_search_free(NcSearch *search);
+
+/* Ends the search. What was found stays. */
+void nc_search_stop(const NcSearch *search);
+
+NcSearchProgress nc_search_progress(const NcSearch *search);
+
+/*
+ * Everything that was found until now, as a new listing that the caller frees. With many files this
+ * takes a moment, so call it on a background thread.
+ */
+NcListing *nc_search_listing(const NcSearch *search);
+
+/*
+ * After something was done with files: what is gone leaves the search, and what an undo has brought
+ * back returns. It reads the disk, so call it on a background thread.
+ */
+void nc_search_look_again(const NcSearch *search);
+
+/* Something that was found has another name now. Both are paths below the folder of the search. */
+void nc_search_renamed(const NcSearch *search, const uint8_t *old_path, size_t old_length,
+                       const uint8_t *new_path, size_t new_length);
+
+/* Tells where the entry of a listing was found; false, with an empty NcFound, without such an entry. */
+bool nc_listing_found(const NcListing *listing, uint32_t id, NcFound *out);
+
 /* ---- The folders a person goes to ---- */
 
 /* Remembers visited folders, so that a few letters are enough to find one again. One thread only. */

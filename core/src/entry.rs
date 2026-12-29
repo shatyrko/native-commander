@@ -40,9 +40,21 @@ pub struct Timestamp {
     pub nanos: u32,
 }
 
-/// One row of a folder.
+/// The first line of a file in which a search has found something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineFound {
+    /// The first line has the number 1.
+    pub number: u64,
+    /// The line, or the part of it around the match.
+    pub text: Box<str>,
+    /// How many lines fit. Counting ends at some number.
+    pub count: u64,
+}
+
+/// One row of a folder, or something that a search has found below it.
 #[derive(Clone, Debug)]
 pub struct Entry {
+    /// For something that was found below the folder, the path from there.
     name: OsString,
     /// Set only when the name is not valid UTF-8, which is rare, so that other names are stored once.
     readable_name: Option<Box<str>>,
@@ -56,6 +68,8 @@ pub struct Entry {
     pub size: Option<u64>,
     /// Last change of the contents; `None` when it could not be read.
     pub modified: Option<Timestamp>,
+    /// Where a search has found a text in it.
+    pub line: Option<Box<LineFound>>,
 }
 
 impl Entry {
@@ -65,7 +79,12 @@ impl Entry {
             Cow::Borrowed(_) => None,
             Cow::Owned(lossy) => Some(lossy.into_boxed_str()),
         };
-        let hidden = name.as_encoded_bytes().first() == Some(&b'.');
+        let bytes = name.as_encoded_bytes();
+        let start = bytes
+            .iter()
+            .rposition(|&byte| byte == b'/')
+            .map_or(0, |slash| slash + 1);
+        let hidden = bytes.get(start) == Some(&b'.');
         Self {
             name,
             readable_name,
@@ -74,6 +93,18 @@ impl Entry {
             hidden,
             size: None,
             modified: None,
+            line: None,
+        }
+    }
+
+    /// The same file under another name.
+    pub fn renamed(&self, name: OsString) -> Self {
+        Self {
+            target: self.target,
+            size: self.size,
+            modified: self.modified,
+            line: self.line.clone(),
+            ..Self::new(name, self.kind)
         }
     }
 
@@ -84,6 +115,18 @@ impl Entry {
 
     /// The name for people: bytes that are not UTF-8 are replaced by `U+FFFD`.
     pub fn display_name(&self) -> &str {
+        let path = self.display_path();
+        &path[path.rfind('/').map_or(0, |slash| slash + 1)..]
+    }
+
+    /// The folder in which it was found, seen from the folder that was searched. Empty for everything
+    /// that lies in the folder itself.
+    pub fn display_place(&self) -> &str {
+        let path = self.display_path();
+        &path[..path.rfind('/').unwrap_or(0)]
+    }
+
+    fn display_path(&self) -> &str {
         match &self.readable_name {
             Some(lossy) => lossy,
             None => self.name.to_str().unwrap_or_default(),
