@@ -273,3 +273,36 @@ fn null_is_harmless_for_folders_and_marks() {
         nc_listing_free(listing);
     }
 }
+
+#[test]
+fn visited_folders_are_found_again() {
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("visits");
+    let file = file.as_os_str().as_encoded_bytes();
+    // SAFETY: all texts are readable, and the visits are freed once.
+    unsafe {
+        let visits = nc_visits_open(file.as_ptr(), file.len());
+        nc_visits_add(visits, b"/a/work".as_ptr(), 7, 100);
+        nc_visits_add(visits, b"/a/music".as_ptr(), 8, 100);
+        let found = nc_visits_search(visits, b"wo".as_ptr(), 2, 100, 9);
+        assert_eq!(
+            slice::from_raw_parts(found.data, found.length),
+            b"/a/work\0"
+        );
+        nc_bytes_free(found);
+        assert!(nc_visits_save(visits));
+        nc_visits_forget(visits, b"/a/work".as_ptr(), 7);
+        assert!(
+            nc_visits_search(visits, b"wo".as_ptr(), 2, 100, 9)
+                .data
+                .is_null()
+        );
+        nc_visits_free(visits);
+
+        nc_visits_add(null_mut(), null(), 0, 0);
+        nc_visits_forget(null_mut(), null(), 0);
+        assert!(nc_visits_search(null(), null(), 0, 0, 0).data.is_null());
+        assert!(!nc_visits_save(null()));
+        nc_visits_free(null_mut());
+    }
+}

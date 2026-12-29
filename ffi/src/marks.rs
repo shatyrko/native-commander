@@ -21,7 +21,7 @@ pub struct NcBytes {
 }
 
 impl NcBytes {
-    fn new(bytes: Vec<u8>) -> Self {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
         if bytes.is_empty() {
             return Self::empty();
         }
@@ -32,7 +32,7 @@ impl NcBytes {
         }
     }
 
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             data: ptr::null_mut(),
             length: 0,

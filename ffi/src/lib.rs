@@ -5,6 +5,7 @@ mod error;
 mod guard;
 mod marks;
 mod types;
+mod visits;
 
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
@@ -19,6 +20,7 @@ pub use error::{NcError, NcErrorCode};
 use guard::guarded;
 pub use marks::*;
 pub use types::{NcMarks, NcRow};
+pub use visits::*;
 
 /// What a pane shows: a folder and the folders opened in it. C code sees only a pointer to it.
 #[derive(Debug)]

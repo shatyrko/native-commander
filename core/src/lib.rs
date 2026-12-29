@@ -11,6 +11,7 @@ mod order;
 mod pattern;
 mod read;
 mod tree;
+mod visits;
 
 pub use entry::{Entry, Kind, Target, Timestamp};
 pub use listing::Listing;
@@ -18,3 +19,4 @@ pub use order::{Direction, SortKey};
 pub use pattern::Pattern;
 pub use read::{ReadOptions, default_threads};
 pub use tree::{Marks, Tree, TreeRow};
+pub use visits::Visits;

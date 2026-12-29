@@ -252,6 +252,26 @@ size_t nc_listing_chosen(const NcListing *listing, uint32_t *out, size_t capacit
 /* Stores the size of a folder, which the library does not know by itself. */
 void nc_listing_set_size(NcListing *listing, uint32_t id, uint64_t size);
 
+/* ---- The folders a person goes to ---- */
+
+/* Remembers visited folders, so that a few letters are enough to find one again. One thread only. */
+typedef struct NcVisits NcVisits;
+
+/* Reads them from a file; a missing file is an empty beginning. Free with nc_visits_free. */
+NcVisits *nc_visits_open(const uint8_t *file, size_t file_length);
+void nc_visits_free(NcVisits *visits);
+
+/* now is in seconds since 1970. */
+void nc_visits_add(NcVisits *visits, const uint8_t *folder, size_t folder_length, uint64_t now);
+void nc_visits_forget(NcVisits *visits, const uint8_t *folder, size_t folder_length);
+
+/* The best folders for a text, the best one first, with a zero byte after each path. */
+NcBytes nc_visits_search(const NcVisits *visits, const uint8_t *text, size_t text_length, uint64_t now,
+                         size_t most);
+
+/* Writes the file. The old one stays until the new one is complete. */
+bool nc_visits_save(const NcVisits *visits);
+
 /*
  * The library is built from ffi/src/lib.rs, which checks the same numbers. A change on one side only
  * does not compile.
