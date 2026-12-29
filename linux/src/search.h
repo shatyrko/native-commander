@@ -27,6 +27,9 @@ struct SearchQuery {
     bool operator==(const SearchQuery &) const = default;
     /// Whether there is nothing to look for yet.
     bool isEmpty() const;
+    /// Every file, and nothing else is asked for: the folder and all below it as one list.
+    static SearchQuery flat(bool hidden);
+    bool isFlat() const { return *this == flat(hidden); }
 };
 
 /// A search in a folder and everything below it. It runs on threads of the core; this object says

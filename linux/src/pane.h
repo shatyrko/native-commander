@@ -56,6 +56,9 @@ public:
 
     /// Opens the search bar, or goes back into it. `name` is put into the field for the name.
     void startSearch(bool contents, const QString &name = {});
+    /// All files in the folder and below it as one list, or back to the folder.
+    void toggleFlat();
+    bool isFlat() const { return tab().search && tab().search->query().isFlat(); }
     /// Back to the folder in which the search was started.
     void closeSearch();
     /// Whether the search bar is open; it may still be empty.
@@ -154,6 +157,7 @@ private:
     void searchIn(const QByteArray &folder);
     void runSearch();
     void presentFound(const std::shared_ptr<Listing> &listing);
+    void openSearch(const SearchQuery &query);
     static QString titleOf(const Tab &tab);
     void leaveTab();
     void enterTab(int index);

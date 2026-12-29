@@ -588,20 +588,32 @@ void Pane::arrive(const QByteArray &cursor, int scroll) {
 // ---- Searching ----
 
 void Pane::startSearch(bool contents, const QString &name) {
-    Tab &now = tab();
-    if (!now.searching) {
-        now.searching = true;
-        now.searchedFrom = now.folder;
-        now.query = SearchQuery();
-        now.query.name = name;
-        now.query.hidden = m_list->isHiddenShown();
-        m_searchBar->setQuery(now.query);
-        m_searchBar->show();
-        place();
-        if (!name.isEmpty())
-            runSearch();
+    if (!tab().searching) {
+        SearchQuery query;
+        query.name = name;
+        query.hidden = m_list->isHiddenShown();
+        openSearch(query);
     }
     m_searchBar->takeKeys(contents);
+}
+
+void Pane::openSearch(const SearchQuery &query) {
+    Tab &now = tab();
+    if (!now.searching)
+        now.searchedFrom = now.folder;
+    now.searching = true;
+    now.query = query;
+    m_searchBar->setQuery(query);
+    m_searchBar->show();
+    place();
+    runSearch();
+}
+
+void Pane::toggleFlat() {
+    if (isFlat())
+        closeSearch();
+    else if (archive().isEmpty())
+        openSearch(SearchQuery::flat(m_list->isHiddenShown()));
 }
 
 void Pane::closeSearch() {
@@ -610,7 +622,10 @@ void Pane::closeSearch() {
         return;
     now.searching = false;
     if (now.search || now.folder != now.searchedFrom) {
-        load(QByteArray(now.searchedFrom), {});
+        // The cursor goes to the folder in which the file was found.
+        const bool same = now.folder == now.searchedFrom;
+        const QByteArray found = same ? m_list->cursorPath() : QByteArray();
+        load(QByteArray(now.searchedFrom), found.split('/').constFirst());
     } else {
         m_typing.stop();
         m_searchBar->hide();
@@ -721,6 +736,8 @@ QString Pane::titleOf(const Tab &tab) {
     if (!tab.search)
         return tabTitle(tab.folder);
     const SearchQuery &query = tab.search->query();
+    if (query.isFlat())
+        return tr("All in %1").arg(tabTitle(tab.folder));
     const QString name = query.name.trimmed();
     return tr("Search: %1")
         .arg(!name.isEmpty()             ? name

@@ -437,6 +437,11 @@ void MainWindow::addViewCommands() {
     addView(u"view.grid"_s, tr("Grid"), Icon::Grid, u"Ctrl+F1"_s, FileList::View::Grid);
     addView(u"view.list"_s, tr("List"), Icon::List, u"Ctrl+F2"_s, FileList::View::List);
     addView(u"view.columns"_s, tr("Columns"), Icon::Columns, u"Ctrl+F8"_s, FileList::View::Columns);
+    m_commands
+        .add(u"view.flat"_s, view, tr("Flat View: Files of All Folders"), Icon::Sheet,
+             u"Ctrl+Alt+F"_s, [this] { active()->toggleFlat(); })
+        .on = [this] { return active()->isFlat(); };
+    m_commands.find(u"view.flat"_s)->possible = [this] { return active()->archive().isEmpty(); };
     const auto addPictureSize = [&](const QString &id, const QString &title, Icon icon,
                                     const QString &keys, int step) {
         m_commands

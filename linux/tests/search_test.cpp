@@ -67,6 +67,36 @@ private slots:
         QTRY_COMPARE(names(), (QStringList{u"docs"_s, u"src"_s, u"readme.md"_s}));
     }
 
+    void flatViewShowsTheFilesOfAllFolders() {
+        run("view.flat");
+        expectFound({u"src/ui/boat.png"_s, u"docs/boat.txt"_s, u"src/main.rs"_s, u"readme.md"_s});
+        QVERIFY(list()->hasFocus());
+        QVERIFY(m_window->commands().find(u"view.flat"_s)->on());
+        // It can be narrowed down like a search, and sorted like a folder.
+        list()->sortBy(Column::Size, Qt::DescendingOrder);
+        QCOMPARE(found().constFirst(), u"src/main.rs"_s);
+        list()->setCursorPath("docs/boat.txt");
+        run("go.search");
+        QVERIFY(pane()->searchBar()->hasKeys());
+        type(u"boat"_s);
+        QTRY_COMPARE(found().size(), 2);
+        QVERIFY(!pane()->isFlat());
+        // Again, and back to where the file lies.
+        run("view.flat");
+        QTRY_COMPARE(found().size(), 4);
+        list()->setFocus();
+        list()->setCursorPath("docs/boat.txt");
+        run("view.flat");
+        QTRY_VERIFY(!pane()->showsFound() && !pane()->isReading());
+        QCOMPARE(current(), u"docs"_s);
+        run("view.flat");
+        QTRY_VERIFY(pane()->showsFound() && found().size() == 4);
+        list()->setCursorPath("readme.md");
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!pane()->showsFound() && !pane()->isReading());
+        QCOMPARE(current(), u"readme.md"_s);
+    }
+
     void emptyFieldShowsTheFolder() {
         search();
         type(u"b"_s);

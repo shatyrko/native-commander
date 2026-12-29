@@ -62,6 +62,13 @@ bool SearchQuery::isEmpty() const {
            kinds == Kinds::All && changed == Changed::AnyTime && size == Size::Any;
 }
 
+SearchQuery SearchQuery::flat(bool hidden) {
+    SearchQuery query;
+    query.kinds = Kinds::Files;
+    query.hidden = hidden;
+    return query;
+}
+
 std::shared_ptr<Search> Search::start(const QByteArray &folder, const SearchQuery &query,
                                       QString *problem) {
     const QByteArray name = query.name.toUtf8();
