@@ -94,7 +94,7 @@ Copies &copies() {
 
 Archives::Taken takeInto(const QByteArray &path, const QByteArray &folder, quint64 largest,
                          const Archives::GoOn &goOn) {
-    const auto ask = [](void *context) {
+    bool (*const ask)(void *) = [](void *context) {
         return static_cast<const std::atomic<bool> *>(context)->load(std::memory_order_relaxed);
     };
     NcError error;
