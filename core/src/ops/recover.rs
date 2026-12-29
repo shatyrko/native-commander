@@ -16,19 +16,24 @@ use super::journal::{Fact, Record, Selected, boot};
 use super::names::{free_names, is_aside, is_unfinished_of};
 use super::sys::{self, Info, Item};
 use super::transfer::{Options, Ours, is_same};
-use super::trash::Place;
+use super::trash::{Place, describes};
 use super::tree::{names_in, split};
 use super::types::{JobKind, TransferKind};
 
 /// Looks at many paths, usually in the same few folders.
+///
+/// It goes through the facts from the newest to the oldest. A name may have been used several times, so
+/// each fact is compared with how things were before all newer ones.
 struct Look<'a> {
     worker: &'a Worker,
     last: Option<(PathBuf, Option<OwnedFd>, bool)>,
+    /// Names that newer facts have changed, with the number of what had them before. `None`: nothing.
+    before: HashMap<PathBuf, Option<u64>>,
 }
 
 impl Look<'_> {
     /// What has this name now, with whether files keep their numbers there.
-    fn at(&mut self, path: &Path) -> Option<(Info, bool)> {
+    fn on_disk(&mut self, path: &Path) -> Option<(Info, bool)> {
         let (folder, name) = split(path)?;
         if self.last.as_ref().is_none_or(|(known, ..)| known != folder) {
             let open = sys::open_folder(folder).ok();
@@ -44,7 +49,10 @@ impl Look<'_> {
     }
 
     fn is_file(&mut self, path: &Path, item: &Item) -> bool {
-        self.at(path)
+        if let Some(before) = self.before.get(path) {
+            return *before == Some(item.inode);
+        }
+        self.on_disk(path)
             .is_some_and(|(info, stable)| match (stable, info.is_folder()) {
                 // Size and date may have changed since, but it is the same file.
                 (true, _) => info.item.inode == item.inode,
@@ -53,9 +61,21 @@ impl Look<'_> {
             })
     }
 
-    fn is_folder(&mut self, path: &Path, inode: u64) -> bool {
-        self.at(path)
-            .is_some_and(|(info, stable)| info.is_folder() && (info.item.inode == inode || !stable))
+    /// The same if only the number is known.
+    fn has(&mut self, path: &Path, inode: u64) -> bool {
+        match self.before.get(path) {
+            Some(before) => *before == Some(inode),
+            None => self
+                .on_disk(path)
+                .is_some_and(|(info, stable)| info.item.inode == inode || !stable),
+        }
+    }
+
+    fn is_gone(&mut self, path: &Path) -> bool {
+        match self.before.get(path) {
+            Some(before) => before.is_none(),
+            None => self.on_disk(path).is_none(),
+        }
     }
 
     fn has_happened(&mut self, fact: &Fact) -> bool {
@@ -63,22 +83,48 @@ impl Look<'_> {
             Fact::Placed { path, item } | Fact::MadeFile { path, item } => self.is_file(path, item),
             Fact::Moved { to, item, .. } => self.is_file(to, item),
             Fact::Trashed { file, item, .. } => self.is_file(file, item),
-            Fact::MadeFolder { path, inode } => self.is_folder(path, *inode),
+            Fact::MadeFolder { path, inode } => {
+                let is_folder = |(info, _): (Info, bool)| info.is_folder();
+                self.has(path, *inode) && self.on_disk(path).is_none_or(is_folder)
+            }
+            Fact::Swapped {
+                a,
+                b,
+                inode_a,
+                inode_b,
+            } => self.has(a, *inode_a) && self.has(b, *inode_b),
+            Fact::SourceGone { from: path, .. }
+            | Fact::RemovedFolder { path, .. }
+            | Fact::RemovedFile { path, .. } => self.is_gone(path),
+        }
+    }
+
+    /// Goes back to the time before a fact.
+    fn go_before(&mut self, fact: &Fact) {
+        match fact {
+            Fact::Placed { path, .. }
+            | Fact::MadeFile { path, .. }
+            | Fact::MadeFolder { path, .. } => {
+                self.before.insert(path.clone(), None);
+            }
+            Fact::Moved { from, to, item } => {
+                self.before.insert(to.clone(), None);
+                self.before.insert(from.clone(), Some(item.inode));
+            }
             Fact::Swapped {
                 a,
                 b,
                 inode_a,
                 inode_b,
             } => {
-                let mut has = |path, inode| {
-                    self.at(path)
-                        .is_some_and(|(info, stable)| info.item.inode == inode || !stable)
-                };
-                has(a, *inode_a) && has(b, *inode_b)
+                self.before.insert(a.clone(), Some(*inode_b));
+                self.before.insert(b.clone(), Some(*inode_a));
             }
-            Fact::SourceGone { from: path, .. }
-            | Fact::RemovedFolder { path, .. }
-            | Fact::RemovedFile { path, .. } => self.at(path).is_none(),
+            // What had the name before does not matter for any older fact.
+            Fact::Trashed { .. }
+            | Fact::SourceGone { .. }
+            | Fact::RemovedFolder { .. }
+            | Fact::RemovedFile { .. } => {}
         }
     }
 }
@@ -88,6 +134,14 @@ impl Look<'_> {
 /// Afterwards every file has a proper name, no unfinished one is left, and the journal is right.
 pub fn settle(worker: &mut Worker, record: &mut Record) {
     check_facts(worker, record);
+    if record.unfinished_whole.is_none() {
+        find_new(worker, record);
+    }
+    if let Some((path, place)) = record.restoring.take() {
+        if std::fs::symlink_metadata(&place.file).is_err() {
+            remove_description(&path, &place);
+        }
+    }
     if let Some(first) = record.unfinished_whole.take() {
         // The first of these facts is the folder itself. If it is not true, the folder never got its
         // name, and everything in it is removed below.
@@ -114,11 +168,16 @@ pub fn settle(worker: &mut Worker, record: &mut Record) {
 
 fn check_facts(worker: &mut Worker, record: &mut Record) {
     let is_transfer = matches!(record.header.kind, JobKind::Copy | JobKind::Move);
-    for index in record.durable..record.facts.len() {
+    let mut wrong = Vec::new();
+    let mut look = Look {
+        worker,
+        last: None,
+        before: HashMap::new(),
+    };
+    for index in (record.durable..record.facts.len()).rev() {
         let Some(fact) = record.facts[index].clone() else {
             continue;
         };
-        let mut look = Look { worker, last: None };
         let mut is_true = look.has_happened(&fact);
         if let Fact::Trashed {
             from, file, info, ..
@@ -130,7 +189,7 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
             };
             if !is_true {
                 clean_trash(&mut look, record, from, &place);
-            } else if is_transfer && look.at(from).is_none() {
+            } else if is_transfer && look.on_disk(from).is_none() {
                 // It made room for something that then did not come.
                 let back = split(from).map(|(folder, name)| {
                     super::undo::restore(&place, &sys::open_folder(folder)?, name)
@@ -138,17 +197,53 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
                 is_true = !matches!(back, Some(Ok(())));
             }
         }
-        if !is_true {
+        if is_true {
+            look.go_before(&fact);
+        } else {
             record.facts[index] = None;
-            worker.void(index);
+            wrong.push(index);
         }
     }
+    for index in wrong {
+        worker.void(index);
+    }
+}
+
+/// Something new was announced, but its fact is missing. If it is there and empty, it is ours.
+fn find_new(worker: &mut Worker, record: &mut Record) {
+    let Some(path) = record.making.take() else {
+        return;
+    };
+    let found = split(&path).and_then(|(folder, name)| {
+        let folder = sys::open_folder(folder).ok()?;
+        let info = sys::info_at(&folder, name).ok()?;
+        let is_empty = if info.is_folder() {
+            let inside = sys::open_folder_at(&folder, name).and_then(|open| names_in(&open));
+            inside.is_ok_and(|names| names.is_empty())
+        } else {
+            info.item.size == 0
+        };
+        is_empty.then_some(info)
+    });
+    let fact = match found {
+        Some(info) if info.is_folder() => Fact::MadeFolder {
+            path,
+            inode: info.item.inode,
+        },
+        Some(info) => Fact::MadeFile {
+            path,
+            item: info.item,
+        },
+        None => return,
+    };
+    worker.fact(&fact);
+    record.facts.push(Some(fact));
 }
 
 /// Something did not get into the trash. Its description may be there already, and perhaps the new file
 /// that was to change places with it.
 fn clean_trash(look: &mut Look<'_>, record: &Record, from: &Path, place: &Place) {
-    if let Some((found, _)) = look.at(&place.file) {
+    if let Some((found, _)) = look.on_disk(&place.file) {
         let is_ours = record.facts.iter().flatten().any(|fact| match fact {
             Fact::Placed { path, item } => path == from && item.inode == found.item.inode,
             Fact::MadeFolder { path, inode } => path == from && *inode == found.item.inode,
@@ -163,7 +258,15 @@ fn clean_trash(look: &mut Look<'_>, record: &Record, from: &Path, place: &Place)
             return;
         }
     }
-    if let Some((folder, name)) = split(&place.info) {
+    remove_description(from, place);
+}
+
+/// Removes the description of something that is not in the trash, but only if it is about `path`.
+fn remove_description(path: &Path, place: &Place) {
+    let is_ours = path
+        .file_name()
+        .is_some_and(|name| describes(&place.info, name));
+    if let (Some((folder, name)), true) = (split(&place.info), is_ours) {
         let _ = sys::open_folder(folder).and_then(|folder| sys::remove_file(folder, name));
     }
 }

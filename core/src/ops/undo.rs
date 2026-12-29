@@ -113,11 +113,19 @@ pub fn undo(
     facts: Vec<Option<Fact>>,
     handled: Handled,
 ) -> std::result::Result<(), Halt> {
-    let facts: Vec<Fact> = facts
+    let (done, facts): (Vec<Fact>, Vec<Fact>) = facts
         .into_iter()
         .flatten()
-        .filter(|fact| !handled.covers(fact))
-        .collect();
+        .partition(|fact| handled.covers(fact));
+    // Folders that an earlier try has made again still wait for their details.
+    let folders = done.into_iter().filter_map(|fact| match fact {
+        Fact::RemovedFolder {
+            path,
+            mode,
+            modified,
+        } => Some((path, mode, modified)),
+        _ => None,
+    });
     let gone: HashMap<PathBuf, PathBuf> = facts
         .iter()
         .filter_map(|fact| match fact {
@@ -131,19 +139,12 @@ pub fn undo(
     let mut work = Work {
         worker,
         failed: Vec::new(),
-        folders: Vec::new(),
+        folders: folders.collect(),
         ours: handled.ours,
     };
-    let made_room = work.make_room(&facts, &gone)?;
-    work.make_folders_again(&facts)?;
-    work.move_back(&facts)?;
-    work.bring_back_from_other_disks(&facts, &gone)?;
-    let in_trash = work.trash_copies(&facts, &gone, &made_room)?;
-    work.remove_folders(&facts, &in_trash)?;
-    work.restore_from_trash(&facts)?;
-    work.empty_files(&facts)?;
+    let result = work.all_steps(&facts, &gone);
     work.finish_folders();
-    Ok(())
+    result
 }
 
 struct Work<'a> {
@@ -211,6 +212,21 @@ impl Work<'_> {
 
     // ---- The steps, in the only order that works for all kinds of jobs --------------------------
 
+    fn all_steps(
+        &mut self,
+        facts: &[Fact],
+        gone: &HashMap<PathBuf, PathBuf>,
+    ) -> std::result::Result<(), Halt> {
+        let made_room = self.make_room(facts, gone)?;
+        self.make_folders_again(facts)?;
+        self.move_back(facts)?;
+        self.bring_back_from_other_disks(facts, gone)?;
+        let in_trash = self.trash_copies(facts, gone, &made_room)?;
+        self.remove_folders(facts, &in_trash)?;
+        self.restore_from_trash(facts)?;
+        self.empty_files(facts)
+    }
+
     /// A redo of something that has replaced a file: the undo has first moved the new one away and then
     /// brought the old one back, so the old one has to go before the new one can come. Returns the
     /// places of these facts.
@@ -265,18 +281,14 @@ impl Work<'_> {
             self.worker.check()?;
             let result = (|| {
                 let found = self.look(path)?;
-                let made = sys::create_folder(&found.folder, found.name, mode | 0o700);
+                let made = self
+                    .worker
+                    .create_folder(&found.folder, path, found.name, mode | 0o700);
                 match (made, &found.info) {
                     // Somebody has made it again, which is just as good.
                     (Err(Errno::EXIST), Some(info)) if info.is_folder() => return Ok(()),
                     (made, _) => made.map_err(|error| Failure::system(path, error))?,
-                }
-                let info = sys::info_at(&found.folder, found.name)
-                    .map_err(|error| Failure::system(path, error))?;
-                self.worker.fact(&Fact::MadeFolder {
-                    path: path.clone(),
-                    inode: info.item.inode,
-                });
+                };
                 self.folders.push((path.clone(), *mode, *modified));
                 Ok(())
             })();
@@ -649,6 +661,7 @@ impl Work<'_> {
             ));
         };
         let found = self.look(from)?;
+        self.worker.restores(from, place);
         let fact = self.worker.fact(&Fact::Placed {
             path: from.to_owned(),
             item: info.item,
@@ -695,13 +708,9 @@ impl Work<'_> {
 
     fn make_file_again(&mut self, path: &Path, mode: u32) -> std::result::Result<(), Failure> {
         let found = self.look(path)?;
-        let made = sys::create_file(&found.folder, found.name, mode)
-            .and_then(sys::info_of)
+        self.worker
+            .create_file(&found.folder, path, found.name, mode)
             .map_err(|error| Failure::system(path, error))?;
-        self.worker.fact(&Fact::MadeFile {
-            path: path.to_owned(),
-            item: made.item,
-        });
         self.show(path);
         Ok(())
     }

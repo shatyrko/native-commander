@@ -1,7 +1,6 @@
 //! What the thread of a job does from its first to its last moment.
 
 use std::ffi::OsString;
-use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,12 +11,14 @@ use super::compare::{Order, compare, default_answer};
 use super::engine::Shared;
 use super::history::{Entry, Way};
 use super::job::{Halt, Job, Worker, lock};
-use super::journal::{Decided, End, Fact, Header, Record, Selected, boot, token};
-use super::plan::{Outcome, Plan};
+use super::journal::{
+    Decided, End, Fact, Header, Held, Journal, Record, Selected, Start, boot, token,
+};
+use super::plan::{Outcome, Plan, Ready};
 use super::sys::{self, Item};
-use super::transfer::{Options, Transfer};
+use super::transfer::{Options, Transfer, decisions};
 use super::tree::{Depth, Found, Tree, split};
-use super::types::{Failure, FailureKind, JobKind, JobState, NoteKind};
+use super::types::{Answer, Failure, FailureKind, JobKind, JobState, NoteKind};
 use super::undo::{Handled, undo};
 use super::{delete, make, recover, rename};
 
@@ -25,6 +26,8 @@ use super::{delete, make, recover, rename};
 pub enum Task {
     /// A copy or a move that a person has planned. The plan may still be counting.
     Planned(Arc<Plan>),
+    /// The same as soon as the plan is ready, with the answers.
+    Ready(Arc<Ready>, Vec<Option<Answer>>, Options),
     /// The same without a plan, for a second try.
     Transfer(Order, Options),
     Trash(Vec<PathBuf>),
@@ -59,7 +62,6 @@ pub fn run(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
 
 fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
     let mut worker = Worker::new(shared.clone(), job.clone(), token());
-    let selected = selected_by(&task, job);
     let undoes = match &task {
         Task::TurnBack(_, entry) => entry.journals.last().copied(),
         _ => None,
@@ -75,10 +77,15 @@ fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
         undoes,
         boot: boot(),
     };
-    worker.journal = shared
-        .library
-        .as_ref()
-        .and_then(|library| library.create(&header, &selected).ok());
+    let (task, plan) = match task {
+        // As long as it is counting, nothing happens that a journal has to know.
+        Task::Planned(plan) => match wait_for(&mut worker, &plan) {
+            Ok(Some(task)) => (task, Some(plan)),
+            other => return end(worker, &header, other.map(|_| ())),
+        },
+        task => (task, None),
+    };
+    worker.journal = begin_journal(shared, &header, &task, job);
     if worker.journal.is_none() {
         job.note(NoteKind::NoJournal, &shared.state_dir);
     }
@@ -88,7 +95,27 @@ fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
         lock(&shared.history).begin(number, *way, entry.clone());
     }
     let result = work(&mut worker, task);
+    if let Some(plan) = plan {
+        plan.join();
+    }
     end(worker, &header, result);
+}
+
+fn begin_journal(shared: &Shared, header: &Header, task: &Task, job: &Job) -> Option<Journal> {
+    let decided = match task {
+        Task::Ready(ready, answers, _) => decisions(&ready.comparison, answers, ready.order.kind),
+        _ => Vec::new(),
+    };
+    let start = Start {
+        header,
+        selected: &selected_by(task, job),
+        decided: &decided,
+        replace_for_good: match task {
+            Task::Ready(_, _, options) | Task::Transfer(_, options) => options.replace_for_good,
+            _ => false,
+        },
+    };
+    shared.library.as_ref()?.create(&start).ok()
 }
 
 /// What the journal has to know to go on after a crash.
@@ -105,6 +132,7 @@ fn selected_by(task: &Task, job: &Job) -> Vec<Selected> {
     };
     match task {
         Task::Planned(plan) => transfer(plan.order()),
+        Task::Ready(ready, ..) => transfer(ready.order.clone()),
         Task::Transfer(order, _) => transfer(order.clone()),
         Task::Trash(paths) | Task::Delete(paths) => {
             let items = items_of(paths);
@@ -168,12 +196,7 @@ fn items_of(paths: &[PathBuf]) -> Vec<Option<Item>> {
 
 fn work(worker: &mut Worker, task: Task) -> Result<(), Halt> {
     match task {
-        Task::Planned(plan) => {
-            let result = planned(worker, &plan);
-            plan.stop();
-            plan.join();
-            result
-        }
+        Task::Ready(ready, answers, options) => planned(worker, &ready, &answers, &options),
         Task::Transfer(order, options) => transfer(worker, order, options, &[]),
         Task::Trash(paths) => {
             worker.job.set_counted();
@@ -195,51 +218,68 @@ fn work(worker: &mut Worker, task: Task) -> Result<(), Halt> {
             Ok(())
         }
         Task::TurnBack(_, entry) => turn_back(worker, &entry, &[]),
-        Task::Resume(_) | Task::CleanUp(_) => Ok(()),
+        Task::Planned(_) | Task::Resume(_) | Task::CleanUp(_) => Ok(()),
     }
 }
 
 // ---- Copy and move -----------------------------------------------------------------------------
 
-fn planned(worker: &mut Worker, plan: &Plan) -> Result<(), Halt> {
+/// Waits until a plan is ready. `None` if it cannot be, which is a failure of the job then.
+fn wait_for(worker: &mut Worker, plan: &Plan) -> Result<Option<Task>, Halt> {
     let job = worker.job.clone();
-    let (ready, answers, replace_for_good) = loop {
+    let result = loop {
         match plan.outcome(Duration::from_millis(50)) {
             Outcome::Ready {
                 ready,
                 answers,
                 replace_for_good,
-            } => break (ready, answers, replace_for_good),
+            } => {
+                let options = Options {
+                    replace_for_good,
+                    is_shallow: ready.is_shallow,
+                    ..Options::default()
+                };
+                let answers = if ready.is_shallow {
+                    Vec::new()
+                } else {
+                    answers
+                };
+                break Ok(Some(Task::Ready(ready, answers, options)));
+            }
             Outcome::Failed(failure) => {
                 job.fail(failure, 0);
-                return Ok(());
+                break Ok(None);
             }
             Outcome::Counting(found) => {
                 job.set_totals(found, true);
-                worker.check()?;
+                if let Err(halt) = worker.check() {
+                    break Err(halt);
+                }
             }
         }
     };
     plan.stop();
-    let options = Options {
-        replace_for_good,
-        is_shallow: ready.is_shallow,
-        ..Options::default()
-    };
-    let answers = if ready.is_shallow {
-        Vec::new()
-    } else {
-        answers
-    };
+    if !matches!(result, Ok(Some(_))) {
+        plan.join();
+    }
+    result
+}
+
+fn planned(
+    worker: &mut Worker,
+    ready: &Ready,
+    answers: &[Option<Answer>],
+    options: &Options,
+) -> Result<(), Halt> {
     let transfer_of_plan = Transfer::new(
         worker,
         ready.order.clone(),
         ready.tree.clone(),
         ready.comparison.clone(),
-        &answers,
+        answers,
         options.clone(),
     );
-    let left = transfer_of_plan.run(&answers)?;
+    let left = transfer_of_plan.run(answers)?;
     if left.is_empty() {
         return Ok(());
     }
@@ -262,7 +302,7 @@ fn planned(worker: &mut Worker, plan: &Plan) -> Result<(), Halt> {
             files: all.files - left.len() as u64,
             ..all
         },
-        ..options
+        ..options.clone()
     };
     transfer(worker, rest, options, &[])
 }
@@ -380,7 +420,7 @@ fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) {
     end(worker, &record.header, result);
 }
 
-fn open_again(shared: &Shared, number: u64) -> Option<(File, Record)> {
+fn open_again(shared: &Shared, number: u64) -> Option<(Held, Record)> {
     let library = shared.library.as_ref()?;
     let lock = library.lock(number).ok()??;
     Some((lock, library.read(number).ok()?))

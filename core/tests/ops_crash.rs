@@ -1,0 +1,598 @@
+//! What is left when the program dies in the middle.
+//!
+//! A second process does the work and is killed right before one of its changes to the disk: before the
+//! first one, before the second one, and so on until it comes to its end. After every single one of
+//! these deaths no file may be lost or half, and a new engine must be able to go on, to clean up, and to
+//! undo.
+
+#![cfg(all(target_os = "linux", target_env = "gnu"))]
+#![allow(clippy::unwrap_used)]
+
+mod ops_common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::mem;
+use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use nc_core::ops::{Answer, JobState, TransferKind};
+use ops_common::*;
+
+/// One thing to do, and what has to be there for it.
+struct Scenario {
+    name: &'static str,
+    two_disks: bool,
+    prepare: fn(&World),
+    act: fn(&World),
+}
+
+const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "copy",
+        two_disks: false,
+        prepare: many_things,
+        act: |world| transfer(world, TransferKind::Copy),
+    },
+    Scenario {
+        name: "copy to another disk",
+        two_disks: true,
+        prepare: many_things,
+        act: |world| transfer(world, TransferKind::Copy),
+    },
+    Scenario {
+        name: "move",
+        two_disks: false,
+        prepare: many_things,
+        act: |world| transfer(world, TransferKind::Move),
+    },
+    Scenario {
+        name: "move to another disk",
+        two_disks: true,
+        prepare: many_things,
+        act: |world| transfer(world, TransferKind::Move),
+    },
+    Scenario {
+        name: "replace a whole folder",
+        two_disks: true,
+        prepare: many_things,
+        act: |world| {
+            let plan = world.plan(TransferKind::Move, &[world.path("a/f")], &there(world));
+            let snapshot = world.ready(plan);
+            let target = there(world).join("f");
+            let place = snapshot
+                .conflicts
+                .iter()
+                .position(|state| state.conflict.target == target);
+            assert!(
+                world
+                    .engine()
+                    .answer_conflict(plan, 0, place.unwrap(), Answer::ReplaceWhole)
+            );
+            world.done(world.engine().start(plan).unwrap());
+        },
+    },
+    Scenario {
+        name: "trash",
+        two_disks: false,
+        prepare: many_things,
+        act: |world| {
+            let paths = vec![
+                world.path("a/f"),
+                world.path("a/two"),
+                world.path("b/f/other"),
+            ];
+            world.done(world.engine().trash(paths).unwrap());
+        },
+    },
+    Scenario {
+        name: "delete",
+        two_disks: false,
+        prepare: many_things,
+        act: |world| {
+            let paths = vec![world.path("a/f"), world.path("a/two")];
+            world.done(world.engine().delete_for_good(paths).unwrap());
+        },
+    },
+    Scenario {
+        name: "rename",
+        two_disks: false,
+        prepare: |world| {
+            for name in ["1", "2", "3", "x", "y", "p", "q", "alone"] {
+                put(world, &world.path("a").join(name));
+            }
+        },
+        act: |world| {
+            let changes = [
+                "1 2",
+                "2 3",
+                "3 1",
+                "x y",
+                "y x",
+                "p q",
+                "q r",
+                "alone Alone",
+            ];
+            let changes = changes.iter().map(|change| {
+                let (from, to) = change.split_once(' ').unwrap();
+                (world.path("a").join(from), OsString::from(to))
+            });
+            world.done(world.engine().rename(changes.collect()).unwrap());
+        },
+    },
+    Scenario {
+        name: "undo a copy",
+        two_disks: false,
+        prepare: |world| {
+            many_things(world);
+            transfer(world, TransferKind::Copy);
+        },
+        act: undo,
+    },
+    Scenario {
+        name: "undo a move to another disk",
+        two_disks: true,
+        prepare: |world| {
+            many_things(world);
+            transfer(world, TransferKind::Move);
+        },
+        act: undo,
+    },
+    Scenario {
+        name: "redo a move to another disk",
+        two_disks: true,
+        prepare: |world| {
+            many_things(world);
+            transfer(world, TransferKind::Move);
+            undo(world);
+        },
+        act: |world| {
+            world.done(world.engine().redo().unwrap());
+        },
+    },
+];
+
+/// Where copies and moves go.
+fn there(world: &World) -> PathBuf {
+    world
+        .second()
+        .map_or_else(|| world.path("b"), |second| second.join("x"))
+}
+
+/// Every file has another text. It is long enough to be half in several ways.
+const LINES: usize = 500;
+
+fn put(world: &World, path: &Path) {
+    let roots = [Some(world.path("")), world.second().map(Path::to_owned)];
+    let name = roots
+        .iter()
+        .flatten()
+        .find_map(|root| path.strip_prefix(root).ok())
+        .unwrap()
+        .to_string_lossy();
+    let text = format!("{name}\n").repeat(LINES);
+    set_time(&write(path, &text), 1000 + name.len() as u64);
+}
+
+/// The line that a file consists of, or a complaint if it is not complete.
+fn line_of(text: &str) -> String {
+    let line = text
+        .trim_matches('"')
+        .split("\\n")
+        .next()
+        .unwrap()
+        .to_owned();
+    let complete = format!("{:?}", format!("{line}\n").repeat(LINES));
+    if text == complete {
+        line
+    } else {
+        format!("half of {line:?}")
+    }
+}
+
+fn many_things(world: &World) {
+    let there = there(world);
+    for name in [
+        "f/new",
+        "f/sub/replaced",
+        "f/sub/both",
+        "f/skipped",
+        "f/deep/er/one",
+        "two",
+    ] {
+        put(world, &world.path("a").join(name));
+    }
+    symlink("../two", world.path("a/f/link")).unwrap();
+    fs::create_dir(world.path("a/f/empty")).unwrap();
+    for name in ["f/sub/replaced", "f/sub/both", "f/skipped", "f/other"] {
+        put(world, &there.join(name));
+    }
+}
+
+fn transfer(world: &World, kind: TransferKind) {
+    let sources = [world.path("a/f"), world.path("a/two")];
+    let plan = world.plan(kind, &sources, &there(world));
+    let snapshot = world.ready(plan);
+    for (place, state) in snapshot.conflicts.iter().enumerate() {
+        let name = state.conflict.target.file_name().unwrap().to_str().unwrap();
+        let answer = match name {
+            "replaced" => Answer::Replace,
+            "both" => Answer::KeepBoth,
+            "skipped" => Answer::Skip,
+            _ => continue,
+        };
+        assert!(world.engine().answer_conflict(plan, 0, place, answer));
+    }
+    world.done(world.engine().start(plan).unwrap());
+}
+
+fn undo(world: &World) {
+    world.done(world.engine().undo().unwrap());
+}
+
+fn go_on(world: &World) {
+    for job in world.engine().interrupted() {
+        world.engine().resume(job.id);
+        world.done(job.id);
+    }
+}
+
+/// Everything a person sees, except the trash.
+type State = BTreeMap<PathBuf, (String, u32, i64)>;
+
+fn state(world: &World) -> State {
+    let mut state = State::new();
+    for folder in [world.path("a"), world.path("b"), there(world)] {
+        for (path, seen) in everything_in(&folder) {
+            let path = Path::new(folder.file_name().unwrap()).join(path);
+            // The date of a folder changes with everything that happens in it, and a link has the time
+            // of its making.
+            let (what, time) = match seen.what.as_str() {
+                text if text.starts_with('"') => (line_of(text), seen.modified.0),
+                _ => (seen.what, 0),
+            };
+            state.insert(path, (what, seen.mode, time));
+        }
+    }
+    state
+}
+
+/// Says only what is different.
+fn assert_same(now: &State, wanted: &State, at: &str) {
+    let only = |some: &State, others: &State| -> Vec<String> {
+        let own = some
+            .iter()
+            .filter(|(path, seen)| others.get(*path) != Some(*seen));
+        own.map(|(path, seen)| format!("{}: {seen:?}", path.display()))
+            .collect()
+    };
+    let (extra, missing) = (only(now, wanted), only(wanted, now));
+    assert!(
+        now == wanted,
+        "{at}: there is {extra:#?} instead of {missing:#?}"
+    );
+}
+
+/// The texts of all files, in the trash as well. Unfinished files do not count.
+fn texts(world: &World) -> BTreeSet<String> {
+    let roots = [world.path("a"), world.path("b"), world.path("data")];
+    let roots = roots.into_iter().chain(world.second().map(Path::to_owned));
+    let mut texts = BTreeSet::new();
+    for root in roots {
+        for (path, seen) in everything_in(&root) {
+            let name = path.file_name().unwrap().to_string_lossy();
+            let is_unfinished = name.starts_with(".native-commander-part-");
+            if seen.what.starts_with('"') && !is_unfinished && !name.ends_with(".trashinfo") {
+                texts.insert(line_of(&seen.what));
+            }
+        }
+    }
+    texts
+}
+
+// ---- The other process -------------------------------------------------------------------------
+
+/// Not a test, but what the other process does.
+#[test]
+fn helper() {
+    let Ok(task) = env::var("NC_TEST_TASK") else {
+        return;
+    };
+    let second = env::var_os("NC_TEST_SECOND").map(PathBuf::from);
+    let world = World::of_somebody_else(env::var_os("NC_TEST_FIRST").unwrap().into(), second);
+    match SCENARIOS.iter().find(|scenario| scenario.name == task) {
+        Some(scenario) => (scenario.act)(&world),
+        None => go_on(&world),
+    }
+    std::process::exit(0);
+}
+
+/// Lets another process do something and kills it before its change number `last`. Returns whether it
+/// came to its end before that.
+fn run_until(world: &World, task: &str, last: usize) -> bool {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", "helper", "--nocapture"])
+        .env("NC_TEST_TASK", task)
+        .env("NC_TEST_FIRST", world.path(""))
+        .stdout(Stdio::null());
+    if let Some(second) = world.second() {
+        command.env("NC_TEST_SECOND", second);
+    }
+    // SAFETY: the closure makes one system call, which is allowed between fork and exec.
+    unsafe {
+        command.pre_exec(|| match libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    let child = i32::try_from(command.spawn().unwrap().id()).unwrap();
+    let mut changes = 0;
+    let mut is_first_stop = true;
+    loop {
+        let mut status = 0;
+        // Only the process that this thread has started, and its threads.
+        // SAFETY: `status` can be written to.
+        let thread = unsafe { libc::waitpid(-1, &mut status, libc::__WALL | libc::__WNOTHREAD) };
+        assert!(thread > 0, "{}", io::Error::last_os_error());
+        if !libc::WIFSTOPPED(status) {
+            if thread != child {
+                continue;
+            }
+            if libc::WIFEXITED(status) {
+                assert_eq!(libc::WEXITSTATUS(status), 0, "{task} did not work");
+                return true;
+            }
+            assert_eq!(libc::WTERMSIG(status), libc::SIGKILL);
+            return false;
+        }
+        if mem::take(&mut is_first_stop) {
+            let options =
+                libc::PTRACE_O_TRACESYSGOOD | libc::PTRACE_O_TRACECLONE | libc::PTRACE_O_EXITKILL;
+            // SAFETY: only sets options of the stopped process.
+            unsafe { libc::ptrace(libc::PTRACE_SETOPTIONS, thread, 0, options) };
+        }
+        let signal = match libc::WSTOPSIG(status) {
+            stop if stop == libc::SIGTRAP | 0x80 => {
+                changes += usize::from(is_about_to_change_something(thread));
+                if changes == last {
+                    // SAFETY: this process was started above and has not been waited for.
+                    unsafe { libc::kill(child, libc::SIGKILL) };
+                }
+                0
+            }
+            // New threads, and the start of the program.
+            libc::SIGTRAP | libc::SIGSTOP => 0,
+            other => other,
+        };
+        // SAFETY: only lets the stopped thread go on. If it was killed, this fails, which is fine.
+        unsafe { libc::ptrace(libc::PTRACE_SYSCALL, thread, 0, signal) };
+    }
+}
+
+/// Whether a stopped thread is at the beginning of a system call that changes files.
+fn is_about_to_change_something(thread: i32) -> bool {
+    // SAFETY: a struct of plain numbers, for which zeros are valid.
+    let mut info: libc::ptrace_syscall_info = unsafe { mem::zeroed() };
+    let size = mem::size_of_val(&info);
+    // SAFETY: the system writes at most `size` bytes to `info`.
+    unsafe { libc::ptrace(libc::PTRACE_GET_SYSCALL_INFO, thread, size, &raw mut info) };
+    if info.op != libc::PTRACE_SYSCALL_INFO_ENTRY {
+        return false;
+    }
+    // SAFETY: at the beginning of a call it is this part of the union.
+    let call = unsafe { info.u.entry };
+    let number = i64::try_from(call.nr).unwrap();
+    match number {
+        libc::SYS_openat => call.args[2] & libc::O_CREAT as u64 != 0,
+        libc::SYS_write | libc::SYS_pwrite64 => call.args[0] > 2,
+        _ => [
+            libc::SYS_renameat,
+            libc::SYS_renameat2,
+            libc::SYS_unlinkat,
+            libc::SYS_mkdirat,
+            libc::SYS_symlinkat,
+            libc::SYS_linkat,
+            libc::SYS_copy_file_range,
+            libc::SYS_ioctl,
+            libc::SYS_ftruncate,
+            libc::SYS_fallocate,
+            libc::SYS_fchmod,
+            libc::SYS_utimensat,
+        ]
+        .contains(&number),
+    }
+}
+
+// ---- The tests ---------------------------------------------------------------------------------
+
+/// The world before the scenario and how it looks then.
+fn new_world(scenario: &Scenario) -> (World, State) {
+    let mut world = if scenario.two_disks {
+        World::with_two_disks()
+    } else {
+        World::new()
+    };
+    (scenario.prepare)(&world);
+    let before = state(&world);
+    world.stop();
+    (world, before)
+}
+
+/// What is true after every death, before anybody has done anything about it.
+fn check_the_dead(world: &World, before: &BTreeSet<String>, deletes: bool, at: &str) {
+    let now = texts(world);
+    let odd: Vec<_> = now.difference(before).collect();
+    assert!(odd.is_empty(), "{at}: a half file has a real name: {odd:?}");
+    let lost: Vec<_> = before.difference(&now).collect();
+    assert!(deletes || lost.is_empty(), "{at}: lost {lost:?}");
+}
+
+/// Kills the process before every single change.
+fn die_everywhere(name: &str) {
+    let scenario = SCENARIOS
+        .iter()
+        .find(|scenario| scenario.name == name)
+        .unwrap();
+    let deletes = name == "delete";
+    let wanted = {
+        let (mut world, _) = new_world(scenario);
+        world.restart();
+        (scenario.act)(&world);
+        state(&world)
+    };
+    for last in 1.. {
+        let at = format!("{name}, dead before change {last}");
+        let (mut world, before) = new_world(scenario);
+        let known = texts(&world);
+        let is_over = run_until(&world, name, last);
+        check_the_dead(&world, &known, deletes, &at);
+        world.restart();
+        let found = world.engine().interrupted();
+        assert!(found.len() <= 1, "{at}: {found:#?}");
+        assert!(!is_over || found.is_empty(), "{at}: {found:#?}");
+        let was_found = !found.is_empty();
+        go_on(&world);
+        assert!(world.engine().interrupted().is_empty(), "{at}");
+        world.assert_tidy();
+        check_the_dead(&world, &known, deletes, &at);
+        let now = state(&world);
+        if was_found || is_over {
+            assert_same(&now, &wanted, &format!("{at}: not finished"));
+        } else {
+            // It died before it had begun, or after everything was done.
+            assert!(now == before || now == wanted, "{at}: {now:#?}");
+        }
+        if now != before && !deletes {
+            turn_back(&world, name);
+            assert_same(&state(&world), &before, &format!("{at}: not undone"));
+            world.assert_tidy();
+        }
+        if is_over {
+            assert!(last > 15, "{name} made only {last} changes");
+            return;
+        }
+
+        // The same death, but now the person does not want to go on.
+        let (mut world, before) = new_world(scenario);
+        run_until(&world, name, last);
+        world.restart();
+        for job in world.engine().interrupted() {
+            world.engine().clean_up(job.id);
+            let job = world.wait_until(job.id, |job| job.state.is_finished());
+            assert_eq!(job.state, JobState::Cancelled, "{at}");
+            assert!(job.failures.is_empty(), "{at}: {:#?}", job.failures);
+        }
+        world.assert_tidy();
+        check_the_dead(&world, &known, deletes, &at);
+        world.restart();
+        assert!(world.engine().interrupted().is_empty(), "{at}");
+        if !deletes {
+            if state(&world) != before {
+                turn_back(&world, name);
+            }
+            assert_same(
+                &state(&world),
+                &before,
+                &format!("{at}: not undone after cleaning up"),
+            );
+        }
+    }
+}
+
+/// Goes back to the world before the scenario.
+fn turn_back(world: &World, name: &str) {
+    let engine = world.engine();
+    if name.starts_with("undo") {
+        // An undo that was given up in the middle is still in the list. It comes to its end first.
+        let job = engine.redo().unwrap_or_else(|| {
+            undo(world);
+            engine.redo().unwrap()
+        });
+        world.done(job);
+    } else {
+        if let (true, Some(job)) = (name.starts_with("redo"), engine.redo()) {
+            world.done(job);
+        }
+        undo(world);
+    }
+}
+
+/// The person lets the job go on, and it dies again.
+fn die_twice(name: &str) {
+    let scenario = SCENARIOS
+        .iter()
+        .find(|scenario| scenario.name == name)
+        .unwrap();
+    let deletes = name == "delete";
+    let wanted = {
+        let (mut world, _) = new_world(scenario);
+        world.restart();
+        (scenario.act)(&world);
+        state(&world)
+    };
+    // All pairs would take minutes. NC_TEST_ALL=1 tries them all.
+    let step = if env::var_os("NC_TEST_ALL").is_some() {
+        1
+    } else {
+        7
+    };
+    for first in (step..).step_by(step) {
+        for second in (1 + first % step..).step_by(step) {
+            let at = format!("{name}, dead before change {first} and then {second}");
+            let (mut world, before) = new_world(scenario);
+            let known = texts(&world);
+            if run_until(&world, name, first) {
+                return;
+            }
+            let is_over = run_until(&world, "go on", second);
+            check_the_dead(&world, &known, deletes, &at);
+            world.restart();
+            let had_begun = !world.engine().interrupted().is_empty();
+            go_on(&world);
+            world.assert_tidy();
+            let now = state(&world);
+            if had_begun {
+                assert_same(&now, &wanted, &at);
+            } else {
+                assert!(now == before || now == wanted, "{at}: {now:#?}");
+            }
+            if now != before && !deletes {
+                turn_back(&world, name);
+                assert_same(&state(&world), &before, &at);
+            }
+            if is_over {
+                break;
+            }
+        }
+    }
+}
+
+macro_rules! die_everywhere {
+    ($($test:ident: $name:literal,)*) => {
+        $(#[test]
+        fn $test() {
+            die_everywhere($name);
+            die_twice($name);
+        })*
+    };
+}
+
+die_everywhere! {
+    a_copy_survives_every_death: "copy",
+    a_copy_to_another_disk_survives_every_death: "copy to another disk",
+    a_move_survives_every_death: "move",
+    a_move_to_another_disk_survives_every_death: "move to another disk",
+    replacing_a_whole_folder_survives_every_death: "replace a whole folder",
+    the_trash_survives_every_death: "trash",
+    deleting_survives_every_death: "delete",
+    new_names_survive_every_death: "rename",
+    the_undo_of_a_copy_survives_every_death: "undo a copy",
+    the_undo_of_a_move_survives_every_death: "undo a move to another disk",
+    a_redo_survives_every_death: "redo a move to another disk",
+}

@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering::Relaxed;
 use rustix::io::Errno;
 
 use super::job::{Again, Halt, Worker};
-use super::journal::Fact;
 use super::sys::{self, Item};
 use super::types::{Failure, FailureKind};
 
@@ -23,14 +22,8 @@ pub fn make_folder(worker: &mut Worker, parent: &Path, inside: &Path) {
         while let Some(name) = names.next() {
             path.push(name);
             let failed = |error| Failure::system(&path, error);
-            match sys::create_folder(&folder, name, 0o777) {
-                Ok(()) => {
-                    let made = sys::info_at(&folder, name).map_err(failed)?;
-                    worker.fact(&Fact::MadeFolder {
-                        path: path.clone(),
-                        inode: made.item.inode,
-                    });
-                }
+            match worker.create_folder(&folder, &path, name, 0o777) {
+                Ok(_) => {}
                 // What is on the way may exist, but not the last one: that would make nothing.
                 Err(Errno::EXIST) if names.peek().is_some() => {}
                 Err(error) => return Err(failed(error)),
@@ -60,15 +53,10 @@ pub fn make_file(worker: &mut Worker, parent: &Path, name: &OsStr) {
     let job = worker.job.clone();
     job.files.total.store(1, Relaxed);
     let path = parent.join(name);
-    let made = sys::open_folder(parent)
-        .and_then(|folder| sys::create_file(folder, name, 0o666))
-        .and_then(sys::info_of);
+    let made =
+        sys::open_folder(parent).and_then(|folder| worker.create_file(&folder, &path, name, 0o666));
     match made {
-        Ok(info) => {
-            worker.fact(&Fact::MadeFile {
-                path: path.clone(),
-                item: info.item,
-            });
+        Ok(_) => {
             job.files.done.store(1, Relaxed);
             job.add_created(path);
         }

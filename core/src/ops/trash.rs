@@ -301,15 +301,26 @@ impl Can {
         for candidate in first.chain(free_names(short, is_folder)) {
             let mut info_name = candidate.clone();
             info_name.push(INFO_ENDING);
-            let description = match sys::create_file(&self.info, &info_name, 0o600) {
-                Err(Errno::EXIST) => continue,
-                other => other?,
-            };
+            // Only to keep taken names out of the journal. The claim itself is made below.
+            if sys::info_at(&self.info, &info_name).is_ok() {
+                continue;
+            }
             let place = Place {
                 file: self.path.join("files").join(&candidate),
                 info: self.path.join("info").join(&info_name),
             };
+            // Before the description, so that a crash leaves none that nobody knows of.
             witness.before(&place);
+            let description = match sys::create_file(&self.info, &info_name, 0o600) {
+                Ok(description) => description,
+                Err(error) => {
+                    witness.not_after_all();
+                    if error == Errno::EXIST {
+                        continue;
+                    }
+                    return Err(error);
+                }
+            };
             let result =
                 write_all(&description, &self.describe(path)).and_then(|()| fill(&candidate));
             match result {
@@ -340,6 +351,16 @@ impl Can {
         text.extend_from_slice(format!("\nDeletionDate={}\n", now_here()).as_bytes());
         text
     }
+}
+
+/// Whether a description in a trash is about something with this name, or was never written.
+pub fn describes(info: &Path, name: &OsStr) -> bool {
+    let Ok(text) = std::fs::read(info) else {
+        return false;
+    };
+    let mut lines = text.split(|&byte| byte == b'\n');
+    let path = lines.find_map(|line| line.strip_prefix(b"Path="));
+    text.is_empty() || path.is_some_and(|path| path.ends_with(encoded(Path::new(name)).as_bytes()))
 }
 
 fn write_all(file: &OwnedFd, mut text: &[u8]) -> Result<()> {

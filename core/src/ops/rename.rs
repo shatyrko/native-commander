@@ -57,6 +57,7 @@ pub fn rename(
             worker,
             path,
             ignores_case: false,
+            stable_ids: false,
             left: HashMap::new(),
             failed: &mut failed,
         };
@@ -76,6 +77,9 @@ struct InFolder<'a> {
     worker: &'a mut Worker,
     path: &'a Path,
     ignores_case: bool,
+    /// Whether files keep their numbers here. Without that nobody could tell after a crash whether two
+    /// of them have changed places.
+    stable_ids: bool,
     /// What still has to be done, by the name that the item has now, as the file system compares names.
     left: HashMap<OsString, Change>,
     failed: &'a mut Vec<usize>,
@@ -94,6 +98,7 @@ impl InFolder<'_> {
         };
         let volume = self.worker.shared.volumes.of(folder.as_fd(), self.path);
         self.ignores_case = volume.ignores_case;
+        self.stable_ids = volume.stable_ids;
         let mut wanted: HashMap<OsString, usize> = HashMap::new();
         let mut order = Vec::new();
         for change in changes {
@@ -156,6 +161,9 @@ impl InFolder<'_> {
     /// The first name changes places with each of the others in turn. Each exchange brings the item that
     /// has the first name now to its place, so no item ever has a name that nobody knows.
     fn turn_circle(&mut self, folder: &OwnedFd, circle: &[OsString]) {
+        if !self.stable_ids {
+            return self.turn_circle_slowly(folder, &circle[0]);
+        }
         for name in circle.iter().skip(1) {
             match self.exchange(folder, &circle[0], name) {
                 Ok(true) => {}

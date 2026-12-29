@@ -23,6 +23,7 @@ use std::str::FromStr;
 use rustix::fs::{FlockOperation, flock};
 
 use super::sys::Item;
+use super::trash::Place;
 use super::types::{Answer, JobKind};
 use crate::entry::Timestamp;
 
@@ -128,6 +129,10 @@ pub struct Record {
     pub aliases: Vec<(PathBuf, PathBuf)>,
     /// Folders in which something unfinished may be.
     pub folders: Vec<PathBuf>,
+    /// What came back from the trash last, and from where. Its description may still be there.
+    pub restoring: Option<(PathBuf, Place)>,
+    /// Something new that was announced and has no fact yet.
+    pub making: Option<PathBuf>,
     /// `None` for facts that did not become true.
     pub facts: Vec<Option<Fact>>,
     /// All facts before this one were safe on the disk.
@@ -149,6 +154,16 @@ pub struct Peek {
     pub end: Option<End>,
     /// Whether there is something to undo.
     pub can_undo: bool,
+}
+
+/// Everything that is known when a job begins.
+#[derive(Debug)]
+pub struct Start<'a> {
+    pub header: &'a Header,
+    pub selected: &'a [Selected],
+    pub decided: &'a [Decided],
+    /// A person agreed to lose what is replaced where there is no trash.
+    pub replace_for_good: bool,
 }
 
 /// The folder with all journals.
@@ -184,8 +199,8 @@ impl Library {
         Ok(numbers)
     }
 
-    /// Looks at every journal. One that was cut before its first line was complete belongs to a job
-    /// that has done nothing, so it is removed.
+    /// Looks at every journal. One that was cut before its beginning was complete belongs to a job that
+    /// has done nothing, so it is removed.
     pub fn peek_all(&self) -> io::Result<Vec<Peek>> {
         let mut found = Vec::new();
         for number in self.numbers()? {
@@ -208,20 +223,16 @@ impl Library {
     }
 
     /// The journal of a job that no living program works on. `None` if one does.
-    pub fn lock(&self, number: u64) -> io::Result<Option<File>> {
+    pub fn lock(&self, number: u64) -> io::Result<Option<Held>> {
         let file = OpenOptions::new()
             .append(true)
             .read(true)
             .open(self.path(number))?;
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(Some(file)),
-            Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        Held::hold(file)
     }
 
     /// Starts the journal of a new job.
-    pub fn create(&self, header: &Header, selected: &[Selected]) -> io::Result<Journal> {
+    pub fn create(&self, start: &Start<'_>) -> io::Result<Journal> {
         let mut number = self.numbers()?.last().map_or(1, |last| last + 1);
         let file = loop {
             let made = OpenOptions::new()
@@ -237,7 +248,8 @@ impl Library {
                 Err(error) => return Err(error),
             }
         };
-        flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+        // Nobody else knows this new number yet.
+        let file = Held::hold(file)?.ok_or(io::ErrorKind::WouldBlock)?;
         let mut journal = Journal {
             number,
             file,
@@ -248,22 +260,33 @@ impl Library {
             full: false,
             broken: false,
         };
-        // In one piece, so that a crash leaves all of it or an unfinished line.
-        let mut start = Vec::new();
-        header.write(&mut Line::new(&mut start, "job"));
-        for item in selected {
-            item.write(&mut Line::new(&mut start, "item"));
+        let mut rest = Vec::new();
+        for item in start.selected {
+            item.write(&mut Line::new(&mut rest, "item"));
         }
-        journal.file.write_all(&start)?;
-        journal.size = start.len() as u64;
+        for decided in start.decided {
+            decided.write(&mut Line::new(&mut rest, "decided"));
+        }
+        if start.replace_for_good {
+            Line::new(&mut rest, "for-good");
+        }
+        // The first line says how long the beginning is. If a crash cuts it, nobody can take the part
+        // that is left for all that a person had decided.
+        let mut text = Vec::new();
+        start
+            .header
+            .write(&mut Line::new(&mut text, "job"), rest.len() as u64);
+        text.append(&mut rest);
+        journal.file.0.write_all(&text)?;
+        journal.size = text.len() as u64;
         Ok(journal)
     }
 
     /// Goes on with the journal of an interrupted job.
-    pub fn go_on(&self, number: u64, mut file: File, record: &Record) -> io::Result<Journal> {
+    pub fn go_on(&self, number: u64, mut file: Held, record: &Record) -> io::Result<Journal> {
         // The last line may be cut in the middle. An empty line ends it.
-        file.write_all(b"\n")?;
-        let size = file.seek(SeekFrom::End(0))?;
+        file.0.write_all(b"\n")?;
+        let size = file.0.seek(SeekFrom::End(0))?;
         Ok(Journal {
             number,
             file,
@@ -308,11 +331,34 @@ impl Library {
     }
 }
 
+/// The open file of a journal, locked so that no other window of the program works on the same job.
+#[derive(Debug)]
+pub struct Held(File);
+
+impl Held {
+    /// `None` if somebody else holds it.
+    fn hold(file: File) -> io::Result<Option<Self>> {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Closing would do the same, but not while a program that has just been started from here still
+        // has all our files for a moment.
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
 /// The journal of a job that is working.
 #[derive(Debug)]
 pub struct Journal {
     pub number: u64,
-    file: File,
+    file: Held,
     /// All facts that were written, also those that did not become true.
     facts: usize,
     live: usize,
@@ -332,7 +378,7 @@ impl Journal {
         self.size += line.len() as u64;
         // A full disk under the state folder must not keep anybody from moving files away. The job goes
         // on without a journal and says so.
-        self.broken = self.file.write_all(&line).is_err();
+        self.broken = self.file.0.write_all(&line).is_err();
     }
 
     /// Whether a line could not be written.
@@ -380,15 +426,11 @@ impl Journal {
     /// Everything before this is safe on the disk.
     pub fn durable(&mut self) {
         self.add("durable", |_| {});
-        let _ = self.file.sync_data();
+        let _ = self.file.0.sync_data();
     }
 
     pub fn decided(&mut self, decided: &Decided) {
-        self.add("decided", |line| {
-            line.path(&decided.target);
-            line.number(decided.answer as u64);
-            line.item(&decided.item);
-        });
+        self.add("decided", |line| decided.write(line));
     }
 
     /// A source gets another name than expected.
@@ -399,9 +441,19 @@ impl Journal {
         });
     }
 
-    /// A person agreed to lose what is replaced where there is no trash.
-    pub fn replaces_for_good(&mut self) {
-        self.add("for-good", |_| {});
+    /// Something is about to come back from the trash, and then its description has to go.
+    pub fn restores(&mut self, path: &Path, place: &Place) {
+        self.add("restoring", |line| {
+            line.path(path);
+            line.path(&place.file);
+            line.path(&place.info);
+        });
+    }
+
+    /// A folder or an empty file is about to be made. Its number is only known afterwards, so the fact
+    /// comes later, and a crash may come in between. An empty path means that nothing was made.
+    pub fn makes(&mut self, path: &Path) {
+        self.add("making", |line| line.path(path));
     }
 
     /// Something unfinished is about to be made in this folder.
@@ -421,7 +473,7 @@ impl Journal {
 
     /// Makes sure that the journal survives a power cut.
     pub fn save(&mut self) {
-        let _ = self.file.sync_data();
+        let _ = self.file.0.sync_data();
     }
 
     /// Writes the last line. Returns whether the job can be undone.
@@ -574,9 +626,19 @@ impl<'a> Fields<'a> {
 
 const FORMAT: u32 = 1;
 
-impl Header {
+impl Decided {
     fn write(&self, line: &mut Line<'_>) {
+        line.path(&self.target);
+        line.number(self.answer as u64);
+        line.item(&self.item);
+    }
+}
+
+impl Header {
+    /// `rest` is the length of everything else that belongs to the beginning.
+    fn write(&self, line: &mut Line<'_>, rest: u64) {
         line.number(u64::from(FORMAT));
+        line.number(rest);
         line.number(self.kind as u64);
         line.bytes(self.token.as_bytes());
         line.number(self.started);
@@ -586,11 +648,12 @@ impl Header {
         line.bytes(self.boot.as_bytes());
     }
 
-    fn read(fields: &mut Fields<'_>) -> Option<Self> {
+    fn read(fields: &mut Fields<'_>) -> Option<(Self, u64)> {
         if fields.number::<u32>()? != FORMAT {
             return None;
         }
-        Some(Self {
+        let rest = fields.number()?;
+        let header = Self {
             kind: match fields.number::<u8>()? {
                 0 => JobKind::Copy,
                 1 => JobKind::Move,
@@ -609,7 +672,8 @@ impl Header {
             first_name: fields.name()?,
             undoes: Some(fields.number()?).filter(|&number| number != 0),
             boot: String::from_utf8(fields.bytes()?).ok()?,
-        })
+        };
+        Some((header, rest))
     }
 }
 
@@ -762,19 +826,26 @@ impl Fact {
     }
 }
 
-/// Reads all lines that are whole. `None` if there is no beginning.
+/// Reads all lines that are whole. `None` if there is no complete beginning.
 fn read(text: &[u8]) -> Option<Record> {
-    let mut lines = text.split(|&b| b == b'\n').filter_map(Fields::of);
-    let (word, mut fields) = lines.next()?;
+    let mut lines = text.split(|&b| b == b'\n');
+    let first = lines.next()?;
+    let (word, mut fields) = Fields::of(first)?;
     if word != b"job" {
         return None;
     }
+    let (header, rest) = Header::read(&mut fields)?;
+    if (text.len() as u64) < first.len() as u64 + 1 + rest {
+        return None;
+    }
     let mut record = Record {
-        header: Header::read(&mut fields)?,
+        header,
         selected: Vec::new(),
         decided: Vec::new(),
         aliases: Vec::new(),
         folders: Vec::new(),
+        restoring: None,
+        making: None,
         facts: Vec::new(),
         durable: 0,
         unfinished_whole: None,
@@ -782,7 +853,7 @@ fn read(text: &[u8]) -> Option<Record> {
         incomplete: false,
         end: None,
     };
-    for (word, mut fields) in lines {
+    for (word, mut fields) in lines.filter_map(Fields::of) {
         let _ = record.line(word, &mut fields);
     }
     Some(record)
@@ -793,7 +864,21 @@ impl Record {
         match word {
             b"item" => self.selected.push(Selected::read(fields)?),
             // A damaged fact keeps its place, because others are counted by their place.
-            b"fact" => self.facts.push(Fact::read(fields)),
+            b"fact" => {
+                self.facts.push(Fact::read(fields));
+                self.making = None;
+            }
+            b"restoring" => {
+                let path = fields.path()?;
+                let place = Place {
+                    file: fields.path()?,
+                    info: fields.path()?,
+                };
+                self.restoring = Some((path, place));
+            }
+            b"making" => {
+                self.making = Some(fields.path()?).filter(|path| !path.as_os_str().is_empty());
+            }
             b"void" => {
                 let (from, to): (usize, usize) = (fields.number()?, fields.number()?);
                 let to = to.min(self.facts.len());
@@ -831,7 +916,7 @@ impl Record {
     }
 }
 
-/// Reads the first and the last line. `Ok(None)` if there is not one whole line.
+/// Reads the first and the last line. `Ok(None)` if the beginning is not complete.
 fn peek(path: &Path, number: u64) -> io::Result<Option<Peek>> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
@@ -839,19 +924,23 @@ fn peek(path: &Path, number: u64) -> io::Result<Option<Peek>> {
     Read::by_ref(&mut file)
         .take(16 << 10)
         .read_to_end(&mut start)?;
-    let Some(line) = start.split(|&b| b == b'\n').next().and_then(Fields::of) else {
+    let first = start.split(|&b| b == b'\n').next().unwrap_or_default();
+    let Some(line) = Fields::of(first) else {
         return Ok(None);
     };
     let header = match line {
         (b"job", mut fields) => Header::read(&mut fields),
         _ => None,
     };
-    let Some(header) = header else {
+    let Some((header, rest)) = header else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "written by another version",
         ));
     };
+    if size < first.len() as u64 + 1 + rest {
+        return Ok(None);
+    }
     file.seek(SeekFrom::Start(size.saturating_sub(256)))?;
     let mut last = Vec::new();
     file.read_to_end(&mut last)?;
@@ -905,6 +994,8 @@ pub fn first_name(paths: &[PathBuf]) -> OsString {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
     use tempfile::tempdir;
 
@@ -979,6 +1070,35 @@ mod tests {
         ]
     }
 
+    fn start(library: &Library, selected: &[Selected]) -> io::Result<Journal> {
+        library.create(&Start {
+            header: &header(),
+            selected,
+            decided: &[],
+            replace_for_good: false,
+        })
+    }
+
+    #[test]
+    fn a_beginning_that_is_not_complete_is_no_beginning() {
+        let temp = tempdir().unwrap();
+        let library = Library::open(temp.path()).unwrap();
+        let selected = ["/a", "/b"].map(|path| Selected {
+            path: PathBuf::from(path),
+            goal: None,
+            item: None,
+        });
+        drop(start(&library, &selected).unwrap());
+        let text = fs::read(library.path(1)).unwrap();
+        assert_eq!(library.read(1).unwrap().selected.len(), 2);
+        for length in 0..text.len() {
+            fs::write(library.path(1), &text[..length]).unwrap();
+            assert!(library.read(1).is_err(), "cut at {length}");
+            assert!(library.peek_all().unwrap().is_empty());
+            assert!(!library.path(1).exists());
+        }
+    }
+
     #[test]
     fn everything_that_is_written_can_be_read() {
         let temp = tempdir().unwrap();
@@ -995,8 +1115,20 @@ mod tests {
                 item: None,
             },
         ];
+        let decided = Decided {
+            target: PathBuf::from("/to/new"),
+            answer: Answer::KeepBoth,
+            item: item(2),
+        };
         let header = header();
-        let mut journal = library.create(&header, &selected).unwrap();
+        let mut journal = library
+            .create(&Start {
+                header: &header,
+                selected: &selected,
+                decided: slice::from_ref(&decided),
+                replace_for_good: true,
+            })
+            .unwrap();
         for fact in all_facts() {
             journal.fact(&fact);
         }
@@ -1004,20 +1136,18 @@ mod tests {
         journal.durable();
         journal.alias(Path::new("/s"), Path::new("/s (2)"));
         journal.works_in(Path::new("/to here"));
-        journal.replaces_for_good();
-        let decided = Decided {
-            target: PathBuf::from("/to/new"),
-            answer: Answer::KeepBoth,
-            item: item(2),
+        let later = Decided {
+            target: PathBuf::from("/to/other"),
+            ..decided.clone()
         };
-        journal.decided(&decided);
+        journal.decided(&later);
         let number = journal.number;
         assert!(journal.end(End::Failed));
 
         let record = library.read(number).unwrap();
         assert_eq!(record.header, header);
         assert_eq!(record.selected, selected);
-        assert_eq!(record.decided, [decided]);
+        assert_eq!(record.decided, [decided, later]);
         assert_eq!(record.aliases.len(), 1);
         assert_eq!(record.folders, [Path::new("/to here")]);
         assert!(record.replace_for_good && record.unfinished_whole.is_none());
@@ -1032,7 +1162,7 @@ mod tests {
     fn a_line_that_was_cut_anywhere_is_ignored() {
         let temp = tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
-        let mut journal = library.create(&header(), &[]).unwrap();
+        let mut journal = start(&library, &[]).unwrap();
         let facts = all_facts();
         journal.fact(&facts[0]);
         let whole = fs::read(library.path(1)).unwrap().len();
@@ -1069,11 +1199,11 @@ mod tests {
     fn a_working_job_is_not_taken_for_an_interrupted_one() {
         let temp = tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
-        let journal = library.create(&header(), &[]).unwrap();
+        let journal = start(&library, &[]).unwrap();
         assert!(library.lock(journal.number).unwrap().is_none());
         drop(journal);
         assert!(library.lock(1).unwrap().is_some());
-        assert_eq!(library.create(&header(), &[]).unwrap().number, 2);
+        assert_eq!(start(&library, &[]).unwrap().number, 2);
     }
 
     #[test]
@@ -1081,7 +1211,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
         for number in 1..=6 {
-            let mut journal = library.create(&header(), &[]).unwrap();
+            let mut journal = start(&library, &[]).unwrap();
             journal.fact(&all_facts()[0]);
             if number != 2 {
                 journal.end(End::Done);
@@ -1102,7 +1232,7 @@ mod tests {
     fn a_job_with_too_many_facts_cannot_be_undone() {
         let temp = tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
-        let mut journal = library.create(&header(), &[]).unwrap();
+        let mut journal = start(&library, &[]).unwrap();
         journal.largest = 200;
         for _ in 0..10 {
             journal.fact(&all_facts()[0]);
@@ -1118,7 +1248,7 @@ mod tests {
     fn peek_finds_the_end() {
         let temp = tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
-        let mut journal = library.create(&header(), &[]).unwrap();
+        let mut journal = start(&library, &[]).unwrap();
         journal.fact(&all_facts()[0]);
         assert!(library.peek_all().unwrap()[0].end.is_none());
         journal.end(End::Done);

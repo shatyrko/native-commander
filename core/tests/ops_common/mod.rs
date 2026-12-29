@@ -23,7 +23,7 @@ use tempfile::TempDir;
 /// Longer than anything here should take, also on a busy machine.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-pub type Tweak = Box<dyn Fn(&Path, &mut Volume) + Send + Sync>;
+type Tweak = Box<dyn Fn(&Path, &mut Volume) + Send + Sync>;
 
 /// The real answers of the system, except that the second disk ends at its temporary folder. So its
 /// trash is in there as well.
@@ -47,26 +47,11 @@ impl Volumes for TestVolumes {
     }
 }
 
-/// Starts an engine for the folders of a [`World`], perhaps one that belongs to another process.
-pub fn engine_in(
-    first: &Path,
-    second: Option<&Path>,
-    tweak: Option<Tweak>,
-    notes: Arc<AtomicUsize>,
-) -> Engine {
-    let mut config = Config::new(first.join("state"), first.join("data"), move || {
-        notes.fetch_add(1, Ordering::Relaxed);
-    });
-    config.volumes = Arc::new(TestVolumes {
-        second: second.map(|path| (path.to_owned(), fs::metadata(path).unwrap().dev())),
-        tweak,
-    });
-    Engine::new(config)
-}
-
 pub struct World {
-    pub first: TempDir,
-    second: Option<TempDir>,
+    first: PathBuf,
+    second: Option<PathBuf>,
+    /// The same folders, which disappear with this.
+    temp: Vec<TempDir>,
     engine: Option<Engine>,
     pub notes: Arc<AtomicUsize>,
 }
@@ -78,8 +63,9 @@ impl World {
             fs::create_dir(first.path().join(name)).unwrap();
         }
         let mut world = Self {
-            first,
+            first: first.path().to_owned(),
             second: None,
+            temp: vec![first],
             engine: None,
             notes: Arc::default(),
         };
@@ -93,8 +79,22 @@ impl World {
         let mut world = Self::new();
         let second = tempfile::tempdir_in("/dev/shm").unwrap();
         let device = |path: &Path| fs::metadata(path).unwrap().dev();
-        assert_ne!(device(second.path()), device(world.first.path()));
-        world.second = Some(second);
+        assert_ne!(device(second.path()), device(&world.first));
+        world.second = Some(second.path().to_owned());
+        world.temp.push(second);
+        world.start(None);
+        world
+    }
+
+    /// The world of another process, which also removes the folders.
+    pub fn of_somebody_else(first: PathBuf, second: Option<PathBuf>) -> Self {
+        let mut world = Self {
+            first,
+            second,
+            temp: Vec::new(),
+            engine: None,
+            notes: Arc::default(),
+        };
         world.start(None);
         world
     }
@@ -112,18 +112,24 @@ impl World {
     fn start(&mut self, tweak: Option<Tweak>) {
         // The old one first: two engines at once would be two windows of the program.
         self.engine = None;
-        let second = self.second.as_ref().map(TempDir::path);
-        self.engine = Some(engine_in(
-            self.first.path(),
-            second,
+        let notes = self.notes.clone();
+        let mut config = Config::new(self.path("state"), self.path("data"), move || {
+            notes.fetch_add(1, Ordering::Relaxed);
+        });
+        let second = self.second.clone();
+        config.volumes = Arc::new(TestVolumes {
+            second: second.map(|path| {
+                let device = fs::metadata(&path).unwrap().dev();
+                (path, device)
+            }),
             tweak,
-            self.notes.clone(),
-        ));
+        });
+        self.engine = Some(Engine::new(config));
     }
 
     /// The folder on the second disk.
     pub fn second(&self) -> Option<&Path> {
-        self.second.as_ref().map(TempDir::path)
+        self.second.as_deref()
     }
 
     pub fn stop(&mut self) {
@@ -135,12 +141,12 @@ impl World {
     }
 
     pub fn path(&self, path: impl AsRef<Path>) -> PathBuf {
-        self.first.path().join(path)
+        self.first.join(path)
     }
 
     /// A path on the second disk.
     pub fn far(&self, path: impl AsRef<Path>) -> PathBuf {
-        self.second.as_ref().unwrap().path().join(path)
+        self.second.as_ref().unwrap().join(path)
     }
 
     pub fn write(&self, path: impl AsRef<Path>, text: &str) -> PathBuf {
@@ -212,10 +218,9 @@ impl World {
 
     /// No unfinished file is anywhere, and every file in the trash has its description.
     pub fn assert_tidy(&self) {
-        let mut roots = vec![self.first.path().to_owned()];
-        roots.extend(self.second.as_ref().map(|second| second.path().to_owned()));
-        for root in roots {
-            assert_nothing_unfinished(&root);
+        for root in [Some(&self.first), self.second.as_ref()] {
+            root.into_iter()
+                .for_each(|root| assert_nothing_unfinished(root));
         }
         let names = |folder: &str| {
             let mut names: Vec<String> = fs::read_dir(self.path("data/Trash").join(folder))
