@@ -32,7 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.onOpened = { [weak self] error in
                 if let error { fail(error) }
                 Task {
-                    while controller.table.icons.isFetching {
+                    // The icon service of the system may not answer for minutes.
+                    let waiting = Stopwatch()
+                    while controller.table.icons.isFetching, waiting.milliseconds < 10_000 {
                         try? await Task.sleep(for: .milliseconds(20))
                     }
                     self?.saveScreenshot(to: file)
