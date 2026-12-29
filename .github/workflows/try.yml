@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-26-intel, macos-15-intel]
+        system: [macos-26-intel, macos-26]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 15
     steps:
@@ -26,11 +26,10 @@ jobs:
         run: cd macos && swift build --target NativeCommander
   test:
     name: Test (${{ matrix.system }})
-    needs: compile
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-26-intel, macos-15-intel]
+        system: [macos-26-intel, macos-15-intel, macos-26, macos-15]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 25
     steps:
@@ -85,11 +84,10 @@ jobs:
           swift "$RUNNER_TEMP/icon.swift" macos/build/NativeCommander.app
   compare:
     name: Compare (${{ matrix.system }})
-    needs: compile
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-15-intel]
+        system: [macos-26-intel, macos-15]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 25
     steps:
