@@ -544,7 +544,7 @@ impl Engine {
                     sources: sources.clone(),
                     goals,
                 };
-                let task = Task::Transfer(order, options);
+                let task = Task::Transfer(order, *options);
                 self.begin(job_kind(kind), folder, sources, task)
             }
             Again::Paths(paths) => {

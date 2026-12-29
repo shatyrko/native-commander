@@ -334,7 +334,7 @@ impl<'w> Transfer<'w> {
             };
             self.worker
                 .job
-                .try_again_with(Again::Transfer(self.kind, again, options));
+                .try_again_with(Again::Transfer(self.kind, again, Box::new(options)));
         }
         result.map(|()| self.left)
     }
