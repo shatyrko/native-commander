@@ -17,6 +17,7 @@ use nc_core::ops::{
     TransferKind,
 };
 use ops_common::*;
+use rustix::fs::{XattrFlags, getxattr, setxattr};
 
 #[test]
 fn a_folder_arrives_with_everything_that_belongs_to_it() {
@@ -55,6 +56,33 @@ fn a_folder_arrives_with_everything_that_belongs_to_it() {
     world.assert_tidy();
     set_mode(&world.path("a/f/sub"), 0o700);
     set_mode(&world.path("b/f/sub"), 0o700);
+}
+
+#[test]
+fn what_is_read_only_keeps_its_attributes() {
+    let world = World::new();
+    let file = world.write("a/f/file", "x");
+    let folder = world.path("a/f");
+    for path in [&file, &folder] {
+        if setxattr(path, "user.note", b"kept", XattrFlags::empty()).is_err() {
+            return; // Not every file system has attributes.
+        }
+    }
+    set_mode(&file, 0o400);
+    set_mode(&folder, 0o500);
+
+    let job = world.copy(slice::from_ref(&folder), &world.path("b"));
+    assert_eq!(job.state, JobState::Done, "{job:#?}");
+    assert!(job.notes.is_empty(), "{:?}", job.notes);
+    for (path, mode) in [("b/f/file", 0o400), ("b/f", 0o500)] {
+        let copy = world.path(path);
+        let mut value = [0; 16];
+        let length = getxattr(&copy, "user.note", &mut value).unwrap();
+        assert_eq!(&value[..length], b"kept", "{path}");
+        assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o7777, mode, "{path}");
+    }
+    set_mode(&folder, 0o700);
+    set_mode(&world.path("b/f"), 0o700);
 }
 
 #[test]

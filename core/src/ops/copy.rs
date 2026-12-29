@@ -196,9 +196,10 @@ pub fn copy_details(from: &OwnedFd, to: &OwnedFd, source: &Info) -> bool {
         (false, Kind::Folder) => source.mode & 0o1777,
         (false, _) => source.mode & 0o777,
     };
-    // The permissions come before the attributes, because an access list contains them as well.
-    complete &= fchmod(to, sys::mode_bits(mode)).is_ok();
+    // The attributes come before the permissions, because nothing can be added to what is read-only. An
+    // access list agrees with the permissions of its source, so setting those afterwards keeps it.
     complete &= copy_attributes(from, to);
+    complete &= fchmod(to, sys::mode_bits(mode)).is_ok();
     complete &= futimens(to, &times(source)).is_ok();
     complete
 }
