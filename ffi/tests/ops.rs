@@ -260,6 +260,23 @@ fn a_plan_with_a_conflict_becomes_a_job_and_is_undone() {
         // SAFETY: the engine is alive.
         world.done(unsafe { nc_engine_redo(engine) });
         assert_eq!(fs::read_to_string(world.path("b/two")).unwrap(), "two");
+
+        // The same by the name of the step.
+        // SAFETY: the engine is alive, and the view until it is freed.
+        unsafe {
+            let view = nc_steps_view(engine);
+            assert_eq!(nc_steps_view_count(view), 1);
+            let mut step = NcStep::default();
+            assert!(!nc_steps_view_step(view, 1, &mut step));
+            assert!(nc_steps_view_step(view, 0, &mut step));
+            let folder = slice::from_raw_parts(step.to.bytes, step.to.length);
+            assert_eq!(folder, world.path("b").as_os_str().as_encoded_bytes());
+            assert_eq!((step.kind, step.state, step.items), (0, 0, 2));
+            assert_eq!(nc_engine_redo_step(engine, step.id), 0);
+            world.done(nc_engine_undo_step(engine, step.id));
+            nc_steps_view_free(view);
+        }
+        assert!(!world.path("b/two").exists());
     }
     assert!(world.calls.load(Ordering::Relaxed) > 0);
 }
@@ -446,6 +463,10 @@ fn null_and_unknown_numbers_are_harmless() {
             assert_eq!(nc_engine_make_file(engine, null(), 0, null(), 0, e), 0);
             assert_eq!(nc_engine_undo(engine), 0);
             assert_eq!(nc_engine_redo(engine), 0);
+            assert_eq!(nc_engine_undo_step(engine, 77), 0);
+            assert_eq!(nc_engine_redo_step(engine, 77), 0);
+            nc_steps_view_free(nc_steps_view(engine));
+            nc_steps_view_free(null_mut());
             nc_job_pause(engine, 77);
             nc_job_resume(engine, 77);
             nc_job_cancel(engine, 77);

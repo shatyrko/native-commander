@@ -427,6 +427,10 @@ int main(int argc, char *argv[]) {
         window.commands().run(u"terminal.toggle"_s);
         QTest::qWait(250);
     }
+    picture(u"history"_s, [&] {
+        window.commands().run(u"edit.history"_s);
+        QTest::qWait(150);
+    });
     picture(u"toolbar-page"_s, [&] {
         window.commands().run(u"view.toolbar"_s);
         QTest::qWait(200);

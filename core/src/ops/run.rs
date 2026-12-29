@@ -544,10 +544,11 @@ fn end(mut worker: Worker, header: &Header, result: Result<(), Halt>) {
         job.note(NoteKind::NoJournal, &shared.state_dir);
     }
     {
+        let first = shared.library.as_ref().and_then(|it| it.first_of(number));
         let mut history = lock(&shared.history);
         match header.kind {
             JobKind::Undo | JobKind::Redo => history.end(number, can_undo, end),
-            _ => history.add(number, header, can_undo),
+            _ => history.add(number, header, first.as_ref(), can_undo),
         }
         if let Some(library) = &shared.library {
             let gone = library.tidy(&history.in_use());

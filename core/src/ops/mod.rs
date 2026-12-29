@@ -36,6 +36,6 @@ pub use types::{
     Amount, Answer, Conflict, ConflictState, Contents, Expected, Failure, FailureKind, JobId,
     JobKind, JobSnapshot, JobState, Label, Note, NoteKind, PackFormat, PackLevel, PackRequest,
     PlanId, PlanSnapshot, PlanState, Problem, ProblemKind, Question, Refused, Relation, Request,
-    Side, TransferKind,
+    Side, Step, StepState, TransferKind,
 };
 pub use volume::{Disk, NameRules, SystemVolumes, Volume, Volumes};

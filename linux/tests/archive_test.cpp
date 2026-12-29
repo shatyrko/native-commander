@@ -376,7 +376,8 @@ private slots:
         QVERIFY(m_opened.constFirst().startsWith(m_home->path()));
         QVERIFY(copy.open(QIODevice::ReadOnly));
         QCOMPARE(copy.readAll(), "pack the tent");
-        QVERIFY(!QFileInfo(copy).isWritable());
+        // Nothing is locked for root, so this looks at the permissions themselves.
+        QVERIFY(!(copy.permissions() & QFile::WriteOwner));
     }
 
     void aLockedFileIsOpenedAfterItsPassword() {

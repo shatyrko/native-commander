@@ -193,6 +193,24 @@ public:
         QByteArray firstName;
     };
 
+    /// Something that was done, now or in an earlier run of the program.
+    struct Step {
+        enum class State {
+            CanUndo = 0,
+            CanRedo = 1,
+            Undone = 2, ///< And something else was done after that.
+            Final = 3,
+            Busy = 4,
+        };
+        quint64 id = 0;
+        Label what;
+        QByteArray newName; ///< The name that the first item was to get in `to`.
+        QByteArray from;
+        QByteArray to; ///< Empty for a job that brings nothing anywhere.
+        qint64 started = 0;
+        State state = State::Final;
+    };
+
     enum class PackFormat { Zip = 0, SevenZip = 1, TarGz = 2, TarXz = 3, TarZst = 4, Tar = 5 };
     enum class PackLevel { Fast = 0, Normal = 1, Best = 2 };
     struct PackOrder {
@@ -247,6 +265,10 @@ public:
     static QByteArray proposedName(const QList<QByteArray> &sources);
     JobId undo();
     JobId redo();
+    /// The newest first. Any of them can be undone, whatever was done after it.
+    QList<Step> steps() const;
+    JobId undo(const Step &step);
+    JobId redo(const Step &step);
     const std::optional<Label> &undoLabel() const { return m_undo; }
     const std::optional<Label> &redoLabel() const { return m_redo; }
 
@@ -291,6 +313,7 @@ private:
 
 /// "Copying 3 items", "Copied photo.jpg".
 QString describe(const Operations::Job &job);
+QString describe(const Operations::Step &step);
 /// "3 of 20 files · 1.2 GB of 4 GB · 120 MB/s · 2 min left"
 QString progressText(const Operations::Job &job);
 QString durationText(double seconds);

@@ -18,8 +18,8 @@ use crate::error::NcError;
 use crate::guard::guarded;
 use crate::marks::NcBytes;
 pub use types::{
-    NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcNote, NcPlan, NcProblem, NcText,
-    NcVolume,
+    NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcNote, NcPlan, NcProblem, NcStep,
+    NcText, NcVolume,
 };
 pub use views::*;
 
@@ -525,6 +525,26 @@ pub unsafe extern "C" fn nc_engine_undo(engine: *mut NcEngine) -> u64 {
 pub unsafe extern "C" fn nc_engine_redo(engine: *mut NcEngine) -> u64 {
     // SAFETY: the same promise.
     unsafe { ask(engine, 0, |engine| number(engine.redo())) }
+}
+
+/// Turns back one step, whatever was done after it.
+///
+/// # Safety
+/// `engine` is null or a living engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_engine_undo_step(engine: *mut NcEngine, step: u64) -> u64 {
+    // SAFETY: the same promise.
+    unsafe { ask(engine, 0, |engine| number(engine.undo_step(step))) }
+}
+
+/// Does one step again that was undone.
+///
+/// # Safety
+/// `engine` is null or a living engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_engine_redo_step(engine: *mut NcEngine, step: u64) -> u64 {
+    // SAFETY: the same promise.
+    unsafe { ask(engine, 0, |engine| number(engine.redo_step(step))) }
 }
 
 // ---- Commands for jobs -------------------------------------------------------------------------

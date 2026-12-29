@@ -77,6 +77,11 @@ Undoing follows the same rules: it never overwrites, and it leaves alone what wa
 meantime. It lists what it could not undo and why. Redo is undoing the undo. Deleting for good, and
 replacing without a trash, cannot be undone.
 
+**The history** lists every job of the past with its time, its folders and what can still be done about it.
+Any step can be undone or repeated, whatever was done after it. If a later step is in the way, for example
+because it gave the file another name, nothing happens to that file, and the step can be tried again once
+the later one is undone. Until then it does not hold up the ordinary undo.
+
 The history survives a restart of the program. It has the last 500 jobs, or fewer if they need more than
 64 MiB. A single job that writes more than 128 MiB into its journal cannot be undone.
 

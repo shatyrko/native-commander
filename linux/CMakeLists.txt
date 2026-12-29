@@ -62,6 +62,7 @@ add_library(window STATIC
     src/folder_watcher.cpp
     src/format.cpp
     src/highlighter.cpp
+    src/history_window.cpp
     src/icons.cpp
     src/job_panel.cpp
     src/keys_list.cpp

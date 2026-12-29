@@ -581,6 +581,41 @@ pub struct Expected {
     pub bytes_done: u64,
 }
 
+/// What can still be done about a step of the past.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum StepState {
+    /// It can be undone.
+    CanUndo = 0,
+    /// It was undone and can be repeated.
+    CanRedo = 1,
+    /// It was undone, and something else was done after that.
+    Undone = 2,
+    /// It cannot be undone, for example because it deleted something for good.
+    Final = 3,
+    /// It is being undone or repeated right now.
+    Busy = 4,
+}
+
+/// Something that was done with files, now or in an earlier run of the program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// Names the step, also after a restart of the program.
+    pub id: u64,
+    /// What it was about.
+    pub label: Label,
+    /// When it started, in seconds since 1970.
+    pub started: u64,
+    /// Where the first item was.
+    pub from: PathBuf,
+    /// Where it went. Empty for a job that brings nothing anywhere.
+    pub to: PathBuf,
+    /// The name that the first item was to get there. Empty like `to`.
+    pub new_name: OsString,
+    /// What can be done about it.
+    pub state: StepState,
+}
+
 /// What an undo or a redo would be about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Label {

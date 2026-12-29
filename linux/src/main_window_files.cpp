@@ -9,6 +9,7 @@
 #include "copy_dialog.h"
 #include "dialog.h"
 #include "format.h"
+#include "history_window.h"
 #include "job_panel.h"
 #include "menu.h"
 #include "notice.h"
@@ -101,6 +102,14 @@ void MainWindow::addOperationCommands() {
                      m_notice->show(tr("There is nothing to redo"));
              })
         .possible = [this] { return m_canRedo; };
+    m_commands.add(u"edit.history"_s, edit, tr("History…"), Icon::Clock, u"Ctrl+Alt+Z"_s, [this] {
+        auto *history = new HistoryWindow(this, m_operations);
+        connect(history->list(), &HistoryList::folderWanted, this,
+                [this](const QByteArray &folder, const QByteArray &name) {
+                    active()->open(folder, name);
+                });
+        history->open(history->list());
+    });
     m_commands
         .add(u"edit.copy"_s, edit, tr("Copy"), Icon::Copy, u"Ctrl+C Ctrl+Ins"_s,
              [this] {

@@ -66,6 +66,7 @@ Operations::Conflict conflictOf(const NcConflict &from) {
 struct FreeView {
     void operator()(NcPlanView *view) const { nc_plan_view_free(view); }
     void operator()(NcJobsView *view) const { nc_jobs_view_free(view); }
+    void operator()(NcStepsView *view) const { nc_steps_view_free(view); }
     void operator()(NcExpectedView *view) const { nc_expected_view_free(view); }
 };
 template<typename View> using Held = std::unique_ptr<View, FreeView>;
@@ -424,6 +425,33 @@ Operations::JobId Operations::redo() {
     return nc_engine_redo(m_engine->handle);
 }
 
+QList<Operations::Step> Operations::steps() const {
+    const Held<NcStepsView> view(nc_steps_view(m_engine->handle));
+    QList<Step> steps;
+    const size_t count = nc_steps_view_count(view.get());
+    for (size_t place = 0; place < count; ++place) {
+        NcStep from;
+        if (!nc_steps_view_step(view.get(), place, &from))
+            continue;
+        steps.append({from.id,
+                      {static_cast<JobKind>(from.kind), from.items, exact(from.first_name)},
+                      exact(from.new_name),
+                      exact(from.from),
+                      exact(from.to),
+                      static_cast<qint64>(from.started),
+                      static_cast<Step::State>(from.state)});
+    }
+    return steps;
+}
+
+Operations::JobId Operations::undo(const Step &step) {
+    return nc_engine_undo_step(m_engine->handle, step.id);
+}
+
+Operations::JobId Operations::redo(const Step &step) {
+    return nc_engine_redo_step(m_engine->handle, step.id);
+}
+
 // ---- Commands for jobs ----
 
 void Operations::pause(JobId job) {
@@ -561,6 +589,15 @@ QString describe(const Operations::Job &job) {
         return (over ? tr("Redone: %1") : tr("Redoing: %1")).arg(what);
     }
     return what;
+}
+
+QString describe(const Operations::Step &step) {
+    Operations::Job job;
+    job.kind = step.what.kind;
+    job.items = step.what.items;
+    job.firstName = step.what.firstName;
+    job.state = Operations::JobState::Done;
+    return describe(job);
 }
 
 QString progressText(const Operations::Job &job) {

@@ -22,7 +22,7 @@ use super::trash::{SystemTrash, Trashes};
 use super::tree::split;
 use super::types::{
     Answer, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PackFormat, PackRequest,
-    PlanId, PlanSnapshot, Refused, Relation, Request, TransferKind,
+    PlanId, PlanSnapshot, Refused, Relation, Request, Step, TransferKind,
 };
 use super::volume::{SystemVolumes, Volumes};
 use crate::archive;
@@ -433,12 +433,28 @@ impl Engine {
 
     /// Turns back the last job. `None` if there is nothing to turn back.
     pub fn undo(&self) -> Option<JobId> {
-        self.turn_back(Way::Undo)
+        self.turn_back(Way::Undo, None)
     }
 
     /// Does again what was undone last.
     pub fn redo(&self) -> Option<JobId> {
-        self.turn_back(Way::Redo)
+        self.turn_back(Way::Redo, None)
+    }
+
+    /// Everything that was done, also in earlier runs of the program, the newest first.
+    pub fn steps(&self) -> Vec<Step> {
+        lock(&self.shared.history).steps()
+    }
+
+    /// Turns back one step of [`Engine::steps`], whatever was done after it. What that has changed stays
+    /// as it is. `None` if this step cannot be undone.
+    pub fn undo_step(&self, step: u64) -> Option<JobId> {
+        self.turn_back(Way::Undo, Some(step))
+    }
+
+    /// Does one step again that was undone.
+    pub fn redo_step(&self, step: u64) -> Option<JobId> {
+        self.turn_back(Way::Redo, Some(step))
     }
 
     /// What [`Engine::undo`] would turn back.
@@ -472,9 +488,9 @@ impl Engine {
         }
     }
 
-    fn turn_back(&self, way: Way) -> Option<JobId> {
+    fn turn_back(&self, way: Way, step: Option<u64>) -> Option<JobId> {
         self.let_small_jobs_end();
-        let entry = lock(&self.shared.history).take(way)?;
+        let entry = lock(&self.shared.history).take(way, step)?;
         let label = entry.label();
         let mut job = Job::new(
             self.new_job_id(),

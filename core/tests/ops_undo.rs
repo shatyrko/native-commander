@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 use std::slice;
 
-use nc_core::ops::{Answer, FailureKind, JobKind, JobState, TransferKind};
+use nc_core::ops::{Answer, FailureKind, JobKind, JobState, StepState, TransferKind};
 use ops_common::*;
 
 #[test]
@@ -286,4 +286,89 @@ fn an_undo_at_once_means_the_newest_change() {
         world.done(engine.undo().unwrap());
         assert_eq!(names_in(&folder), ["one", "two"], "round {round}");
     }
+}
+
+/// The kind, the first name and the state of every step.
+#[cfg(target_os = "linux")]
+fn steps(world: &World) -> Vec<(JobKind, String, StepState)> {
+    let steps = world.engine().steps();
+    let tell = |step: &nc_core::ops::Step| {
+        let name = step.label.first_name.to_string_lossy().into_owned();
+        (step.label.kind, name, step.state)
+    };
+    steps.iter().map(tell).collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn any_step_can_be_undone_also_after_a_restart() {
+    let mut world = World::new();
+    let one = world.write("a/one", "1");
+    let two = world.write("a/two", "2");
+    world.copy(slice::from_ref(&one), &world.path("b"));
+    world.done(world.engine().rename(vec![(two, "zwei".into())]).unwrap());
+    world.done(world.engine().trash(vec![one.clone()]).unwrap());
+    let all = [
+        (JobKind::Trash, "one".to_owned(), StepState::CanUndo),
+        (JobKind::Rename, "two".to_owned(), StepState::CanUndo),
+        (JobKind::Copy, "one".to_owned(), StepState::CanUndo),
+    ];
+    assert_eq!(steps(&world), all);
+
+    world.restart();
+    assert_eq!(steps(&world), all, "the history is on the disk");
+    let step = world.engine().steps()[2].clone();
+    assert_eq!((step.from, step.to), (world.path("a"), world.path("b")));
+    assert_eq!(world.engine().steps()[1].new_name, "zwei");
+    assert!(step.started > 1_700_000_000);
+
+    // The oldest one, although two others came after it.
+    world.done(world.engine().undo_step(step.id).unwrap());
+    assert!(names_in(&world.path("b")).is_empty());
+    assert_eq!(names_in(&world.path("a")), ["zwei"], "nothing else changes");
+    assert_eq!(steps(&world)[2].2, StepState::CanRedo);
+    assert_eq!(world.engine().undo_step(step.id), None, "only once");
+    world.done(world.engine().redo_step(step.id).unwrap());
+    assert_eq!(names_in(&world.path("b")), ["one"]);
+    assert_eq!(steps(&world), all);
+    assert_eq!(world.engine().undo_step(999), None);
+
+    // An undo without a name still means the newest, which is the repeated one now.
+    let label = world.engine().undo_label().unwrap();
+    assert_eq!(label.kind, JobKind::Copy);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_step_that_depends_on_a_later_one_waits_for_it() {
+    let world = World::new();
+    let one = world.write("a/one", "1");
+    world.move_to(slice::from_ref(&one), &world.path("b"));
+    let there = world.path("b/one");
+    world.done(world.engine().rename(vec![(there, "uno".into())]).unwrap());
+    let ids: Vec<u64> = world.engine().steps().iter().map(|step| step.id).collect();
+
+    // The file that was moved has another name now, so it is left alone.
+    let job = world.wait(world.engine().undo_step(ids[1]).unwrap());
+    assert_eq!(job.state, JobState::DoneWithFailures);
+    assert_eq!(read(world.path("b/uno")), "1");
+    assert_eq!(steps(&world)[1].2, StepState::CanUndo, "it is not lost");
+    // It is not in the way either.
+    assert_eq!(world.engine().undo_label().unwrap().kind, JobKind::Rename);
+    world.done(world.engine().undo().unwrap());
+    world.done(world.engine().undo_step(ids[1]).unwrap());
+    assert_eq!(read(one), "1");
+    world.assert_tidy();
+}
+
+#[test]
+fn what_is_gone_for_good_is_in_the_history_too() {
+    let world = World::new();
+    let one = world.write("a/one", "1");
+    world.done(world.engine().delete_for_good(vec![one]).unwrap());
+    let step = world.engine().steps()[0].clone();
+    assert_eq!(step.label.kind, JobKind::Delete);
+    assert_eq!(step.state, StepState::Final);
+    assert_eq!(world.engine().undo_step(step.id), None);
+    assert_eq!(step.from, world.path("a"));
 }

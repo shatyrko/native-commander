@@ -3,6 +3,7 @@
 #include "clipboard.h"
 #include "conflicts_dialog.h"
 #include "copy_dialog.h"
+#include "history_window.h"
 #include "job_panel.h"
 #include "notice.h"
 
@@ -333,6 +334,54 @@ private slots:
         key(Qt::Key_Escape);
         QVERIFY(!dialog<JobPanel>());
         QVERIFY(list()->hasFocus());
+    }
+
+    void anyStepOfTheHistoryIsUndone() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        m_store->settings.askBeforeCopy = false;
+        m_store->settings.askBeforeTrash = false;
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F5);
+        QTRY_VERIFY(exists(u"to/a.txt"_s) && quiet());
+        put(u"b.txt"_s);
+        key(Qt::Key_F8);
+        QTRY_VERIFY(!exists(u"from/b.txt"_s) && quiet());
+
+        run("edit.history");
+        auto *history = dialog<HistoryWindow>();
+        QVERIFY(history);
+        HistoryList *steps = history->list();
+        QCOMPARE(steps->steps().size(), 2);
+        const auto copy = steps->steps().at(1);
+        QCOMPARE(describe(copy), u"Copied “a.txt”"_s);
+        QCOMPARE(QFile::decodeName(copy.to), at(u"to"_s));
+        QVERIFY(qAbs(copy.started - QDateTime::currentSecsSinceEpoch()) < 60);
+        // The copy, which was not the last thing.
+        QTest::mouseClick(steps->viewport(), Qt::LeftButton, {}, steps->buttonOf(copy.id).center());
+        QTRY_VERIFY(!exists(u"to/a.txt"_s));
+        QVERIFY(!exists(u"from/b.txt"_s));
+        QTRY_COMPARE(steps->steps().at(1).state, Operations::Step::State::CanRedo);
+        // Back again with the keys. They mean the step under the cursor.
+        steps->setFocus();
+        key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(exists(u"to/a.txt"_s));
+        QVERIFY(!exists(u"from/b.txt"_s));
+        QTRY_COMPARE(steps->steps().at(1).state, Operations::Step::State::CanUndo);
+        key(Qt::Key_Up);
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(exists(u"from/b.txt"_s));
+        QVERIFY(exists(u"to/a.txt"_s));
+        // Searching, and going to the folder.
+        steps->setFilter(u"a.txt"_s);
+        QVERIFY(steps->rectOf(copy.id).isValid());
+        QVERIFY(!steps->rectOf(steps->steps().at(0).id).isValid());
+        QTRY_VERIFY(quiet());
+        key(Qt::Key_Return);
+        QTRY_VERIFY(!dialog<HistoryWindow>());
+        QTRY_COMPARE(QFile::decodeName(m_window->active()->folder()), at(u"to"_s));
+        QTRY_COMPARE(current(), u"a.txt"_s);
     }
 
     void inOnePaneThePlanIsAlwaysShown() {

@@ -17,7 +17,6 @@ class ShelfTest : public WindowFixture {
     Shelf *shelf() const { return m_window->shelf(); }
     ShelfView *view() const { return m_window->shelfPanel()->view(); }
     QByteArray path(const QString &name) const { return QFile::encodeName(at(name)); }
-    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
 
     QStringList items(int section = 0) const {
         QStringList names;

@@ -117,6 +117,7 @@ protected:
         list()->setCursorPath(QFile::encodeName(name));
         QCOMPARE(current(), name);
     }
+    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
     bool quiet() const { return !m_window->operations().isAnythingRunning(); }
 
     void begin() {

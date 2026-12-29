@@ -18,7 +18,6 @@ class TerminalTest : public WindowFixture {
     TerminalPanel *panel() const { return m_window->terminal(); }
     TerminalView *view() const { return panel()->current(); }
     QString text() const { return view() ? view()->text() : u"(no terminal)"_s; }
-    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
 
     /// The shell is ready for the next command.
     bool waits() const { return view() && text().trimmed().endsWith(u'%'); }

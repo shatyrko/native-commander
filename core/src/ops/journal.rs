@@ -151,6 +151,8 @@ pub struct Record {
 pub struct Peek {
     pub number: u64,
     pub header: Header,
+    /// The first item that a person had selected.
+    pub first: Option<Selected>,
     pub end: Option<End>,
     /// Whether there is something to undo.
     pub can_undo: bool,
@@ -215,6 +217,11 @@ impl Library {
             }
         }
         Ok(found)
+    }
+
+    /// The first item of a job.
+    pub fn first_of(&self, number: u64) -> Option<Selected> {
+        peek(&self.path(number), number).ok()??.first
     }
 
     pub fn read(&self, number: u64) -> io::Result<Record> {
@@ -926,7 +933,8 @@ fn peek(path: &Path, number: u64) -> io::Result<Option<Peek>> {
     Read::by_ref(&mut file)
         .take(16 << 10)
         .read_to_end(&mut start)?;
-    let first = start.split(|&b| b == b'\n').next().unwrap_or_default();
+    let mut lines = start.split(|&b| b == b'\n');
+    let first = lines.next().unwrap_or_default();
     let Some(line) = Fields::of(first) else {
         return Ok(None);
     };
@@ -943,6 +951,12 @@ fn peek(path: &Path, number: u64) -> io::Result<Option<Peek>> {
     if size < first.len() as u64 + 1 + rest {
         return Ok(None);
     }
+    let item = lines.next().and_then(Fields::of);
+    let item = match item {
+        // Without another line behind it, this one may be cut.
+        Some((b"item", mut fields)) if lines.next().is_some() => Selected::read(&mut fields),
+        _ => None,
+    };
     file.seek(SeekFrom::Start(size.saturating_sub(256)))?;
     let mut last = Vec::new();
     file.read_to_end(&mut last)?;
@@ -964,6 +978,7 @@ fn peek(path: &Path, number: u64) -> io::Result<Option<Peek>> {
     Ok(Some(Peek {
         number,
         header,
+        first: item,
         end,
         can_undo,
     }))

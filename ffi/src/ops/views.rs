@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 use std::ptr;
 
-use nc_core::ops::{Expected, JobSnapshot, Label, PlanId, PlanSnapshot};
+use nc_core::ops::{Expected, JobSnapshot, Label, PlanId, PlanSnapshot, Step};
 
 use super::types::{
-    NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcNote, NcPlan, NcProblem, NcText, NcVolume,
+    NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcNote, NcPlan, NcProblem, NcStep, NcText,
+    NcVolume,
 };
 use super::{NcEngine, ask, path};
 use crate::guard::guarded;
@@ -20,6 +21,10 @@ pub struct NcJobsView {
     undo: Option<Label>,
     redo: Option<Label>,
 }
+
+/// Everything that was done.
+#[derive(Debug)]
+pub struct NcStepsView(Vec<Step>);
 
 /// What will be in a folder.
 #[derive(Debug)]
@@ -290,6 +295,51 @@ pub unsafe extern "C" fn nc_jobs_view_undo(view: *const NcJobsView, out: *mut Nc
 pub unsafe extern "C" fn nc_jobs_view_redo(view: *const NcJobsView, out: *mut NcLabel) -> bool {
     // SAFETY: the same promises.
     unsafe { fill(view, out, |view| view.redo.as_ref().map(Into::into)) }
+}
+
+/// Everything that was done, the newest first.
+///
+/// # Safety
+/// `engine` is null or a living engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_steps_view(engine: *mut NcEngine) -> *mut NcStepsView {
+    let look = |engine: &nc_core::ops::Engine| give(NcStepsView(engine.steps()));
+    // SAFETY: the same promise.
+    unsafe { ask(engine, ptr::null_mut(), look) }
+}
+
+/// Ends the life of a view.
+///
+/// # Safety
+/// `view` is null or came from [`nc_steps_view`] and was not freed before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_steps_view_free(view: *mut NcStepsView) {
+    // SAFETY: the same promise.
+    unsafe { free(view) }
+}
+
+/// How many steps there are.
+///
+/// # Safety
+/// `view` is null or a living view.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_steps_view_count(view: *const NcStepsView) -> usize {
+    // SAFETY: the same promise.
+    unsafe { view.as_ref() }.map_or(0, |view| view.0.len())
+}
+
+/// One step.
+///
+/// # Safety
+/// `view` is null or a living view. `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_steps_view_step(
+    view: *const NcStepsView,
+    index: usize,
+    out: *mut NcStep,
+) -> bool {
+    // SAFETY: the same promises.
+    unsafe { fill(view, out, |view| view.0.get(index).map(Into::into)) }
 }
 
 /// What jobs will create in a folder.

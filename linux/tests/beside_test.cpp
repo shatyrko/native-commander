@@ -137,7 +137,6 @@ private slots:
     }
 
 private:
-    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
     static bool shown(const FileView *view, Preview::Kind kind) {
         return view->shown() && view->shown()->kind == kind;
     }

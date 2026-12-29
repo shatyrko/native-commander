@@ -45,6 +45,7 @@ typedef struct NcEngine NcEngine;
 typedef struct NcPlanView NcPlanView;
 typedef struct NcJobsView NcJobsView;
 typedef struct NcExpectedView NcExpectedView;
+typedef struct NcStepsView NcStepsView;
 
 /* bytes is never NULL in a text that was filled in, also if length is 0. */
 typedef struct NcText {
@@ -268,6 +269,28 @@ typedef struct NcLabel {
     uint8_t kind; /* NcJobKind of the job that would be undone or repeated */
 } NcLabel;
 
+/* What can still be done about a step of the past. */
+typedef enum NcStepState {
+    NC_STEP_CAN_UNDO = 0,
+    NC_STEP_CAN_REDO = 1, /* it was undone */
+    NC_STEP_UNDONE = 2,   /* it was undone, and something else was done after that */
+    NC_STEP_FINAL = 3,    /* it cannot be undone, for example because it deleted something for good */
+    NC_STEP_BUSY = 4,     /* it is being undone or repeated right now */
+} NcStepState;
+
+/* Something that was done with files, now or in an earlier run of the program. */
+typedef struct NcStep {
+    NcText first_name;
+    NcText new_name;  /* the name that the first item was to get in the folder to */
+    NcText from;      /* the folder of the first item */
+    NcText to;        /* empty for a job that brings nothing anywhere */
+    uint64_t id;      /* names the step, also after a restart of the program */
+    uint64_t items;
+    uint64_t started; /* in seconds since 1970 */
+    uint8_t kind;     /* NcJobKind */
+    uint8_t state;    /* NcStepState */
+} NcStep;
+
 /* Something that a job will create in a folder. */
 typedef struct NcExpected {
     NcText name;
@@ -448,6 +471,13 @@ NcBytes nc_pack_proposed_name(const uint8_t *sources, size_t sources_length);
 uint64_t nc_engine_undo(NcEngine *engine);
 uint64_t nc_engine_redo(NcEngine *engine);
 
+/*
+ * The same for one step of nc_steps_view, whatever was done after it. What later jobs have changed
+ * stays as it is, and the job says so. 0 if this is not possible for the step.
+ */
+uint64_t nc_engine_undo_step(NcEngine *engine, uint64_t step);
+uint64_t nc_engine_redo_step(NcEngine *engine, uint64_t step);
+
 /* ---- Commands for jobs ------------------------------------------------------------------------ */
 
 void nc_job_pause(NcEngine *engine, uint64_t job);
@@ -495,6 +525,13 @@ bool nc_jobs_view_created(const NcJobsView *view, size_t job, size_t index, NcTe
 bool nc_jobs_view_undo(const NcJobsView *view, NcLabel *out);
 bool nc_jobs_view_redo(const NcJobsView *view, NcLabel *out);
 
+/* Everything that was done, the newest first. As much as the journals hold: up to 500 jobs. */
+NcStepsView *nc_steps_view(NcEngine *engine);
+void nc_steps_view_free(NcStepsView *view);
+
+size_t nc_steps_view_count(const NcStepsView *view);
+bool nc_steps_view_step(const NcStepsView *view, size_t index, NcStep *out);
+
 /*
  * What jobs that are not finished will create directly in a folder, so that a window can show it before
  * it is there. NULL if there is nothing, which is the usual case and costs nothing.
@@ -536,6 +573,8 @@ NC_CHECK(offsetof(NcJob, failure_count) == 160);
 NC_CHECK(offsetof(NcJob, can_retry) == 204);
 NC_CHECK(sizeof(NcNote) == 32);
 NC_CHECK(sizeof(NcLabel) == 32);
+NC_CHECK(sizeof(NcStep) == 96);
+NC_CHECK(offsetof(NcStep, kind) == 88);
 NC_CHECK(sizeof(NcExpected) == 48);
 #endif
 #undef NC_CHECK

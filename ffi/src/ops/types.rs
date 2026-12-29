@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nc_core::ops::{
     Amount, Answer, Conflict, Contents, Expected, Failure, FailureKind, JobKind, JobSnapshot,
     JobState, Label, Note, NoteKind, PackFormat, PackLevel, PlanSnapshot, PlanState, Problem,
-    ProblemKind, Relation, TransferKind, Volume,
+    ProblemKind, Relation, Step, TransferKind, Volume,
 };
 
 /// Bytes that belong to a view.
@@ -179,6 +179,22 @@ pub struct NcLabel {
     pub kind: u8,
 }
 
+/// Something that was done.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct NcStep {
+    pub first_name: NcText,
+    pub new_name: NcText,
+    pub from: NcText,
+    pub to: NcText,
+    pub id: u64,
+    pub items: u64,
+    pub started: u64,
+    pub kind: u8,
+    pub state: u8,
+}
+
 /// Something that a job will create.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
@@ -214,6 +230,8 @@ const _: () = {
     assert!(offset_of!(NcJob, can_retry) == 204);
     assert!(size_of::<NcNote>() == 32);
     assert!(size_of::<NcLabel>() == 32);
+    assert!(size_of::<NcStep>() == 96);
+    assert!(offset_of!(NcStep, kind) == 88);
     assert!(size_of::<NcExpected>() == 48);
 };
 
@@ -462,6 +480,22 @@ impl From<&Label> for NcLabel {
             first_name: Path::new(&label.first_name).into(),
             items: label.items,
             kind: label.kind as u8,
+        }
+    }
+}
+
+impl From<&Step> for NcStep {
+    fn from(step: &Step) -> Self {
+        Self {
+            first_name: Path::new(&step.label.first_name).into(),
+            new_name: Path::new(&step.new_name).into(),
+            from: step.from.as_path().into(),
+            to: step.to.as_path().into(),
+            id: step.id,
+            items: step.label.items,
+            started: step.started,
+            kind: step.label.kind as u8,
+            state: step.state as u8,
         }
     }
 }

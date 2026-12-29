@@ -9,7 +9,6 @@ class ToolbarTest : public WindowFixture {
 
     Toolbar *bar() const { return m_window->toolbar(); }
     IconButton *button(const char *id) const { return bar()->buttonFor(QLatin1StringView(id)); }
-    void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
     void set(const QString &items) {
         m_store->settings.toolbar = items.split(u' ');
         bar()->setItems(m_store->settings.toolbar);
