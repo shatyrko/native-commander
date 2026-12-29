@@ -328,16 +328,16 @@ impl Work<'_> {
         let now = self.look(to)?;
         let info = now.the_same_file(item)?;
         let back = self.look(from)?;
-        let fact = self.worker.fact(&Fact::Moved {
+        let fact = Fact::Moved {
             from: to.to_owned(),
             to: from.to_owned(),
             item: info.item,
-        });
-        let result = sys::rename_new(&now.folder, now.name, &back.folder, back.name);
-        if result.is_err() {
-            self.worker.void(fact);
-        }
-        match result {
+        };
+        let there = (&back.folder, back.name);
+        match self
+            .worker
+            .rename_new(&fact, (&now.folder, now.name), there)
+        {
             Err(Errno::EXIST)
                 if now.folder_path == back.folder_path
                     && super::compare::is_only_another_case(&now.folder, now.name, back.name) =>
@@ -350,7 +350,7 @@ impl Work<'_> {
                     back.name,
                 )
             }
-            other => other,
+            other => other.map(|_| ()),
         }
         .map_err(|error| Failure::system(from, error))
     }
@@ -661,6 +661,9 @@ impl Work<'_> {
             ));
         };
         let found = self.look(from)?;
+        if found.info.is_some() {
+            return Err(Failure::system(from, Errno::EXIST));
+        }
         self.worker.restores(from, place);
         let fact = self.worker.fact(&Fact::Placed {
             path: from.to_owned(),

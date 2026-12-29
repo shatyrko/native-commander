@@ -447,11 +447,11 @@ fn die_everywhere(name: &str) {
         state(&world)
     };
     for last in 1.. {
-        let at = format!("{name}, dead before change {last}");
+        let at = At(format!("{name}, dead before change {last}"));
         let (mut world, before) = new_world(scenario);
         let known = texts(&world);
         let is_over = run_until(&world, name, last);
-        check_the_dead(&world, &known, deletes, &at);
+        check_the_dead(&world, &known, deletes, &at.0);
         world.restart();
         let found = world.engine().interrupted();
         assert!(found.len() <= 1, "{at}: {found:#?}");
@@ -460,7 +460,7 @@ fn die_everywhere(name: &str) {
         go_on(&world);
         assert!(world.engine().interrupted().is_empty(), "{at}");
         world.assert_tidy();
-        check_the_dead(&world, &known, deletes, &at);
+        check_the_dead(&world, &known, deletes, &at.0);
         let now = state(&world);
         if was_found || is_over {
             assert_same(&now, &wanted, &format!("{at}: not finished"));
@@ -489,7 +489,7 @@ fn die_everywhere(name: &str) {
             assert!(job.failures.is_empty(), "{at}: {:#?}", job.failures);
         }
         world.assert_tidy();
-        check_the_dead(&world, &known, deletes, &at);
+        check_the_dead(&world, &known, deletes, &at.0);
         world.restart();
         assert!(world.engine().interrupted().is_empty(), "{at}");
         if !deletes {
@@ -523,6 +523,23 @@ fn turn_back(world: &World, name: &str) {
     }
 }
 
+/// Where a test is. Says so if it fails.
+struct At(String);
+
+impl std::fmt::Display for At {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Drop for At {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("this was: {}", self.0);
+        }
+    }
+}
+
 /// The person lets the job go on, and it dies again.
 fn die_twice(name: &str) {
     let scenario = SCENARIOS
@@ -544,27 +561,29 @@ fn die_twice(name: &str) {
     };
     for first in (step..).step_by(step) {
         for second in (1 + first % step..).step_by(step) {
-            let at = format!("{name}, dead before change {first} and then {second}");
+            let at = At(format!(
+                "{name}, dead before change {first} and then {second}"
+            ));
             let (mut world, before) = new_world(scenario);
             let known = texts(&world);
             if run_until(&world, name, first) {
                 return;
             }
             let is_over = run_until(&world, "go on", second);
-            check_the_dead(&world, &known, deletes, &at);
+            check_the_dead(&world, &known, deletes, &at.0);
             world.restart();
             let had_begun = !world.engine().interrupted().is_empty();
             go_on(&world);
             world.assert_tidy();
             let now = state(&world);
             if had_begun {
-                assert_same(&now, &wanted, &at);
+                assert_same(&now, &wanted, &at.0);
             } else {
                 assert!(now == before || now == wanted, "{at}: {now:#?}");
             }
             if now != before && !deletes {
                 turn_back(&world, name);
-                assert_same(&state(&world), &before, &at);
+                assert_same(&state(&world), &before, &at.0);
             }
             if is_over {
                 break;

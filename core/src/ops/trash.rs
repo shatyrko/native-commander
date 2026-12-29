@@ -301,8 +301,11 @@ impl Can {
         for candidate in first.chain(free_names(short, is_folder)) {
             let mut info_name = candidate.clone();
             info_name.push(INFO_ENDING);
-            // Only to keep taken names out of the journal. The claim itself is made below.
-            if sys::info_at(&self.info, &info_name).is_ok() {
+            // Only to keep taken names out of the journal. The claim itself is made below. A file without
+            // a description was left behind by some other program.
+            if sys::info_at(&self.info, &info_name).is_ok()
+                || sys::info_at(&self.files, &candidate).is_ok()
+            {
                 continue;
             }
             let place = Place {
@@ -326,9 +329,9 @@ impl Can {
             match result {
                 Ok(()) => return Ok(place),
                 Err(error) => {
-                    witness.not_after_all();
+                    // In this order, so that a crash leaves no description that nobody knows of.
                     let _ = sys::remove_file(&self.info, &info_name);
-                    // A file without a description, left behind by some other program.
+                    witness.not_after_all();
                     if error != Errno::EXIST {
                         return Err(error);
                     }

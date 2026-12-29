@@ -277,16 +277,13 @@ fn move_name(
     to: &OsStr,
 ) -> Result<()> {
     let info = sys::info_at(folder, from)?;
-    let fact = worker.fact(&Fact::Moved {
+    let fact = Fact::Moved {
         from: path.join(from),
         to: path.join(to),
         item: info.item,
-    });
-    let result = sys::rename_new(folder, from, folder, to);
-    if result.is_err() {
-        worker.void(fact);
-    }
-    result
+    };
+    worker.rename_new(&fact, (folder, from), (folder, to))?;
+    Ok(())
 }
 
 /// `photo.JPG` to `photo.jpg` where the file system takes both for the same name: goes over a third

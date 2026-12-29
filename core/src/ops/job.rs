@@ -694,6 +694,32 @@ impl Worker {
             .map_or(usize::MAX, |journal| journal.fact(fact))
     }
 
+    /// Gives something a name that has to be free, and writes it down before. Returns the number of the
+    /// fact.
+    pub fn rename_new(
+        &mut self,
+        fact: &Fact,
+        (from, old): (&OwnedFd, &OsStr),
+        (to, new): (&OwnedFd, &OsStr),
+    ) -> sys::Result<usize> {
+        // The renaming itself refuses a taken name too. But if the program died just before that, what
+        // has the name already could be taken for what was to get it, where files do not keep their
+        // numbers.
+        match sys::info_at(to, new) {
+            Ok(_) => return Err(Errno::EXIST),
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(error),
+        }
+        let number = self.fact(fact);
+        match sys::rename_new(from, old, to, new) {
+            Ok(()) => Ok(number),
+            Err(error) => {
+                self.void(number);
+                Err(error)
+            }
+        }
+    }
+
     /// Makes a folder that did not exist and writes it down. `path` is the full path of `name`.
     pub fn create_folder(
         &mut self,
