@@ -51,6 +51,11 @@ IconButton::IconButton(const Command *command, QWidget *parent)
 }
 
 QSize IconButton::sizeHint() const {
+    // A few commands have no picture that would tell what they do.
+    if (m_icon == Icon::None && m_command)
+        return {QFontMetrics(uiFont(13, Weight::Medium)).horizontalAdvance(m_command->title) +
+                    px(20),
+                px(36)};
     return {px(34), px(m_round ? 34 : 36)};
 }
 
@@ -104,6 +109,11 @@ void IconButton::paintEvent(QPaintEvent *) {
     if (!isEnabled())
         ink = colors.tint(0.28);
     drawIcon(painter, rect(), m_icon, pxf(20), ink);
+    if (m_icon == Icon::None && m_command) {
+        painter.setFont(uiFont(13, Weight::Medium));
+        painter.setPen(isEnabled() ? colors.text : ink);
+        painter.drawText(rect(), Qt::AlignCenter, m_command->title);
+    }
     if (!m_badge.isEmpty()) {
         painter.setFont(uiFont(12, Weight::Bold));
         const double width =

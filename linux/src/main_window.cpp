@@ -13,6 +13,7 @@
 #include "side_card.h"
 #include "terminal_panel.h"
 #include "theme.h"
+#include "toolbar_editor.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -67,6 +68,12 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     setUpShelf();
     connect(m_toolbar, &Toolbar::closeWanted, this, &QWidget::close);
     connect(m_toolbar, &Toolbar::titleClicked, this, &MainWindow::showTitleMenu);
+    connect(m_toolbar, &Toolbar::menuWanted, this, &MainWindow::showToolbarMenu);
+    connect(m_toolbar, &Toolbar::keysReturned, this, [this] { list()->setFocus(); });
+    connect(m_toolbar, &Toolbar::keysTaken, this, [this](bool taken) {
+        for (Pane *pane : std::as_const(m_panes))
+            pane->setKeysElsewhere(taken);
+    });
     m_toolbar->filter()->installEventFilter(this);
     connect(m_toolbar->filter(), &QLineEdit::textChanged, this, [this](const QString &text) {
         for (Pane *pane : m_panes)
@@ -396,11 +403,12 @@ void MainWindow::addViewCommands() {
                  applySettings();
              })
         .on = [this] { return m_store.settings.hiddenShown; };
+    m_commands.add(u"view.toolbar"_s, view, tr("Customize Toolbar…"), Icon::Sliders, {},
+                   [this] { showSettings(SettingsWindow::Page::Toolbar); });
+    m_commands.add(u"view.toolbarKeys"_s, view, tr("Move the Keys to the Toolbar"), Icon::Go,
+                   u"Ctrl+F10"_s, [this] { m_toolbar->takeKeys(); });
     m_commands.add(u"view.filter"_s, view, tr("Filter by Name"), Icon::Search, u"Ctrl+F Ctrl+S"_s,
-                   [this] {
-                       m_toolbar->filter()->setFocus();
-                       m_toolbar->filter()->selectAll();
-                   });
+                   [this] { m_toolbar->openFilter(); });
     const auto sort = [this](Column column) {
         FileList *files = list();
         const bool again = files->sortColumn() == column;
@@ -788,7 +796,7 @@ void MainWindow::applySettings() {
     m_terminal->applySettings();
     place();
     if (m_toolbar)
-        m_toolbar->updateStates();
+        m_toolbar->setItems(m_store.settings.toolbar);
 }
 
 void MainWindow::updateFolder() {
@@ -1419,6 +1427,23 @@ void MainWindow::showAppMenu() {
         menu->openBelow(button);
     else
         menu->openAt(m_toolbar->mapToGlobal(QPoint(m_toolbar->width() / 2, m_toolbar->height())));
+}
+
+void MainWindow::showToolbarMenu(const QString &item, const QPoint &at) {
+    auto *menu = new Menu(this, tr("Toolbar"));
+    if (!item.isEmpty() && !ToolbarPart::isRepeated(item))
+        menu->addEntry(tr("Remove “%1”").arg(toolbarItemTitle(m_commands, item)), Icon::X,
+                       [this, item] {
+                           QStringList items = m_store.settings.toolbar;
+                           if (items.isEmpty())
+                               items = Toolbar::usualItems();
+                           items.removeAll(item);
+                           m_store.settings.toolbar = Toolbar::stored(items);
+                           m_store.save();
+                           applySettings();
+                       });
+    menu->addCommand(m_commands.find(u"view.toolbar"_s));
+    menu->openAt(at);
 }
 
 void MainWindow::showSettings(SettingsWindow::Page page) {

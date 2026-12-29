@@ -47,6 +47,7 @@ struct Settings {
     QList<Favorite> favorites;
     QList<Workspace> workspaces;
     QList<ShelfSection> shelf;
+    QStringList toolbar; ///< What is in it; nothing at all for the usual one.
     bool shelfShown = false;
 
     bool askBeforeCopy = true;

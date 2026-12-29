@@ -142,6 +142,8 @@ void Store::load() {
                 section.paths.append(path);
         settings.shelf.append(section);
     }
+    for (const QJsonValue &value : from.value("toolbar"_L1).toArray())
+        settings.toolbar.append(value.toString());
     settings.shelfShown = flag("shelfShown", usual.shelfShown);
     const QJsonObject keys = from.value("keys"_L1).toObject();
     for (auto it = keys.begin(); it != keys.end(); ++it) {
@@ -215,6 +217,7 @@ void Store::saveNow() {
         {u"workspaces"_s, workspaces},
         {u"shelf"_s, shelf},
         {u"shelfShown"_s, settings.shelfShown},
+        {u"toolbar"_s, QJsonArray::fromStringList(settings.toolbar)},
         {u"keys"_s, keys},
     };
     writeObject(folder() + "/settings.json"_L1, to);

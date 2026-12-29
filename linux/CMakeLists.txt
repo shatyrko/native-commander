@@ -100,6 +100,7 @@ add_library(window STATIC
     src/thin_scroll_bar.cpp
     src/thumbnails.cpp
     src/toolbar.cpp
+    src/toolbar_editor.cpp
     src/visits.cpp)
 target_include_directories(window PUBLIC src)
 target_link_libraries(window PUBLIC Qt6::Widgets core)
@@ -138,7 +139,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations search panes grid columns beside archive terminal shelf)
+    foreach(name window operations search panes grid columns beside archive terminal shelf toolbar)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

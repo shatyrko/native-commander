@@ -11,7 +11,7 @@ class SettingsWindow : public Dialog {
     Q_OBJECT
 
 public:
-    enum class Page { Looks, Files, Questions, Terminal, Keys, About };
+    enum class Page { Looks, Toolbar, Files, Questions, Terminal, Keys, About };
 
     SettingsWindow(QWidget *window, Store &store, Commands &commands, Page page);
 
@@ -25,6 +25,7 @@ protected:
 private:
     void showPage(Page page);
     QWidget *looksPage();
+    QWidget *toolbarPage();
     QWidget *filesPage();
     QWidget *questionsPage();
     QWidget *terminalPage();

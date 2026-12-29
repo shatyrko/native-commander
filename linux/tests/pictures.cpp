@@ -8,6 +8,7 @@
 #include "shelf_panel.h"
 #include "terminal_panel.h"
 #include "theme.h"
+#include "toolbar_editor.h"
 
 #include <QApplication>
 #include <QDir>
@@ -426,6 +427,33 @@ int main(int argc, char *argv[]) {
         window.commands().run(u"terminal.toggle"_s);
         QTest::qWait(250);
     }
+    picture(u"toolbar-page"_s, [&] {
+        window.commands().run(u"view.toolbar"_s);
+        QTest::qWait(200);
+        window.findChild<ToolbarStrip *>()->setFocus();
+    });
+    picture(u"toolbar-drag"_s, [&] {
+        window.commands().run(u"view.toolbar"_s);
+        QTest::qWait(200);
+        auto *strip = window.findChild<ToolbarStrip *>();
+        const QPoint from = strip->rectOf(12).center();
+        const QPoint to = strip->rectOf(5).center() + QPoint(8, 4);
+        QTest::mousePress(strip, Qt::LeftButton, {}, from);
+        for (const QPoint &point : {from - QPoint(30, 0), to}) {
+            QMouseEvent move(QEvent::MouseMove, QPointF(point), QPointF(strip->mapToGlobal(point)),
+                             Qt::NoButton, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(strip, &move);
+        }
+    });
+    picture(u"toolbar-own"_s, [&] {
+        window.toolbar()->setItems(
+            u"view.places go.back go.forward title space sort.name sort.size line edit.copyPath "
+            "file.newFolder file.trash space filter app.menu"_s.split(u' '));
+        window.toolbar()->takeKeys();
+        QTest::keyClick(window.toolbar(), Qt::Key_Right);
+    });
+    window.toolbar()->setItems({});
+    window.list()->setFocus();
     picture(u"shelf-empty"_s, [&] { window.commands().run(u"view.shelf"_s); });
     Shelf *shelf = window.shelf();
     const auto photo = [&](const char *name) { return QFile::encodeName(folder) + '/' + name; };

@@ -196,6 +196,7 @@ private:
     void showTitleMenu(const QPoint &at);
     void showPlacesMenu();
     void showAppMenu();
+    void showToolbarMenu(const QString &item, const QPoint &at);
     void showSettings(SettingsWindow::Page page);
     void showPalette();
     void showGoTo();

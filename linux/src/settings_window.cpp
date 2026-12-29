@@ -4,6 +4,8 @@
 #include "keys_list.h"
 #include "menu.h"
 #include "theme.h"
+#include "toolbar.h"
+#include "toolbar_editor.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -184,11 +186,11 @@ Label *caption(const QString &text) {
 
 SettingsWindow::SettingsWindow(QWidget *window, Store &store, Commands &commands, Page page)
     : Dialog(window, tr("Settings"), 860), m_store(store), m_commands(commands),
-      m_tabs(new PageTabs(
-          {tr("Appearance"), tr("Files"), tr("Confirmations"), tr("Terminal"), tr("Shortcuts"),
-           tr("About")},
-          {Icon::Eye, Icon::Folder, Icon::Alert, Icon::Terminal, Icon::Command, Icon::Info},
-          [this](int index) { showPage(static_cast<Page>(index)); })),
+      m_tabs(new PageTabs({tr("Appearance"), tr("Toolbar"), tr("Files"), tr("Confirmations"),
+                           tr("Terminal"), tr("Shortcuts"), tr("About")},
+                          {Icon::Eye, Icon::Layout, Icon::Folder, Icon::Alert, Icon::Terminal,
+                           Icon::Command, Icon::Info},
+                          [this](int index) { showPage(static_cast<Page>(index)); })),
       m_place(new QWidget) {
     auto *row = new QHBoxLayout;
     row->setSpacing(px(24));
@@ -216,6 +218,9 @@ void SettingsWindow::showPage(Page page) {
     switch (page) {
     case Page::Looks:
         m_page = looksPage();
+        break;
+    case Page::Toolbar:
+        m_page = toolbarPage();
         break;
     case Page::Files:
         m_page = filesPage();
@@ -316,6 +321,49 @@ QWidget *SettingsWindow::looksPage() {
         save();
     }));
     all->addStretch(1);
+    return page;
+}
+
+QWidget *SettingsWindow::toolbarPage() {
+    auto *page = new QWidget;
+    auto *all = new QVBoxLayout(page);
+    all->setContentsMargins(0, 0, 0, 0);
+    all->setSpacing(px(8));
+    auto *strip = new ToolbarStrip(m_commands);
+    const auto shown = [this] {
+        return m_store.settings.toolbar.isEmpty() ? Toolbar::usualItems()
+                                                  : m_store.settings.toolbar;
+    };
+    strip->setItems(shown());
+    all->addWidget(strip);
+    auto *hint = new Label(tr("Drag to rearrange, drag out to remove. With the keys: Alt+← and "
+                              "Alt+→ move, Del removes."),
+                           12, Weight::Normal, Ink::Second);
+    hint->setWordWrap(true);
+    all->addWidget(hint);
+    auto *top = new QHBoxLayout;
+    auto *search = new TextField;
+    search->setIcon(Icon::Search);
+    search->setPlaceholderText(tr("Search commands to add"));
+    auto *reset = new Button(tr("Restore Defaults"));
+    top->addWidget(search, 1);
+    top->addWidget(reset);
+    all->addLayout(top);
+    auto *parts = new ToolbarParts(m_commands, *strip);
+    all->addWidget(parts, 1);
+
+    connect(search, &QLineEdit::textChanged, parts, &ToolbarParts::setFilter);
+    connect(parts, &ToolbarParts::keysReturned, search, [search] { search->setFocus(); });
+    connect(strip, &ToolbarStrip::changed, this, [this, strip, reset] {
+        m_store.settings.toolbar = Toolbar::stored(strip->items());
+        reset->setEnabled(!m_store.settings.toolbar.isEmpty());
+        save();
+    });
+    reset->setEnabled(!m_store.settings.toolbar.isEmpty());
+    connect(reset, &Button::clicked, this, [strip] {
+        strip->setItems(Toolbar::usualItems());
+        emit strip->changed();
+    });
     return page;
 }
 
