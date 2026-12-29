@@ -102,6 +102,10 @@ done
 # The bundler takes the library of Kerberos, which Qt's network part needs, but leaves out this small one
 # that belongs to it. A minimal Debian does not have it.
 cp -L /lib/x86_64-linux-gnu/libcom_err.so.2 "$work/AppDir/usr/lib/"
+# The AppImage itself shows the large icon, not one of the small ones.
+for name in native-commander.svg .DirIcon; do
+    ln -sf usr/share/icons/hicolor/scalable/apps/native-commander.svg "$work/AppDir/$name"
+done
 appimagetool-x86_64.AppImage --no-appstream --runtime-file "$work/tools/runtime-x86_64" \
     "$work/AppDir" "$output"
 

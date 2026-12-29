@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- For 32 pixels and less: fewer and thicker shapes than in native-commander.svg. -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a5170"/>
+      <stop offset="1" stop-color="#262b42"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#g)"/>
+  <path d="M8 82H120V96a24 24 0 0 1-24 24H32a24 24 0 0 1-24-24Z" fill="#0b0f24"/>
+  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="23.25" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+  <rect x="17" y="19" width="42" height="56" rx="6" fill="#1a3bd0"/>
+  <rect x="69" y="19" width="42" height="56" rx="6" fill="#1a3bd0"/>
+  <rect x="24" y="25.5" width="24" height="9" rx="4.5" fill="#fff"/>
+  <rect x="17" y="39" width="42" height="16" fill="#ffd84a"/>
+  <rect x="24" y="42.5" width="26" height="9" rx="4.5" fill="#3a2a00"/>
+  <rect x="24" y="59.5" width="19" height="9" rx="4.5" fill="#7ee787"/>
+  <rect x="76" y="25.5" width="21" height="9" rx="4.5" fill="#fff"/>
+  <rect x="76" y="42.5" width="28" height="9" rx="4.5" fill="#ff8fc7"/>
+  <rect x="76" y="59.5" width="24" height="9" rx="4.5" fill="#5fe3f0"/>
+  <path d="M24 92l8 8l-8 8" fill="none" stroke="#7ee787" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="43" y="103" width="26" height="8" rx="4" fill="#eef6ff"/>
+</svg>
