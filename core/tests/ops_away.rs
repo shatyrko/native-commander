@@ -30,7 +30,7 @@ fn contents(size: usize) -> Vec<u8> {
 /// A world in which a copy of a large file takes long enough to be disturbed.
 fn slow_world() -> World {
     let mut world = World::with_two_disks();
-    world.rest = Duration::from_millis(3);
+    world.rest = Duration::from_millis(40);
     world.part_size = Some(MIB as u64);
     world.restart();
     world

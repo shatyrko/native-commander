@@ -268,9 +268,23 @@ const Operations::Job *Operations::job(JobId id) const {
 }
 
 bool Operations::isAnythingRunning() const {
-    return std::any_of(m_jobs.cbegin(), m_jobs.cend(), [](const Job &job) {
+    const auto runs = [](const Job &job) {
         return !job.isOver() && job.state != JobState::Interrupted;
-    });
+    };
+    if (std::any_of(m_jobs.cbegin(), m_jobs.cend(), runs))
+        return true;
+    // One that has just begun is not among the known ones yet.
+    const Held<NcJobsView> view(nc_jobs_view(m_engine->handle));
+    for (size_t place = 0; place < nc_jobs_view_count(view.get()); ++place) {
+        NcJob now;
+        Job job;
+        if (!nc_jobs_view_job(view.get(), place, &now))
+            continue;
+        job.state = static_cast<JobState>(now.state);
+        if (runs(job))
+            return true;
+    }
+    return false;
 }
 
 // ---- Plans ----
