@@ -12,6 +12,7 @@
 #include "job_panel.h"
 #include "menu.h"
 #include "notice.h"
+#include "shelf.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -102,11 +103,14 @@ void MainWindow::addOperationCommands() {
         .possible = [this] { return m_canRedo; };
     m_commands
         .add(u"edit.copy"_s, edit, tr("Copy"), Icon::Copy, u"Ctrl+C Ctrl+Ins"_s,
-             [this] { putOnClipboard(false); })
+             [this] {
+                 putOnClipboard(list()->chosenPaths(), false, !active()->archive().isEmpty());
+             })
         .possible = chosen;
     m_commands
-        .add(u"edit.cut"_s, edit, tr("Cut"), Icon::Cut, u"Ctrl+X"_s,
-             [this] { putOnClipboard(true); })
+        .add(
+            u"edit.cut"_s, edit, tr("Cut"), Icon::Cut, u"Ctrl+X"_s,
+            [this] { putOnClipboard(list()->chosenPaths(), true, !active()->archive().isEmpty()); })
         .possible = chosen;
     m_commands
         .add(u"edit.paste"_s, edit, tr("Paste"), Icon::Paste, u"Ctrl+V Shift+Ins"_s,
@@ -183,7 +187,8 @@ void MainWindow::transfer(Transfer kind, const QList<QByteArray> &sources,
             m_store.settings.askBeforeCopy = show;
             m_store.save();
         });
-        connect(dialog, &CopyDialog::started, this, &MainWindow::transferStarted);
+        connect(dialog, &CopyDialog::started, this,
+                [this, kind, sources] { transferStarted(sources, kind == Transfer::Move); });
         dialog->openHere();
         return;
     }
@@ -193,14 +198,21 @@ void MainWindow::transfer(Transfer kind, const QList<QByteArray> &sources,
 void MainWindow::startQuietly(Transfer kind, const QList<QByteArray> &sources,
                               const QByteArray &destination) {
     auto *start = new QuietStart(this, m_operations, kind, sources, destination);
-    connect(start, &QuietStart::started, this, &MainWindow::transferStarted);
+    connect(start, &QuietStart::started, this,
+            [this, kind, sources] { transferStarted(sources, kind == Transfer::Move); });
 }
 
 /// The person goes on with other files meanwhile, so the marks are taken away now. What did not
 /// work is marked again at the end; `Bring Back the Last Selection` brings back all of them.
-void MainWindow::transferStarted() {
-    if (list()->listing() && list()->listing()->marks().count > 0)
-        list()->changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
+void MainWindow::transferStarted(const QList<QByteArray> &sources, bool moves) {
+    for (Pane *pane : std::as_const(m_panes)) {
+        FileList *files = pane->list();
+        if (files->listing() && files->listing()->marks().count > 0 &&
+            files->chosenPaths() == sources)
+            files->changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
+    }
+    if (moves)
+        m_shelf->leaving(sources);
 }
 
 void MainWindow::filesDropped(const QList<QByteArray> &paths, const QByteArray &folder,
@@ -208,11 +220,10 @@ void MainWindow::filesDropped(const QList<QByteArray> &paths, const QByteArray &
     startQuietly(action == Qt::MoveAction ? Transfer::Move : Transfer::Copy, paths, folder);
 }
 
-void MainWindow::putOnClipboard(bool cut) {
-    const QList<QByteArray> paths = list()->chosenPaths();
+void MainWindow::putOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) {
     if (paths.isEmpty())
         return;
-    putFilesOnClipboard(paths, cut, !active()->archive().isEmpty());
+    putFilesOnClipboard(paths, cut, packed);
     if (m_store.settings.showDone)
         m_notice->show(
             (cut ? tr("%1 will be moved when you paste") : tr("%1 copied to the clipboard"))
@@ -310,7 +321,7 @@ void MainWindow::trash(const QList<QByteArray> &paths) {
         return;
     const auto go = [this, paths] {
         if (m_operations.trash(paths) != 0)
-            transferStarted();
+            transferStarted(paths);
     };
     if (!m_store.settings.askBeforeTrash) {
         go();
@@ -332,7 +343,7 @@ void MainWindow::askToRemove(const QList<QByteArray> &paths) {
     askToConfirm(this, title, tr("This cannot be undone."), readableNames(paths),
                  tr("Delete Permanently"), Button::Kind::Danger, [this, paths] {
                      if (m_operations.remove(paths) != 0)
-                         transferStarted();
+                         transferStarted(paths);
                  });
 }
 
@@ -409,6 +420,9 @@ void MainWindow::jobFinished(const Operations::Job &job) {
             pane->renamed(from, to);
         pane->lookAgain();
     }
+    if (!from.isEmpty() && !failed)
+        m_shelf->renamed(from, to);
+    m_shelf->look();
     if (failed)
         markFailed(job.failedSources);
     if (job.kind == Kind::Pack)

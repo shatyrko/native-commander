@@ -37,6 +37,7 @@ signals:
     void dropped(const QList<QByteArray> &paths, const QByteArray &folder, Qt::DropAction action);
 
 protected:
+    bool event(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

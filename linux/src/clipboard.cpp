@@ -14,7 +14,6 @@ namespace {
 constexpr auto gnomeFormat = "x-special/gnome-copied-files"_L1;
 constexpr auto kdeFormat = "application/x-kde-cutselection"_L1;
 /// Paths are bytes and need not be text, so our own format keeps them as they are.
-constexpr auto ownFormat = "application/x-native-commander-paths"_L1;
 
 /// A name that is no text survives as percent signs, which every program understands.
 QByteArray addressOf(const QByteArray &path) {
@@ -31,8 +30,8 @@ QByteArray pathOf(const QByteArray &address) {
 
 QList<QByteArray> pathsIn(const QMimeData *data) {
     QList<QByteArray> paths;
-    if (data->hasFormat(ownFormat)) {
-        for (const QByteArray &path : data->data(ownFormat).split('\0'))
+    if (data->hasFormat(ownPathsFormat)) {
+        for (const QByteArray &path : data->data(ownPathsFormat).split('\0'))
             if (path.startsWith('/'))
                 paths.append(path);
         return paths;
@@ -66,7 +65,7 @@ void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) 
         data->setData(gnomeFormat, (cut ? "cut\n" : "copy\n") + addresses.join('\n'));
     }
     data->setData(kdeFormat, cut ? "1" : "0");
-    data->setData(ownFormat, paths.join('\0'));
+    data->setData(ownPathsFormat, paths.join('\0'));
     // For a terminal or an editor.
     data->setText(texts.join(u'\n'));
     QGuiApplication::clipboard()->setMimeData(data);
@@ -74,7 +73,8 @@ void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) 
 
 bool hasFilesOnClipboard() {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
-    return data && (data->hasFormat(ownFormat) || data->hasFormat(gnomeFormat) || data->hasUrls());
+    return data &&
+           (data->hasFormat(ownPathsFormat) || data->hasFormat(gnomeFormat) || data->hasUrls());
 }
 
 FilesOnClipboard filesOnClipboard() {

@@ -254,6 +254,10 @@ const char *drawing(Icon icon) {
     case Icon::Text:
         return "M14 2.5H7C5.9 2.5 5 3.4 5 4.5V19.5C5 20.6 5.9 21.5 7 21.5H17"
                "C18.1 21.5 19 20.6 19 19.5V7.5ZM14 2.5V7.5H19M8.5 12.5H15.5M8.5 16.5H13";
+    case Icon::Shelf:
+        return "M3 13H8L10 16H14L16 13H21M5.8 5H18.2C18.8 5 19.3 5.3 19.6 5.9L21 13V17C21 18.1 "
+               "20.1 19 19 19"
+               "H5C3.9 19 3 18.1 3 17V13L4.4 5.9C4.7 5.3 5.2 5 5.8 5Z";
     case Icon::Terminal:
         return "R3 4 18 16 2M7 9L10 12L7 15M12.5 15.5H17";
     case Icon::Trash:

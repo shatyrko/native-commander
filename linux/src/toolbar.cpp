@@ -52,6 +52,7 @@ Toolbar::Toolbar(Commands &commands, QWidget *parent)
     button("view.onePane", 25);
     button("view.layouts", 70);
     button("view.inspector", 42);
+    button("view.shelf", 43);
     button("terminal.toggle", 44);
     button("view.jobs", 85);
     button("app.palette", 35);

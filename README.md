@@ -20,14 +20,16 @@ The first version is nearly done on both systems and has not been released yet.
   extracts, `Alt+F5` makes a new one, also with a password. On Linux; the Mac follows.
 - **Search** by name and by what is in the files, also with patterns. The hits are a list like any other.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
+- **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, and they are
+  copied or moved from there all at once.
 - **Undo** for copying, moving, renaming and the trash.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
 - **Go to a folder by two or three letters** with `Ctrl+P`, or `Cmd+P` on macOS.
 - Nine themes on Linux, light and dark. The Mac version looks like macOS.
 
-Panes three and four, workspaces, the grid, columns, the preview in a pane, the inspector, the search and the
-terminal are on Linux so far. The Mac follows.
+Panes three and four, workspaces, the grid, columns, the preview in a pane, the inspector, the search, the
+terminal and the Drop Zone are on Linux so far. The Mac follows.
 
 Settings, tabs and the journal of the operations are in `~/.native-commander`.
 

@@ -21,3 +21,13 @@ inline int latinKey(const QKeyEvent *event) {
                 return row.letters[i];
     return event->key();
 }
+
+/// Whether a key belongs to the panel that has the keys, even if it does nothing there. Otherwise
+/// `Delete` in one panel would throw away files in another place. The keys that open help, menus
+/// and the full screen work everywhere.
+inline bool isKeyOfPanel(const QKeyEvent *event) {
+    const int key = event->key();
+    const bool everywhere = key == Qt::Key_F1 || (key >= Qt::Key_F9 && key <= Qt::Key_F12);
+    return !everywhere &&
+           !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+}

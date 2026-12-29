@@ -135,6 +135,14 @@ void Store::load() {
     for (const QJsonValue &value : from.value("workspaces"_L1).toArray())
         settings.workspaces.append({value.toObject().value("name"_L1).toString(),
                                     value.toObject().value("view"_L1).toObject()});
+    for (const QJsonValue &value : from.value("shelf"_L1).toArray()) {
+        ShelfSection section{value["name"_L1].toString(), value["folded"_L1].toBool(), {}};
+        for (const QJsonValue &item : value["paths"_L1].toArray())
+            if (const QByteArray path = decoded(item.toString()); path.startsWith('/'))
+                section.paths.append(path);
+        settings.shelf.append(section);
+    }
+    settings.shelfShown = flag("shelfShown", usual.shelfShown);
     const QJsonObject keys = from.value("keys"_L1).toObject();
     for (auto it = keys.begin(); it != keys.end(); ++it) {
         QStringList texts;
@@ -162,6 +170,14 @@ void Store::saveNow() {
     QJsonArray workspaces;
     for (const Workspace &workspace : std::as_const(settings.workspaces))
         workspaces.append(QJsonObject{{u"name"_s, workspace.name}, {u"view"_s, workspace.view}});
+    QJsonArray shelf;
+    for (const ShelfSection &section : std::as_const(settings.shelf)) {
+        QJsonArray paths;
+        for (const QByteArray &path : section.paths)
+            paths.append(encoded(path));
+        shelf.append(QJsonObject{
+            {u"name"_s, section.name}, {u"folded"_s, section.folded}, {u"paths"_s, paths}});
+    }
     QJsonObject keys;
     for (auto it = settings.keys.cbegin(); it != settings.keys.cend(); ++it)
         keys.insert(it.key(), QJsonArray::fromStringList(it.value()));
@@ -197,6 +213,8 @@ void Store::saveNow() {
         {u"terminalHistory"_s, settings.terminalHistory},
         {u"favorites"_s, favorites},
         {u"workspaces"_s, workspaces},
+        {u"shelf"_s, shelf},
+        {u"shelfShown"_s, settings.shelfShown},
         {u"keys"_s, keys},
     };
     writeObject(folder() + "/settings.json"_L1, to);

@@ -6,7 +6,28 @@
 #include <QTimer>
 #include <QVariantAnimation>
 
+#include <memory>
+
 class FileList;
+class ShelfView;
+
+/// The files that Quick View goes through, one of which is the current one.
+class ViewedFiles {
+public:
+    virtual ~ViewedFiles() = default;
+    /// Empty if there is no current file.
+    virtual QByteArray path() const = 0;
+    /// Which one it is, for example "3 of 12".
+    virtual QString position() const = 0;
+    virtual bool go(int by) = 0;
+    /// The next file in this direction, if it is quick to read.
+    virtual QByteArray beside(int direction) const = 0;
+    /// The icon of the current file in the coordinates of the window.
+    virtual QRect icon(const QWidget *window) const = 0;
+};
+
+std::unique_ptr<ViewedFiles> viewedIn(FileList *list);
+std::unique_ptr<ViewedFiles> viewedIn(ShelfView *view);
 
 /// A big view of the file under the cursor, on top of the panes. The arrows go to the next file,
 /// and the cursor of the pane goes with them. It deletes itself.
@@ -14,7 +35,7 @@ class QuickView : public QWidget {
     Q_OBJECT
 
 public:
-    QuickView(QWidget *window, FileList *list);
+    QuickView(QWidget *window, std::unique_ptr<ViewedFiles> files);
     ~QuickView() override;
 
     void open();
@@ -51,7 +72,7 @@ private:
     void move(bool opening);
 
     QWidget *m_window;
-    QPointer<FileList> m_list;
+    std::unique_ptr<ViewedFiles> m_files;
     QPointer<QWidget> m_before;
     int m_direction = 1;
     QTimer m_wait;

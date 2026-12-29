@@ -1,9 +1,13 @@
 #pragma once
 
 #include <QByteArray>
+#include <QLatin1StringView>
 #include <QList>
 
 class QMimeData;
+
+/// The form in which this program passes files to itself: paths, with a zero byte between them.
+inline constexpr QLatin1StringView ownPathsFormat("application/x-native-commander-paths");
 
 /// The local files that something dragged or copied consists of.
 QList<QByteArray> pathsIn(const QMimeData *data);

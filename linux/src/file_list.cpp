@@ -2,6 +2,7 @@
 
 #include "archives.h"
 #include "clipboard.h"
+#include "file_drag.h"
 #include "file_header.h"
 #include "format.h"
 #include "stopwatch.h"
@@ -10,7 +11,6 @@
 
 #include <QApplication>
 #include <QContextMenuEvent>
-#include <QDrag>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
@@ -24,7 +24,6 @@ using namespace Qt::StringLiterals;
 namespace {
 
 /// Lossless, because a name need not be valid text and an address must be.
-constexpr auto pathsMimeType = "application/x-native-commander-paths"_L1;
 
 constexpr int headerHeight = 36;
 constexpr int lineHeight = 34;
@@ -1198,44 +1197,8 @@ void FileList::startDrag() {
     if (paths.isEmpty())
         return;
 
-    // Other programs cannot find a file that is in an archive.
-    const bool packed = !m_listing->archive().isEmpty();
-    auto *files = new QMimeData;
-    QList<QUrl> urls;
-    for (const QByteArray &path : paths)
-        urls.append(QUrl::fromLocalFile(readable(path)));
-    if (!packed)
-        files->setUrls(urls);
-    files->setData(pathsMimeType, paths.join('\0'));
-
-    const Colors &colors = Theme::the().colors();
-    const QString text = paths.size() == 1 ? readable(nameOf(paths.constFirst()))
-                                           : tr("%1 items").arg(formatCount(paths.size()));
-    const QFontMetrics metrics(m_font);
-    const QString shown = metrics.elidedText(text, Qt::ElideMiddle, px(260));
-    const QSize size(metrics.horizontalAdvance(shown) + px(24), px(32));
-    QPixmap picture(size * devicePixelRatio());
-    picture.setDevicePixelRatio(devicePixelRatio());
-    picture.fill(Qt::transparent);
-    QPainter painter(&picture);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(colors.accent);
-    painter.drawRoundedRect(QRect(QPoint(), size), px(8), px(8));
-    painter.setPen(colors.onAccent);
-    painter.setFont(m_font);
-    painter.drawText(QRect(QPoint(), size), Qt::AlignCenter, shown);
-    painter.end();
-
-    auto *drag = new QDrag(this);
-    drag->setMimeData(files);
-    drag->setPixmap(picture);
-    drag->setHotSpot(QPoint(-px(12), -px(8)));
     holdStill(true);
-    if (packed)
-        drag->exec(Qt::CopyAction);
-    else
-        drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::MoveAction);
+    dragFiles(this, paths, m_listing->archive().isEmpty() ? DragFrom::Folder : DragFrom::Archive);
     holdStill(false);
 }
 
@@ -1277,7 +1240,8 @@ Qt::DropAction FileList::dropActionFor(const QDropEvent *event, const QByteArray
         return Qt::CopyAction;
     if (event->modifiers() & Qt::ShiftModifier)
         return Qt::MoveAction;
-    if (!event->mimeData()->hasFormat(pathsMimeType))
+    // The Drop Zone holds files from many disks, so nobody could foresee what would happen to each.
+    if (!event->mimeData()->hasFormat(ownPathsFormat) || isFromShelf(event->mimeData()))
         return Qt::CopyAction;
     const QList<QByteArray> paths = pathsIn(event->mimeData());
     return !paths.isEmpty() && onSameDisk(paths.constFirst(), target) ? Qt::MoveAction
@@ -1285,7 +1249,7 @@ Qt::DropAction FileList::dropActionFor(const QDropEvent *event, const QByteArray
 }
 
 void FileList::dragEnterEvent(QDragEnterEvent *event) {
-    if (event->mimeData()->hasUrls() || event->mimeData()->hasFormat(pathsMimeType)) {
+    if (event->mimeData()->hasUrls() || event->mimeData()->hasFormat(ownPathsFormat)) {
         event->setDropAction(dropActionFor(event, m_folder));
         event->accept();
     }

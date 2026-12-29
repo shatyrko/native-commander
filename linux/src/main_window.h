@@ -24,7 +24,12 @@ class JobBar;
 class JobPanel;
 class Notice;
 class SideCard;
+class Shelf;
+class ShelfPanel;
+class ShelfPeek;
+class ShelfView;
 class TerminalPanel;
+class ViewedFiles;
 
 /// The window: places at the left, the toolbar, and two panes. It knows all commands.
 class MainWindow : public QWidget {
@@ -70,6 +75,9 @@ public:
     FileInfo *inspector() const { return m_inspector; }
     TerminalPanel *terminal() const { return m_terminal; }
     bool isTerminalShown() const { return m_terminalShown; }
+    Shelf *shelf() const { return m_shelf; }
+    ShelfPanel *shelfPanel() const { return m_shelfPanel; }
+    ShelfPeek *shelfPeek() const { return m_shelfPeek; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -85,7 +93,15 @@ protected:
 
 private:
     /// What is below the pointer between the cards and at the border of the window.
-    enum class Grip { None, Panes, PlacesWidth, InspectorWidth, TerminalHeight, Border };
+    enum class Grip {
+        None,
+        Panes,
+        PlacesWidth,
+        InspectorWidth,
+        ShelfWidth,
+        TerminalHeight,
+        Border
+    };
 
     void addCommands();
     void addFileCommands();
@@ -113,7 +129,23 @@ private:
     void openFile(const QByteArray &path);
     void openPath(const QByteArray &path);
     void editFile(const QByteArray &path);
-    void showQuickView();
+    void showQuickView(std::unique_ptr<ViewedFiles> files);
+
+    void addShelfCommands();
+    void setUpShelf();
+    void connectShelf(ShelfView *view);
+    void setShelfShown(bool shown);
+    void addToShelf(const QList<QByteArray> &paths);
+    void removeFromShelf(const QList<QByteArray> &paths);
+    void shelfEmptied(int count);
+    void openFromShelf(const QByteArray &path);
+    QList<QByteArray> openFolders() const;
+    QString sectionName(int section) const;
+    void showWhereTo(bool move, const QWidget *button);
+    void showShelfItemMenu(ShelfView *view, const QPoint &at);
+    void showSectionMenu(int section, const QPoint &at);
+    void showShelfMenu(const QPoint &at);
+    void askForSection(int section);
 
     void addTerminalCommands();
     void setUpTerminal();
@@ -137,10 +169,10 @@ private:
                   const QByteArray &destination, bool ask);
     void startQuietly(Operations::Transfer kind, const QList<QByteArray> &sources,
                       const QByteArray &destination);
-    void transferStarted();
+    void transferStarted(const QList<QByteArray> &sources, bool moves = false);
     void filesDropped(const QList<QByteArray> &paths, const QByteArray &folder,
                       Qt::DropAction action);
-    void putOnClipboard(bool cut);
+    void putOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed = false);
     void paste();
     void rename(Pane *pane, const QByteArray &path, const QString &newName);
     void askForNewFolder(Pane *pane);
@@ -184,6 +216,11 @@ private:
     SideCard *m_previewCard = nullptr;
     FilePanel *m_preview = nullptr;
     bool m_previewShown = false;
+    Shelf *m_shelf = nullptr;
+    SideCard *m_shelfCard = nullptr;
+    ShelfPanel *m_shelfPanel = nullptr;
+    ShelfPeek *m_shelfPeek = nullptr;
+    int m_shelfWidth = 270;
     SideCard *m_terminalCard = nullptr;
     TerminalPanel *m_terminal = nullptr;
     bool m_terminalShown = false;

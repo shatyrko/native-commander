@@ -5,6 +5,7 @@
 #include "menu.h"
 #include "quick_view.h"
 #include "search_bar.h"
+#include "shelf_panel.h"
 #include "terminal_panel.h"
 #include "theme.h"
 
@@ -425,6 +426,35 @@ int main(int argc, char *argv[]) {
         window.commands().run(u"terminal.toggle"_s);
         QTest::qWait(250);
     }
+    picture(u"shelf-empty"_s, [&] { window.commands().run(u"view.shelf"_s); });
+    Shelf *shelf = window.shelf();
+    const auto photo = [&](const char *name) { return QFile::encodeName(folder) + '/' + name; };
+    picture(u"shelf"_s, [&] {
+        shelf->put({photo("Coast, the long walk to the lighthouse in the rain.jpg"),
+                    photo("Green hills.jpg"), photo("Lake at dawn.jpg"), photo("Family"),
+                    photo("gone.txt")},
+                   {0, -1});
+        shelf->addSection(u"For the report"_s);
+        shelf->put({photo("costs.csv"), photo("notes.txt")}, {1, -1});
+        window.shelfPanel()->view()->setCursor(photo("Lake at dawn.jpg"));
+        window.commands().run(u"shelf.focus"_s);
+        QTest::qWait(900);
+    });
+    picture(u"shelf-light"_s, [&] {
+        Theme::the().setMode(Theme::Mode::Light);
+        window.list()->setFocus();
+    });
+    Theme::the().setMode(Theme::Mode::Dark);
+    window.commands().run(u"view.shelf"_s);
+    picture(u"shelf-peek"_s, [&] {
+        IconButton *button = window.toolbar()->buttonFor(u"view.shelf"_s);
+        const QPointF middle = QRectF(button->rect()).center();
+        QEnterEvent enter(middle, middle, button->mapToGlobal(middle));
+        QCoreApplication::sendEvent(button, &enter);
+        QTest::qWait(600);
+    });
+    window.shelfPeek()->close();
+    shelf->clear();
     picture(u"pending"_s, [&] {
         window.other()->list()->setExpected(
             {{"holiday", true, 1}, {"IMG_0001.jpg", false, 0.6}, {"IMG_0002.jpg", false, 0}});

@@ -24,6 +24,9 @@ constexpr int slowOpening = 400;
 } // namespace
 
 MainWindow::~MainWindow() {
+    // The panel that has the keys says that it loses them. It has to say so while there is somebody
+    // to hear it.
+    hide();
     if (m_takingOut)
         *m_takingOut = false;
 }
@@ -93,13 +96,14 @@ void MainWindow::createArchive() {
     const bool second = !m_onePane && other() != active() && other()->archive().isEmpty();
     auto *dialog = new PackDialog(this, m_operations, m_store.settings, sources, active()->folder(),
                                   second ? other()->folder() : QByteArray());
-    connect(dialog, &PackDialog::started, this, [this](quint64 job, const QByteArray &folder) {
-        m_store.save();
-        for (Pane *pane : {active(), other()})
-            if (pane->folder() == folder && !m_packing.contains(job))
-                m_packing.insert(job, {pane, pane->list()->cursorPath()});
-        transferStarted();
-    });
+    connect(dialog, &PackDialog::started, this,
+            [this, sources](quint64 job, const QByteArray &folder) {
+                m_store.save();
+                for (Pane *pane : {active(), other()})
+                    if (pane->folder() == folder && !m_packing.contains(job))
+                        m_packing.insert(job, {pane, pane->list()->cursorPath()});
+                transferStarted(sources);
+            });
     dialog->openHere();
 }
 

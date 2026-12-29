@@ -1,7 +1,9 @@
 #include "places.h"
 
 #include "clipboard.h"
+#include "file_drag.h"
 #include "format.h"
+#include "latin_key.h"
 #include "theme.h"
 #include "thin_scroll_bar.h"
 
@@ -368,6 +370,14 @@ void Places::moveKeys(int by) {
     viewport()->update();
 }
 
+bool Places::event(QEvent *event) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        event->setAccepted(isKeyOfPanel(static_cast<QKeyEvent *>(event)));
+        return true;
+    }
+    return QAbstractScrollArea::event(event);
+}
+
 void Places::keyPressEvent(QKeyEvent *event) {
     switch (event->key()) {
     case Qt::Key_Up:
@@ -419,8 +429,10 @@ void Places::dropEvent(QDropEvent *event) {
     const QList<QByteArray> paths = pathsIn(event->mimeData());
     dragLeaveEvent(nullptr);
     if (line >= 0) {
-        const bool copy = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier) ||
-                          !event->source() || !(event->possibleActions() & Qt::MoveAction);
+        const bool copy =
+            event->modifiers() & (Qt::ControlModifier | Qt::AltModifier) || !event->source() ||
+            !(event->possibleActions() & Qt::MoveAction) ||
+            (isFromShelf(event->mimeData()) && !(event->modifiers() & Qt::ShiftModifier));
         event->setDropAction(event->source() && !copy ? Qt::MoveAction : Qt::CopyAction);
         event->accept();
         emit dropped(paths, m_lines.at(line).path, copy ? Qt::CopyAction : Qt::MoveAction);

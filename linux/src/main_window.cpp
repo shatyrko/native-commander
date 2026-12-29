@@ -9,6 +9,7 @@
 #include "notice.h"
 #include "palette.h"
 #include "quick_view.h"
+#include "shelf_panel.h"
 #include "side_card.h"
 #include "terminal_panel.h"
 #include "theme.h"
@@ -63,6 +64,7 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     setUpTerminal();
     m_commands.setChangedKeys(store.settings.keys);
     m_toolbar = new Toolbar(m_commands, this);
+    setUpShelf();
     connect(m_toolbar, &Toolbar::closeWanted, this, &QWidget::close);
     connect(m_toolbar, &Toolbar::titleClicked, this, &MainWindow::showTitleMenu);
     m_toolbar->filter()->installEventFilter(this);
@@ -149,6 +151,7 @@ void MainWindow::start(const QByteArray &left, const QByteArray &right) {
     m_onePane = m_store.state.value("onePane"_L1).toBool();
     m_placesWidth = qBound(160, m_store.state.value("placesWidth"_L1).toInt(250), 480);
     m_inspectorWidth = qBound(200, m_store.state.value("inspectorWidth"_L1).toInt(290), 640);
+    m_shelfWidth = qBound(200, m_store.state.value("shelfWidth"_L1).toInt(270), 640);
     const QJsonArray size = m_store.state.value("size"_L1).toArray();
     if (size.size() == 2)
         resize(qBound(560, size.at(0).toInt(), 7680), qBound(360, size.at(1).toInt(), 4320));
@@ -191,6 +194,7 @@ void MainWindow::addCommands() {
     addMarkCommands();
     addViewCommands();
     addTerminalCommands();
+    addShelfCommands();
 }
 
 void MainWindow::addNavigationCommands() {
@@ -308,7 +312,7 @@ void MainWindow::addFileCommands() {
     };
     m_commands
         .add(u"file.view"_s, file, tr("Quick View"), Icon::Eye, u"Space F3"_s,
-             [this] { showQuickView(); })
+             [this] { showQuickView(viewedIn(list())); })
         .possible = [this] { return list()->cursor().has_value(); };
     m_commands
         .add(u"file.edit"_s, file, tr("Open in Editor"), Icon::Pencil, u"F4"_s,
@@ -471,7 +475,7 @@ void MainWindow::addViewCommands() {
         .possible = several;
     m_commands
         .add(u"pane.destination"_s, panes, tr("Next Destination"), Icon::Download,
-             u"Ctrl+Shift+D"_s,
+             u"Ctrl+Shift+R"_s,
              [this] {
                  int next = (m_destination + 1) % paneCount();
                  setDestination(next == m_active ? (next + 1) % paneCount() : next);
@@ -829,6 +833,7 @@ void MainWindow::saveState() {
         {u"onePane"_s, m_onePane},
         {u"placesWidth"_s, m_placesWidth},
         {u"inspectorWidth"_s, m_inspectorWidth},
+        {u"shelfWidth"_s, m_shelfWidth},
         {u"preview"_s, m_previewShown},
         {u"terminal"_s, m_terminalShown},
         {u"terminalHeight"_s, m_terminalHeight},
@@ -856,11 +861,16 @@ void MainWindow::openFile(const QByteArray &path) {
     });
 }
 
-void MainWindow::showQuickView() {
-    if (!list()->cursor())
+void MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
+    if (files->path().isEmpty())
         return;
-    auto *view = new QuickView(this, list());
-    connect(view, &QuickView::openWanted, this, &MainWindow::openPath);
+    auto *view = new QuickView(this, std::move(files));
+    connect(view, &QuickView::openWanted, this, [this](const QByteArray &path) {
+        if (path == joined(active()->folder(), list()->cursorPath()))
+            openPath(path);
+        else
+            openFromShelf(path);
+    });
     connect(view, &QuickView::editWanted, this, &MainWindow::editFile);
     connect(view, &QuickView::unlockWanted, this, [this, view](const QByteArray &path) {
         unlock(path, [view = QPointer(view), path] {
@@ -934,6 +944,14 @@ void MainWindow::place() {
         right -= wide + space;
     }
     m_inspectorCard->setVisible(inspector);
+    const bool shelf = m_store.settings.shelfShown;
+    if (shelf) {
+        const int wide = qMin(px(m_shelfWidth), width() / 4);
+        m_shelfCard->setGeometry(right - wide, top, wide, height() - edge - top);
+        right -= wide + space;
+    }
+    m_shelfCard->setVisible(shelf);
+    m_shelfPeek->setUseful(!shelf);
     const int room = right - left;
     int bottom = height() - edge;
     m_jobBar->setVisible(m_jobBar->isUseful());
@@ -981,9 +999,11 @@ void MainWindow::changeEvent(QEvent *event) {
     if (event->type() == QEvent::WindowStateChange)
         place();
     // Other programs may have changed what a search had found. Folders are watched, this is not.
-    if (event->type() == QEvent::ActivationChange && isActiveWindow())
+    if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
         for (Pane *pane : m_panes)
             pane->lookAgain();
+        m_shelf->look();
+    }
     QWidget::changeEvent(event);
 }
 
@@ -1018,6 +1038,11 @@ MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges,
         const int left = m_inspectorCard->x();
         if (position.x() < left && position.x() >= left - px(gap) - 1)
             return Grip::InspectorWidth;
+    }
+    if (!m_shelfCard->isHidden() && position.y() >= m_shelfCard->y()) {
+        const int left = m_shelfCard->x();
+        if (position.x() < left && position.x() >= left - px(gap) - 1)
+            return Grip::ShelfWidth;
     }
     if (m_terminalShown && !m_terminalLarge) {
         const int top = m_terminalPlace.top();
@@ -1063,6 +1088,10 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
             qRound((width() - px(border) - position.x()) * 100.0 / Theme::the().zoom());
         m_inspectorWidth = qBound(200, wanted, 640);
         place();
+    } else if (m_grip == Grip::ShelfWidth) {
+        const int wanted = m_shelfCard->geometry().right() + 1 - position.x();
+        m_shelfWidth = qBound(200, qRound(wanted * 100.0 / Theme::the().zoom()), 640);
+        place();
     } else if (m_grip == Grip::TerminalHeight) {
         const int wanted = m_terminalPlace.bottom() + 1 - position.y();
         m_terminalHeight =
@@ -1073,7 +1102,7 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
         Arrangement::Border between;
         const Grip grip = gripAt(position, &edges, &between);
         Qt::CursorShape shape = Qt::ArrowCursor;
-        if (grip == Grip::PlacesWidth || grip == Grip::InspectorWidth ||
+        if (grip == Grip::PlacesWidth || grip == Grip::InspectorWidth || grip == Grip::ShelfWidth ||
             (grip == Grip::Panes && between.upright))
             shape = Qt::SplitHCursor;
         else if (grip == Grip::Panes || grip == Grip::TerminalHeight)
@@ -1110,6 +1139,10 @@ void MainWindow::mouseDoubleClickEvent(QMouseEvent *event) {
         saveState();
     } else if (grip == Grip::InspectorWidth) {
         m_inspectorWidth = 290;
+        place();
+        saveState();
+    } else if (grip == Grip::ShelfWidth) {
+        m_shelfWidth = 270;
         place();
         saveState();
     } else if (grip == Grip::TerminalHeight) {
@@ -1201,7 +1234,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
                        << "go.inOther");
         }
         add({"edit.copy", "edit.cut", "edit.paste"});
-        add({"file.copy", "file.move", "file.copyHere"});
+        add({"file.copy", "file.move", "file.copyHere", "shelf.add"});
         add({"archive.extractHere", "archive.extract", "archive.create"});
         if (marks.count > 1)
             add({"edit.copyName", "edit.copyPath"});

@@ -3,6 +3,7 @@
 #include "file_list.h"
 #include "format.h"
 #include "latin_key.h"
+#include "shelf_view.h"
 #include "theme.h"
 
 #include <QBoxLayout>
@@ -31,10 +32,83 @@ protected:
     }
 };
 
+QString positionOf(qint64 index, qint64 count) {
+    return QuickView::tr("%1 of %2").arg(formatCount(index + 1), formatCount(count));
+}
+
+QRect inWindow(const QAbstractScrollArea *area, const QRect &icon, const QWidget *window) {
+    if (!icon.isValid())
+        return {};
+    return {area->viewport()->mapTo(window, icon.topLeft()), icon.size()};
+}
+
+/// The list goes along with its cursor.
+class ViewedInList : public ViewedFiles {
+public:
+    explicit ViewedInList(FileList *list) : m_list(list) {}
+
+    QByteArray path() const override {
+        return m_list && m_list->cursor() ? joined(m_list->folder(), m_list->cursorPath())
+                                          : QByteArray();
+    }
+    QString position() const override {
+        if (!m_list || !m_list->listing() || !m_list->cursor())
+            return {};
+        const auto row = m_list->listing()->rowOfId(*m_list->cursor());
+        return row ? positionOf(static_cast<qint64>(*row),
+                                static_cast<qint64>(m_list->listing()->count()))
+                   : QString();
+    }
+    bool go(int by) override { return m_list && m_list->moveCursor(by); }
+    QByteArray beside(int direction) const override {
+        if (!m_list || !m_list->listing())
+            return {};
+        const QByteArray next = m_list->pathBeside(direction);
+        const QByteArray archive = m_list->listing()->archive();
+        const bool quick = archive.isEmpty() || Archives::isQuick(archive);
+        return next.isEmpty() || !quick ? QByteArray() : joined(m_list->folder(), next);
+    }
+    QRect icon(const QWidget *window) const override {
+        return m_list ? inWindow(m_list, m_list->cursorIconRect(), window) : QRect();
+    }
+
+private:
+    QPointer<FileList> m_list;
+};
+
+class ViewedOnShelf : public ViewedFiles {
+public:
+    explicit ViewedOnShelf(ShelfView *view) : m_view(view) {}
+
+    QByteArray path() const override { return m_view ? m_view->cursor() : QByteArray(); }
+    QString position() const override {
+        return m_view ? positionOf(m_view->position(), m_view->visibleCount()) : QString();
+    }
+    bool go(int by) override { return m_view && m_view->moveCursor(by); }
+    QByteArray beside(int direction) const override {
+        return m_view ? m_view->beside(direction) : QByteArray();
+    }
+    QRect icon(const QWidget *window) const override {
+        return m_view && m_view->isVisible() ? inWindow(m_view, m_view->iconRect(), window)
+                                             : QRect();
+    }
+
+private:
+    QPointer<ShelfView> m_view;
+};
+
 } // namespace
 
-QuickView::QuickView(QWidget *window, FileList *list)
-    : QWidget(window), m_window(window), m_list(list), m_card(new ViewCard(this)),
+std::unique_ptr<ViewedFiles> viewedIn(FileList *list) {
+    return std::make_unique<ViewedInList>(list);
+}
+
+std::unique_ptr<ViewedFiles> viewedIn(ShelfView *view) {
+    return std::make_unique<ViewedOnShelf>(view);
+}
+
+QuickView::QuickView(QWidget *window, std::unique_ptr<ViewedFiles> files)
+    : QWidget(window), m_window(window), m_files(std::move(files)), m_card(new ViewCard(this)),
       m_panel(new FilePanel(m_card)),
       m_wideButton(new IconButton(Icon::OnePane, tr("Fill Window  F"))) {
     setFocusPolicy(Qt::StrongFocus);
@@ -108,7 +182,7 @@ void QuickView::openIt() {
 }
 
 void QuickView::go(int by, bool repeated) {
-    if (!m_list || !m_list->moveCursor(by))
+    if (!m_files->go(by))
         return;
     m_direction = by;
     // A key that is held down goes past files without reading each of them.
@@ -121,7 +195,7 @@ void QuickView::go(int by, bool repeated) {
 }
 
 void QuickView::look() {
-    if (!m_list || !m_list->cursor())
+    if (m_files->path().isEmpty())
         return;
     m_wait.stop();
     nameIt();
@@ -130,15 +204,10 @@ void QuickView::look() {
 
 /// The name of the file under the cursor, and which one it is.
 void QuickView::nameIt() {
-    if (!m_list || !m_list->listing() || !m_list->cursor())
-        return;
-    m_path = joined(m_list->folder(), m_list->cursorPath());
-    const auto row = m_list->listing()->rowOfId(*m_list->cursor());
-    m_panel->setPath(m_path,
-                     row ? tr("%1 of %2")
-                               .arg(formatCount(static_cast<qint64>(*row) + 1),
-                                    formatCount(static_cast<qint64>(m_list->listing()->count())))
-                         : QString());
+    if (const QByteArray path = m_files->path(); !path.isEmpty()) {
+        m_path = path;
+        m_panel->setPath(m_path, m_files->position());
+    }
 }
 
 void QuickView::presented() {
@@ -148,12 +217,8 @@ void QuickView::presented() {
     if (!m_opened)
         move(true);
     // The next file in the same direction is probably wanted next.
-    if (m_list && shown()) {
-        const QByteArray next = m_list->pathBeside(m_direction);
-        const QByteArray archive = m_list->listing() ? m_list->listing()->archive() : QByteArray();
-        if (!next.isEmpty() && (archive.isEmpty() || Archives::isQuick(archive)))
-            m_panel->view()->readAhead(joined(m_list->folder(), next));
-    }
+    if (const QByteArray next = m_files->beside(m_direction); shown() && !next.isEmpty())
+        m_panel->view()->readAhead(next);
 }
 
 // ---- Size and motion ----
@@ -187,9 +252,8 @@ void QuickView::setWide(bool wide) {
 /// Grows out of the icon of the file, and goes back into the one that was reached.
 void QuickView::move(bool opening) {
     m_opened = true;
-    const QRect icon = m_list ? m_list->cursorIconRect() : QRect();
-    const QPoint corner = m_list ? m_list->viewport()->mapTo(m_window, icon.topLeft()) : QPoint();
-    m_from = icon.isValid() ? QRect(corner, icon.size()) : QRect(rect().center(), QSize(1, 1));
+    const QRect icon = m_files->icon(m_window);
+    m_from = icon.isValid() ? icon : QRect(rect().center(), QSize(1, 1));
     m_card->layout()->activate();
     m_moving = m_card->grab();
     m_card->hide();

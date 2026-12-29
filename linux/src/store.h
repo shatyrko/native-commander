@@ -19,6 +19,13 @@ struct Workspace {
     QJsonObject view;
 };
 
+/// A part of the Drop Zone.
+struct ShelfSection {
+    QString name;
+    bool folded = false;
+    QList<QByteArray> paths;
+};
+
 /// What the person has chosen. Everything here can be changed in the window of the settings.
 struct Settings {
     Theme::Mode mode = Theme::Mode::Auto;
@@ -39,6 +46,8 @@ struct Settings {
     bool recentShown = true;
     QList<Favorite> favorites;
     QList<Workspace> workspaces;
+    QList<ShelfSection> shelf;
+    bool shelfShown = false;
 
     bool askBeforeCopy = true;
     bool askBeforeTrash = true;
