@@ -3,8 +3,9 @@
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::compare::{Comparison, Order, compare, default_answer};
@@ -20,6 +21,7 @@ use super::types::{
     Answer, Failure, FailureKind, JobKind, JobState, NoteKind, PackRequest, TransferKind,
 };
 use super::undo::{Handled, undo};
+use super::volume::Attached;
 use super::{delete, make, pack, recover, rename};
 
 /// What a job is about.
@@ -44,10 +46,22 @@ pub enum Task {
 
 /// Does the job. Whatever happens, the job has an end afterwards.
 pub fn run(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
-    let done = catch_unwind(AssertUnwindSafe(|| match task {
-        Task::Resume(number) => again(shared, job, number, true),
-        Task::CleanUp(number) => again(shared, job, number, false),
-        task => first_time(shared, job, task),
+    let done = catch_unwind(AssertUnwindSafe(|| {
+        let mut away = match task {
+            Task::Resume(number) => again(shared, job, number, true),
+            Task::CleanUp(number) => again(shared, job, number, false),
+            task => first_time(shared, job, task),
+        };
+        while let Some(Away { journal, volumes }) = away {
+            away = match wait_until_back(shared, job, &volumes) {
+                Ok(()) => again(shared, job, journal, true),
+                Err(Halt::Quitting) => {
+                    job.finish(JobState::Interrupted);
+                    None
+                }
+                Err(_) => again(shared, job, journal, false),
+            };
+        }
     }));
     if done.is_err() {
         // The journal has no end, so the next start of the program can clean up.
@@ -61,7 +75,42 @@ pub fn run(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
     }
 }
 
-fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
+/// A job whose disk or network folder is not there any more.
+struct Away {
+    journal: u64,
+    volumes: Vec<Attached>,
+}
+
+/// Waits until all volumes are attached again.
+fn wait_until_back(shared: &Shared, job: &Job, volumes: &[Attached]) -> Result<(), Halt> {
+    while find_lost(shared, job, volumes)?.is_some() {
+        job.rest(shared.look_again);
+    }
+    Ok(())
+}
+
+/// The first of the volumes that is not there. A server that does not answer can hold up whoever asks, and
+/// nobody can interrupt that, so it is asked on a thread that can be left behind.
+fn find_lost(shared: &Shared, job: &Job, wanted: &[Attached]) -> Result<Option<Attached>, Halt> {
+    let (done, result) = mpsc::channel();
+    let (volumes, wanted) = (shared.volumes.clone(), wanted.to_vec());
+    thread::spawn(move || {
+        let lost = wanted.iter().find(|volume| !volumes.is_there(volume));
+        let _ = done.send(lost.cloned());
+    });
+    loop {
+        if let Some(halt) = job.halt_by_person() {
+            return Err(halt);
+        }
+        match result.recv_timeout(Duration::from_millis(20)) {
+            Ok(lost) => return Ok(lost),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+        }
+    }
+}
+
+fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) -> Option<Away> {
     let mut worker = Worker::new(shared.clone(), job.clone(), token());
     let undoes = match &task {
         Task::TurnBack(_, entry) => entry.journals.last().copied(),
@@ -99,7 +148,7 @@ fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
     if let Some(plan) = plan {
         plan.join();
     }
-    end(worker, &header, result);
+    end(worker, &header, result)
 }
 
 fn begin_journal(shared: &Shared, header: &Header, task: &Task, job: &Job) -> Option<Journal> {
@@ -288,6 +337,7 @@ fn planned(
 ) -> Result<(), Halt> {
     let mut comparison = ready.comparison.clone();
     let mut answers = answers.to_vec();
+    worker.needs(comparison.all_volumes());
     match make::make_destinations(worker, &ready.order) {
         Ok(false) => {}
         Ok(true) => {
@@ -298,10 +348,7 @@ fn planned(
             answers = default_answers(&now, ready.order.kind);
             comparison = Arc::new(now);
         }
-        Err(failure) => {
-            worker.job.fail(failure, 0);
-            return Ok(());
-        }
+        Err(failure) => return did_not_work(worker, failure),
     }
     let transfer_of_plan = Transfer::new(
         worker,
@@ -370,8 +417,7 @@ fn transfer(
         return Err(job.halt().unwrap_or(Halt::Cancelled));
     };
     if let Err(failure) = make::make_destinations(worker, &order) {
-        job.fail(failure, 0);
-        return Ok(());
+        return did_not_work(worker, failure);
     }
     let Some(comparison) = compare_now(worker, &tree, &order)? else {
         return Ok(());
@@ -396,17 +442,27 @@ fn transfer(
 }
 
 /// Compares in the middle of a job. `None` if that is impossible, which is a failure of the job then.
-fn compare_now(worker: &Worker, tree: &Tree, order: &Order) -> Result<Option<Comparison>, Halt> {
-    let (shared, job) = (&worker.shared, &worker.job);
+fn compare_now(
+    worker: &mut Worker,
+    tree: &Tree,
+    order: &Order,
+) -> Result<Option<Comparison>, Halt> {
+    let (shared, job) = (worker.shared.clone(), worker.job.clone());
     let go_on = &mut || job.halt().is_none();
     match compare(tree, order, &*shared.volumes, &shared.trashes, go_on) {
         Ok(Some(comparison)) => Ok(Some(comparison)),
         Ok(None) => Err(job.halt().unwrap_or(Halt::Cancelled)),
-        Err(failure) => {
-            job.fail(failure, 0);
-            Ok(None)
-        }
+        Err(failure) => did_not_work(worker, failure).map(|()| None),
     }
+}
+
+/// The whole job cannot be done, or not now.
+fn did_not_work(worker: &mut Worker, failure: Failure) -> Result<(), Halt> {
+    if worker.went_away(&failure) {
+        return Err(Halt::Away);
+    }
+    worker.job.fail(failure, 0);
+    Ok(())
 }
 
 fn default_answers(comparison: &Comparison, kind: TransferKind) -> Vec<Option<Answer>> {
@@ -421,11 +477,14 @@ fn default_answers(comparison: &Comparison, kind: TransferKind) -> Vec<Option<An
 /// `own` are facts that an interrupted run of this very job has written.
 fn turn_back(worker: &mut Worker, entry: &Entry, own: &[Option<Fact>]) -> Result<(), Halt> {
     let shared = worker.shared.clone();
-    let read = |numbers: &[u64]| {
+    let mut volumes = Vec::new();
+    let mut read = |numbers: &[u64]| {
         let library = shared.library.as_ref()?;
         let mut facts = Vec::new();
         for &number in numbers {
-            facts.extend(library.read(number).ok()?.facts);
+            let record = library.read(number).ok()?;
+            facts.extend(record.facts);
+            volumes.extend(record.volumes);
         }
         Some(facts)
     };
@@ -438,18 +497,36 @@ fn turn_back(worker: &mut Worker, entry: &Entry, own: &[Option<Fact>]) -> Result
         worker.job.fail(failure, 0);
         return Ok(());
     };
+    worker.needs_again(volumes.into_iter());
     done.extend_from_slice(own);
     undo(worker, facts, Handled::of(&done))
 }
 
 // ---- After a crash -----------------------------------------------------------------------------
 
-fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) {
+fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) -> Option<Away> {
     let Some((lock, mut record)) = open_again(shared, number) else {
         // Another window of the program works on it.
         job.give_back_interrupted(number);
-        return;
+        return None;
     };
+    let lost = match find_lost(shared, job, &record.volumes) {
+        Ok(lost) => lost,
+        Err(Halt::Quitting) => {
+            job.finish(JobState::Interrupted);
+            return None;
+        }
+        // The person wants to end it, and nobody knows yet whether the disk is there.
+        Err(_) => record.volumes.first().cloned(),
+    };
+    if let (Some(lost), true) = (&lost, go_on && job.halt_by_person().is_none()) {
+        // What cannot be seen must not be taken for something that did not happen.
+        job.goes_away(&lost.name);
+        return Some(Away {
+            journal: number,
+            volumes: record.volumes,
+        });
+    }
     let mut worker = Worker::new(shared.clone(), job.clone(), record.header.token.clone());
     let journal = shared
         .library
@@ -459,6 +536,17 @@ fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) {
         job.note(NoteKind::NoJournal, &shared.state_dir);
     }
     worker.journal = journal;
+    worker.volumes.clone_from(&record.volumes);
+    if lost.is_some() {
+        if let Some(folder) = record.folders.first() {
+            job.note(NoteKind::LeftBehind, folder);
+        }
+        return end(worker, &record.header, Err(Halt::Cancelled));
+    }
+    job.start_over();
+    if !go_on {
+        record.parts.clear();
+    }
     recover::settle(&mut worker, &mut record);
     let result = if go_on {
         rest(&mut worker, &record)
@@ -471,7 +559,7 @@ fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) {
         }
         Err(Halt::Cancelled)
     };
-    end(worker, &record.header, result);
+    end(worker, &record.header, result)
 }
 
 fn open_again(shared: &Shared, number: u64) -> Option<(Held, Record)> {
@@ -490,7 +578,14 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
             if order.sources.is_empty() {
                 return Ok(());
             }
-            transfer(worker, order, options, &record.decided)
+            let result = transfer(worker, order, options, &record.decided);
+            if !matches!(result, Err(Halt::Quitting | Halt::Away)) {
+                // Those that nobody has gone on with, for example because their source is gone.
+                for part in record.parts.values() {
+                    let _ = std::fs::remove_file(&part.path);
+                }
+            }
+            result
         }
         (JobKind::Trash, _) => {
             let (paths, items) = pairs(recover::rest_of_selection(record));
@@ -560,9 +655,14 @@ fn pairs(selected: Vec<Selected>) -> (Vec<PathBuf>, Vec<Option<Item>>) {
 
 // ---- The end -----------------------------------------------------------------------------------
 
-fn end(mut worker: Worker, header: &Header, result: Result<(), Halt>) {
+fn end(mut worker: Worker, header: &Header, result: Result<(), Halt>) -> Option<Away> {
     let (shared, job) = (worker.shared.clone(), worker.job.clone());
     worker.leave_queue();
+    // It may have been the last thing it did.
+    let result = match job.halt() {
+        Some(Halt::Away) => Err(Halt::Away),
+        _ => result,
+    };
     let (end, state) = match result {
         Err(Halt::Quitting) => {
             // The journal has no end, so the next start of the program finds the job.
@@ -570,7 +670,15 @@ fn end(mut worker: Worker, header: &Header, result: Result<(), Halt>) {
                 journal.save();
             }
             job.finish(JobState::Interrupted);
-            return;
+            return None;
+        }
+        Err(Halt::Away) => {
+            let mut journal = worker.journal.take()?;
+            journal.went_away();
+            return Some(Away {
+                journal: journal.number,
+                volumes: std::mem::take(&mut worker.volumes),
+            });
         }
         Err(Halt::Cancelled) => (End::Cancelled, JobState::Cancelled),
         Ok(()) if job.has_failures() => (End::Failed, JobState::DoneWithFailures),
@@ -597,4 +705,5 @@ fn end(mut worker: Worker, header: &Header, result: Result<(), Halt>) {
     }
     // Last, because whoever sees the end may ask for an undo at once.
     job.finish(state);
+    None
 }

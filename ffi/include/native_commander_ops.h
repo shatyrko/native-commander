@@ -142,8 +142,11 @@ typedef enum NcJobState {
     NC_STATE_DONE = 5,
     NC_STATE_DONE_WITH_FAILURES = 6,
     NC_STATE_CANCELLED = 7,
-    NC_STATE_INTERRUPTED = 8         /* cut off when the program ended or crashed: waits for
+    NC_STATE_INTERRUPTED = 8,        /* cut off when the program ended or crashed: waits for
                                         nc_job_resume or nc_job_clean_up */
+    NC_STATE_AWAY = 9                /* the disk or network folder NcJob.waits_for is not there any
+                                        more. The job goes on by itself when it is back; nc_job_resume
+                                        looks at once, nc_job_cancel gives up */
 } NcJobState;
 
 /* NcFailure.kind */
@@ -163,7 +166,9 @@ typedef enum NcNoteKind {
     NC_NOTE_DETAILS = 0,           /* permissions, dates or the like could not be copied */
     NC_NOTE_CHANGED_MEANWHILE = 1, /* the source was changed while it was copied */
     NC_NOTE_NO_JOURNAL = 2,        /* the job cannot be undone or continued after a crash */
-    NC_NOTE_NOT_CONFIRMED = 3      /* the disk did not confirm in time that everything is stored */
+    NC_NOTE_NOT_CONFIRMED = 3,     /* the disk did not confirm in time that everything is stored */
+    NC_NOTE_LEFT_BEHIND = 4        /* ended while the disk was away: something unfinished may still be in
+                                      this folder */
 } NcNoteKind;
 
 typedef struct NcFailure {
@@ -263,7 +268,7 @@ typedef struct NcJob {
     NcText folder;              /* the destination, or the folder of the items; empty for an undo */
     NcText first_name;          /* the name of the first item */
     NcText current;             /* full path of what it works on; may be empty */
-    NcText waits_for;           /* the name of a disk, only with NC_STATE_WAITING */
+    NcText waits_for;           /* the name of a disk, only with NC_STATE_WAITING and NC_STATE_AWAY */
     size_t failure_count;
     size_t failed_source_count; /* selected items that did not work completely */
     size_t note_count;
@@ -509,7 +514,7 @@ uint64_t nc_engine_redo_step(NcEngine *engine, uint64_t step);
 /* ---- Commands for jobs ------------------------------------------------------------------------ */
 
 void nc_job_pause(NcEngine *engine, uint64_t job);
-/* Lets a paused or an interrupted job go on. */
+/* Lets a paused or an interrupted job go on, and one whose disk is away look for it at once. */
 void nc_job_resume(NcEngine *engine, uint64_t job);
 /* What is complete stays, what is unfinished is removed. */
 void nc_job_cancel(NcEngine *engine, uint64_t job);

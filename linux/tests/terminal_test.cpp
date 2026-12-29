@@ -133,8 +133,8 @@ private slots:
         QTRY_VERIFY(view()->state().busy);
         m_window->active()->open(QFile::encodeName(m_files->path()));
         ready();
-        run("terminal.goHere");
-        QVERIFY2(said().contains(u"sleep"_s), qPrintable(said()));
+        // For a moment it is still the shell itself, right before it becomes the other program.
+        QTRY_VERIFY2((run("terminal.goHere"), said().contains(u"sleep"_s)), qPrintable(said()));
         QCOMPARE(folderOfShell(), QFile::encodeName(at(u"other"_s)));
     }
 

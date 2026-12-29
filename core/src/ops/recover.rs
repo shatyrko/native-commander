@@ -16,7 +16,7 @@ use super::compare::{Goal, Order};
 use super::copy::copy_details;
 use super::delete::remove_tree;
 use super::job::Worker;
-use super::journal::{Fact, Record, Selected};
+use super::journal::{Fact, Part, Record, Selected};
 use super::names::{free_names, is_aside, is_unfinished_of};
 use super::sys::{self, Info, Item};
 use super::transfer::{Options, Ours, is_same};
@@ -201,7 +201,7 @@ pub fn settle(worker: &mut Worker, record: &mut Record) {
     let mut seen = HashSet::new();
     for path in &record.folders {
         if seen.insert(path) {
-            remove_unfinished(path, &record.header.token);
+            remove_unfinished(path, &record.header.token, &record.parts);
         }
     }
     bring_back_asides(worker, record);
@@ -222,7 +222,7 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
         };
         let mut is_true = look.has_happened(&fact);
         if let (true, Fact::Moved { from, to, .. } | Fact::Trashed { from, file: to, .. }) =
-            (is_true && is_newest, &fact)
+            (is_true && (is_newest || record.was_away), &fact)
         {
             finish_renaming(from, to);
         }
@@ -422,12 +422,17 @@ fn remove_description(path: &Path, place: &Place) {
     }
 }
 
-fn remove_unfinished(path: &Path, token: &str) {
+/// Large files that can be continued stay.
+fn remove_unfinished(path: &Path, token: &str, parts: &HashMap<PathBuf, Part>) {
     let Ok(folder) = sys::open_folder(path) else {
         return;
     };
     for name in names_in(&folder).unwrap_or_default() {
-        if is_unfinished_of(&name, token) {
+        let is_kept = || {
+            let mut parts = parts.values();
+            parts.any(|part| split(&part.path) == Some((path, &name)))
+        };
+        if is_unfinished_of(&name, token) && !is_kept() {
             let _ = remove_tree(&folder, &name);
         }
     }
@@ -538,15 +543,17 @@ pub fn rest_of_transfer(record: &Record, boot: &str) -> (Order, Options) {
     let mut options = Options {
         aliases: record.aliases.iter().cloned().collect(),
         replace_for_good: record.replace_for_good,
+        parts: record.parts.clone(),
         ..Options::default()
     };
     let was_restarted = record.header.boot.is_empty() || record.header.boot != boot;
+    let may_be_lost = was_restarted || record.was_away;
     let mut gone: HashSet<&Path> = HashSet::new();
     for (index, fact) in record.facts.iter().enumerate() {
         match fact {
             Some(Fact::Placed { path, item }) => {
                 options.ours.insert(path.clone(), Ours::File(*item));
-                if was_restarted && index >= record.durable {
+                if may_be_lost && index >= record.durable {
                     options.doubtful.insert(path.clone());
                 }
             }

@@ -38,4 +38,4 @@ pub use types::{
     PackRequest, PlanId, PlanSnapshot, PlanState, Problem, ProblemKind, Question, Refused,
     Relation, Request, Side, Step, StepState, TransferKind,
 };
-pub use volume::{Disk, NameRules, SystemVolumes, Volume, Volumes};
+pub use volume::{Attached, Disk, NameRules, SystemVolumes, Volume, Volumes};

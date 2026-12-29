@@ -11,6 +11,7 @@
 //! A fact is written **before** it is made true, together with the number (inode) of the file. After a
 //! crash one look at the disk says whether the last facts really happened.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -25,6 +26,7 @@ use rustix::fs::{FlockOperation, flock};
 use super::sys::Item;
 use super::trash::Place;
 use super::types::{Answer, Check, JobKind, Manner};
+use super::volume::Attached;
 use crate::entry::Timestamp;
 
 /// A job that writes more than this keeps working but can no longer be undone.
@@ -119,6 +121,16 @@ pub struct Decided {
     pub item: Item,
 }
 
+/// The beginning of a large file that is safe at the destination, under an unfinished name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub path: PathBuf,
+    /// The source as it was then.
+    pub source: Item,
+    /// How many bytes are safe.
+    pub bytes: u64,
+}
+
 /// A journal, read completely.
 #[derive(Clone, Debug)]
 pub struct Record {
@@ -143,6 +155,12 @@ pub struct Record {
     pub replace_for_good: bool,
     /// How a copy or a move was wanted.
     pub manner: Manner,
+    /// The volumes that the job needs.
+    pub volumes: Vec<Attached>,
+    /// Whether one of them went away in the middle. Then it may have lost what it had not confirmed.
+    pub was_away: bool,
+    /// Large files that can be continued, by their source.
+    pub parts: HashMap<PathBuf, Part>,
     /// Whether facts are missing because there were too many.
     pub incomplete: bool,
     pub end: Option<End>,
@@ -475,6 +493,34 @@ impl Journal {
         self.add("in", |line| line.path(folder));
     }
 
+    /// The job needs this volume.
+    pub fn needs(&mut self, volume: &Attached) {
+        self.add("volume", |line| {
+            line.path(&volume.root);
+            line.bytes(volume.name.as_bytes());
+            line.bytes(volume.identity.as_bytes());
+            line.bytes(volume.file_system.as_bytes());
+            line.number(u64::from(volume.on_disk));
+        });
+    }
+
+    /// A volume is not there any more. The job stops here and goes on later.
+    pub fn went_away(&mut self) {
+        self.add("away", |_| {});
+        self.save();
+    }
+
+    /// The beginning of a large file is safe on the disk.
+    pub fn part(&mut self, source: &Path, part: &Part) {
+        self.add("part", |line| {
+            line.path(source);
+            line.path(&part.path);
+            line.item(&part.source);
+            line.number(part.bytes);
+        });
+        self.save();
+    }
+
     /// From here on, all facts are about a folder that has no name of its own yet.
     pub fn whole_starts(&mut self, unfinished: &Path) {
         self.add("whole", |line| line.path(unfinished));
@@ -743,6 +789,20 @@ impl Selected {
 }
 
 impl Fact {
+    /// What it is about. Of two places the one where something is afterwards.
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Placed { path, .. }
+            | Self::MadeFolder { path, .. }
+            | Self::MadeFile { path, .. }
+            | Self::RemovedFolder { path, .. }
+            | Self::RemovedFile { path, .. } => path,
+            Self::SourceGone { from, .. } | Self::Trashed { from, .. } => from,
+            Self::Moved { to, .. } => to,
+            Self::Swapped { b, .. } => b,
+        }
+    }
+
     fn write(&self, line: &mut Line<'_>) {
         match self {
             Self::Placed { path, item } => {
@@ -891,6 +951,9 @@ fn read(text: &[u8]) -> Option<Record> {
             check: Check::Never,
             ..Manner::default()
         },
+        volumes: Vec::new(),
+        was_away: false,
+        parts: HashMap::new(),
         incomplete: false,
         end: None,
     };
@@ -944,6 +1007,23 @@ impl Record {
             b"whole-done" => self.unfinished_whole = None,
             b"for-good" => self.replace_for_good = true,
             b"manner" => self.manner = Manner::read(fields)?,
+            b"volume" => self.volumes.push(Attached {
+                root: fields.path()?,
+                name: String::from_utf8(fields.bytes()?).ok()?,
+                identity: String::from_utf8(fields.bytes()?).ok()?,
+                file_system: String::from_utf8(fields.bytes()?).ok()?,
+                on_disk: fields.number::<u8>()? != 0,
+            }),
+            b"away" => self.was_away = true,
+            b"part" => {
+                let source = fields.path()?;
+                let part = Part {
+                    path: fields.path()?,
+                    source: fields.item()?,
+                    bytes: fields.number()?,
+                };
+                self.parts.insert(source, part);
+            }
             b"full" => self.incomplete = true,
             b"end" => {
                 self.end = Some(match fields.number::<u8>()? {

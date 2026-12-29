@@ -123,6 +123,8 @@ private struct JobButtons: View {
             Button("Start Now") { operations.startNow(job.id) }
         case .running:
             Button("Pause") { operations.pause(job.id) }
+        case .away:
+            Button("Try Now") { operations.resume(job.id) }.buttonStyle(.borderedProminent)
         case .paused, .interrupted:
             Button("Resume") { operations.resume(job.id) }.buttonStyle(.borderedProminent)
         case .doneWithFailures:

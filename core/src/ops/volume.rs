@@ -53,8 +53,51 @@ pub struct Volume {
     pub free: u64,
 }
 
+impl Volume {
+    /// What has to be known to find it again.
+    pub fn attached(&self) -> Attached {
+        Attached {
+            root: self.root.clone(),
+            name: self.name.clone(),
+            identity: system::identity_of(&self.root),
+            file_system: self.file_system.clone(),
+            on_disk: self.disks.iter().any(system::is_real),
+        }
+    }
+}
+
+/// Where a volume was attached, to see later whether it still is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attached {
+    /// The folder.
+    pub root: PathBuf,
+    /// The name of the place for people.
+    pub name: String,
+    /// Tells it from another one of the same name: its own number, or the address of a folder on a server.
+    /// Empty if there is none.
+    pub identity: String,
+    /// The name of its kind.
+    pub file_system: String,
+    /// Whether it was on a disk of this computer that the system knows by its name.
+    pub on_disk: bool,
+}
+
+impl Attached {
+    /// Whether what is there now can be the same volume. Another stick may have the same name.
+    fn can_be(&self, file_system: &str, identity: &str) -> bool {
+        self.file_system == file_system
+            && (self.identity == identity || self.identity.is_empty() || identity.is_empty())
+    }
+}
+
 /// Answers which volume a folder is on. Tests put their own in place of [`SystemVolumes`].
 pub trait Volumes: Send + Sync {
+    /// Whether a volume is still attached where it was, or again. If a server does not answer, this may
+    /// take long.
+    fn is_there(&self, volume: &Attached) -> bool {
+        system::is_there(volume)
+    }
+
     /// Describes the volume of an open folder. `path` is the same folder, for messages.
     fn of(&self, folder: BorrowedFd<'_>, path: &Path) -> Volume;
 }
@@ -225,12 +268,12 @@ mod system {
     use std::fs;
     use std::os::fd::{AsRawFd, BorrowedFd};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use std::path::{Path, PathBuf};
 
     use rustix::fs::{ioctl_getflags, major, minor};
 
-    use super::{Disk, Mount};
+    use super::{Attached, Disk, Mount};
 
     /// `FS_CASEFOLD_FL`: this folder of an ext4 or f2fs ignores case.
     const CASE_FOLD: u32 = 0x4000_0000;
@@ -242,11 +285,7 @@ mod system {
     pub fn mount_of(folder: BorrowedFd<'_>, path: &Path, device: u64) -> Mount {
         let id = mount_id(folder);
         let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
-        let line = id.and_then(|id| {
-            table
-                .split(|&b| b == b'\n')
-                .find_map(|line| parse(line, id))
-        });
+        let line = id.and_then(|id| lines(&table).find(|line| line.id == id));
         let Some(line) = line else {
             return Mount {
                 id: id.unwrap_or(device),
@@ -266,6 +305,64 @@ mod system {
         }
     }
 
+    /// The table of the system says what is attached, and `/sys` whether the disk is still plugged in. A
+    /// folder on a server also has to answer.
+    pub fn is_there(volume: &Attached) -> bool {
+        let answers =
+            || fs::metadata(&volume.root).is_ok() && rustix::fs::statvfs(&volume.root).is_ok();
+        if volume.file_system.is_empty() {
+            return answers();
+        }
+        let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
+        let Some(line) = attached_at(&table, &volume.root) else {
+            return false;
+        };
+        if !volume.can_be(&line.file_system, &identity(&line)) {
+            return false;
+        }
+        if volume.on_disk {
+            let device = fs::metadata(&volume.root).map_or(0, |found| found.dev());
+            if !disks_of(&line, device).0.iter().any(is_real) {
+                return false;
+            }
+        }
+        answers()
+    }
+
+    /// Whether it is a disk of this computer, and still plugged in.
+    pub fn is_real(disk: &Disk) -> bool {
+        !disk.id.contains('/') && Path::new("/sys/class/block").join(&disk.id).exists()
+    }
+
+    /// The last one at a place hides those before it.
+    fn attached_at(table: &[u8], root: &Path) -> Option<Line> {
+        lines(table).filter(|line| line.root == root).last()
+    }
+
+    pub fn identity_of(root: &Path) -> String {
+        let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
+        attached_at(&table, root).map_or_else(String::new, |line| identity(&line))
+    }
+
+    /// Every file system on a disk has a number of its own, for which there is a link to its disk.
+    fn identity(line: &Line) -> String {
+        let source = Path::new(&line.source);
+        let is_disk = fs::metadata(source).is_ok_and(|found| found.file_type().is_block_device());
+        if !is_disk {
+            return line.source.to_string_lossy().into_owned();
+        }
+        let Ok(disk) = source.canonicalize() else {
+            return String::new();
+        };
+        let links = fs::read_dir("/dev/disk/by-uuid").into_iter().flatten();
+        links
+            .flatten()
+            .find(|link| link.path().canonicalize().is_ok_and(|to| to == disk))
+            .map_or_else(String::new, |link| {
+                link.file_name().to_string_lossy().into_owned()
+            })
+    }
+
     fn mount_id(folder: BorrowedFd<'_>) -> Option<u64> {
         let path = format!("/proc/self/fdinfo/{}", folder.as_raw_fd());
         let text = fs::read_to_string(path).ok()?;
@@ -280,14 +377,15 @@ mod system {
         source: OsString,
     }
 
-    /// One line of `/proc/self/mountinfo`, if it is about the mount with this number:
-    /// `36 35 98:0 /inside /attached/here rw,noatime master:1 - ext4 /dev/sda1 rw`.
-    fn parse(line: &[u8], wanted: u64) -> Option<Line> {
+    /// The lines of `/proc/self/mountinfo`.
+    fn lines(table: &[u8]) -> impl Iterator<Item = Line> {
+        table.split(|&b| b == b'\n').filter_map(parse)
+    }
+
+    /// One line: `36 35 98:0 /inside /attached/here rw,noatime master:1 - ext4 /dev/sda1 rw`.
+    fn parse(line: &[u8]) -> Option<Line> {
         let mut fields = line.split(|&b| b == b' ');
         let id = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
-        if id != wanted {
-            return None;
-        }
         let root = unescape(fields.nth(3)?);
         let mut rest = fields.skip_while(|field| *field != b"-").skip(1);
         Some(Line {
@@ -450,12 +548,12 @@ mod system {
         fn finds_its_line_in_the_table() {
             let line =
                 b"36 35 98:0 /in /media/my\\040stick rw,noatime shared:1 - vfat /dev/sdb1 rw";
-            let found = parse(line, 36).unwrap();
+            let found = parse(line).unwrap();
+            assert_eq!(found.id, 36);
             assert_eq!(found.root, Path::new("/media/my stick"));
             assert_eq!(found.file_system, "vfat");
             assert_eq!(found.source, "/dev/sdb1");
-            assert!(parse(line, 35).is_none());
-            assert!(parse(b"", 36).is_none());
+            assert!(parse(b"").is_none());
         }
 
         #[test]
@@ -467,12 +565,12 @@ mod system {
 
 #[cfg(not(target_os = "linux"))]
 mod system {
-    use std::ffi::{OsStr, c_char};
+    use std::ffi::{CString, OsStr, c_char};
     use std::os::fd::{AsRawFd, BorrowedFd};
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    use super::{Disk, Mount};
+    use super::{Attached, Disk, Mount};
 
     pub fn ignores_case(folder: BorrowedFd<'_>) -> bool {
         // SAFETY: the call takes an open file and a number and touches no memory of this program.
@@ -502,6 +600,79 @@ mod system {
                 id,
             }],
         }
+    }
+
+    /// A volume that is not attached any more leaves an empty folder of another one, or none.
+    pub fn is_there(volume: &Attached) -> bool {
+        let Ok(found) = rustix::fs::statfs(&volume.root) else {
+            return false;
+        };
+        let root = PathBuf::from(OsStr::from_bytes(&text(&found.f_mntonname)));
+        let file_system = String::from_utf8_lossy(&text(&found.f_fstypename)).into_owned();
+        let source = String::from_utf8_lossy(&text(&found.f_mntfromname)).into_owned();
+        volume.file_system.is_empty()
+            || (volume.can_be(&file_system, &identity(&root, &source))
+                && shown_root(root) == volume.root
+                && std::fs::metadata(&volume.root).is_ok())
+    }
+
+    pub fn identity_of(root: &Path) -> String {
+        rustix::fs::statfs(root).map_or_else(
+            |_| String::new(),
+            |found| {
+                let source = String::from_utf8_lossy(&text(&found.f_mntfromname)).into_owned();
+                identity(root, &source)
+            },
+        )
+    }
+
+    /// Every file system on a disk has a number of its own.
+    fn identity(root: &Path, source: &str) -> String {
+        if !source.starts_with("/dev/") {
+            return source.to_owned();
+        }
+        let bytes = uuid(root).unwrap_or_default();
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn uuid(root: &Path) -> Option<Vec<u8>> {
+        #[repr(C)]
+        struct Found {
+            length: u32,
+            uuid: [u8; 16],
+        }
+
+        let path = CString::new(root.as_os_str().as_bytes()).ok()?;
+        let mut wanted = libc::attrlist {
+            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            commonattr: 0,
+            volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+            dirattr: 0,
+            fileattr: 0,
+            forkattr: 0,
+        };
+        let mut found = Found {
+            length: 0,
+            uuid: [0; 16],
+        };
+        // SAFETY: the path ends with a zero, `wanted` is complete, and the call writes at most as many
+        // bytes to `found` as that has.
+        let result = unsafe {
+            libc::getattrlist(
+                path.as_ptr(),
+                (&raw mut wanted).cast(),
+                (&raw mut found).cast(),
+                size_of::<Found>(),
+                0,
+            )
+        };
+        (result == 0 && found.length as usize == size_of::<Found>()).then(|| found.uuid.to_vec())
+    }
+
+    /// This system takes a volume away as soon as its disk is unplugged, so nobody has to look at disks.
+    pub fn is_real(_: &Disk) -> bool {
+        false
     }
 
     /// The files of people are on a volume of their own, but the system shows it and its own one as a
@@ -543,6 +714,26 @@ mod tests {
         assert!(!volume.file_system.is_empty());
         assert!(!volume.disks.is_empty());
         assert!(volume.free > 0);
+        let attached = volume.attached();
+        assert!(SystemVolumes.is_there(&attached), "{attached:?}");
+        // The same place without it, and something else at the same place.
+        let gone = Attached {
+            root: temp.path().join("gone"),
+            ..attached.clone()
+        };
+        assert!(!SystemVolumes.is_there(&gone));
+        let other = Attached {
+            file_system: "another kind".to_owned(),
+            ..attached.clone()
+        };
+        assert!(!SystemVolumes.is_there(&other));
+        if !attached.identity.is_empty() {
+            let twin = Attached {
+                identity: "another one".to_owned(),
+                ..attached
+            };
+            assert!(!SystemVolumes.is_there(&twin));
+        }
         // The folder of this test is not attached itself, so the place is above it.
         assert!(
             temp.path()

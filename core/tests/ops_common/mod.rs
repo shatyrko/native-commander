@@ -23,8 +23,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use nc_core::ops::{
-    Config, Engine, JobId, JobSnapshot, JobState, Manner, PlanId, PlanSnapshot, PlanState, Request,
-    SystemTrash, SystemVolumes, TransferKind, Volume, Volumes,
+    Attached, Config, Engine, JobId, JobSnapshot, JobState, Manner, PlanId, PlanSnapshot,
+    PlanState, Request, SystemTrash, SystemVolumes, TransferKind, Volume, Volumes,
 };
 use tempfile::TempDir;
 
@@ -55,6 +55,11 @@ impl Volumes for TestVolumes {
             tweak(path, &mut volume);
         }
         volume
+    }
+
+    /// The temporary folder stands for the whole disk. Tests take it away by giving it another name.
+    fn is_there(&self, volume: &Attached) -> bool {
+        volume.root == Path::new("/nowhere") || volume.root.exists()
     }
 }
 
@@ -140,6 +145,8 @@ pub struct World {
     pub notes: Arc<AtomicUsize>,
     /// How long a copy rests after each part of a file.
     pub rest: Duration,
+    /// How much of a large file is made safe at once. `None`: as usual.
+    pub part_size: Option<u64>,
     is_other_boot: bool,
 }
 
@@ -157,6 +164,7 @@ impl World {
             engine: None,
             notes: Arc::default(),
             rest: Duration::ZERO,
+            part_size: None,
             is_other_boot: false,
         };
         world.start(None);
@@ -203,6 +211,7 @@ impl World {
             engine: None,
             notes: Arc::default(),
             rest: Duration::ZERO,
+            part_size: None,
             is_other_boot: false,
         };
         world.start(None);
@@ -239,6 +248,8 @@ impl World {
             notes.fetch_add(1, Ordering::Relaxed);
         });
         config.rest = self.rest;
+        config.part_size = self.part_size.unwrap_or(config.part_size);
+        config.look_again = Duration::from_millis(1);
         if self.is_other_boot || std::env::var_os("NC_TEST_REBOOT").is_some() {
             static STARTS: AtomicUsize = AtomicUsize::new(0);
             let number = STARTS.fetch_add(1, Ordering::Relaxed);
@@ -247,8 +258,11 @@ impl World {
         let second = self.second.clone();
         config.volumes = Arc::new(TestVolumes {
             second: second.map(|path| {
-                let device = fs::metadata(&path).unwrap().dev();
-                (path, device)
+                // Some tests hide it under this other name.
+                let found = fs::metadata(&path)
+                    .or_else(|_| fs::metadata(path.with_extension("away")))
+                    .unwrap();
+                (path, found.dev())
             }),
             tweak,
         });
@@ -256,7 +270,7 @@ impl World {
         config.system_trash = (self.trash_kind != TrashKind::Ours).then(|| {
             let device = |path: &Path| fs::metadata(path).unwrap().dev();
             let mut folders = vec![(device(&self.first), self.path("data/Trash/files"))];
-            if let Some(second) = &self.second {
+            if let Some(second) = self.second.as_ref().filter(|it| it.exists()) {
                 let open = fs::File::open(second).unwrap();
                 // A test that takes the root away means a disk without a trash.
                 if config.volumes.of(open.as_fd(), second).root != Path::new("/nowhere") {

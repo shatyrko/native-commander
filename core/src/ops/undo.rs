@@ -162,6 +162,10 @@ impl Work<'_> {
     }
 
     fn fail(&mut self, failure: Failure) {
+        if self.worker.went_away(&failure) {
+            // The next `check` ends this, and all of it goes on later.
+            return;
+        }
         self.worker.job.files.failed.fetch_add(1, Relaxed);
         self.failed.push(failure.path.clone());
         self.worker.job.fail(failure, 0);
@@ -379,8 +383,8 @@ impl Work<'_> {
         match sys::exchange(&at_a.folder, at_a.name, &at_b.folder, at_b.name) {
             Ok(true) => Ok(()),
             other => {
-                self.worker.void(fact);
                 let error = other.err().unwrap_or(Errno::OPNOTSUPP);
+                self.worker.void_after(fact, a, error);
                 Err(Failure::system(a, error))
             }
         }
@@ -614,7 +618,7 @@ impl Work<'_> {
             modified: info.item.modified,
         });
         sys::remove_folder(&found.folder, found.name).map_err(|error| {
-            self.worker.void(fact);
+            self.worker.void_after(fact, path, error);
             Failure::system(path, error)
         })
     }
@@ -671,7 +675,7 @@ impl Work<'_> {
             item: info.item,
         });
         restore(place, &found.folder, found.name).map_err(|error| {
-            self.worker.void(fact);
+            self.worker.void_after(fact, from, error);
             Failure::system(from, error)
         })
     }
@@ -705,7 +709,7 @@ impl Work<'_> {
             mode: info.mode,
         });
         sys::remove_file(&found.folder, found.name).map_err(|error| {
-            self.worker.void(fact);
+            self.worker.void_after(fact, path, error);
             Failure::system(path, error)
         })
     }

@@ -105,6 +105,9 @@ enum Texts {
             parts = ["\(count(job.failureCount)) failed\(reason)"] + result
         case .cancelled:
             parts = ["Stopped"] + result
+        case .away:
+            parts =
+                ["“\(job.waitsFor)” is not connected, the job continues when it is back"] + amount
         case .interrupted:
             parts = ["Interrupted when the program closed"] + amount
         }

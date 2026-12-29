@@ -122,6 +122,35 @@ their copies. The end of a journal may be missing then, and a copy that had just
 damaged on some file systems. If a large job is resumed, it checks the copies that were not confirmed.
 This is built but was never tested with a real power cut.
 
+## Disks that go away
+
+A stick is pulled out, the network ends, a server restarts. Then a job stops where it is, says which disk is
+missing, and looks every two seconds whether that is back. It goes on by itself, with the answers that were
+given, and comes to the same end as without the interruption.
+
+- It has to be the same disk. Each file system has a number of its own, and a network folder its address.
+  Another stick with the same name is left alone.
+- Nothing is reported as failed because its disk is missing. A folder that somebody deleted is still a
+  failure. So is a job that finds no disk when it starts.
+- An error does not prove that nothing happened: a server may have done its work and only the answer was
+  lost. Such a step stays in the journal, and a look at the disk decides later.
+- If only the connection breaks for a moment, the file that was being copied is tried again, up to three
+  times.
+- Other jobs do not wait for it. The program can be closed: the job is listed as interrupted then.
+- Undo, redo, the trash, deleting and renaming wait in the same way. Only the making of an archive fails,
+  because the end of an archive is written last and half of one is worth nothing.
+- **Stop** ends the job without the disk. Nobody can remove the unfinished file there, so a note says in which
+  folder it may be. What was done can be undone when the disk is back.
+
+**Large files go on where they were**, also after a crash. After every 256 MiB, or every ten seconds if at
+least 16 MiB are new, the copy waits until the disk has confirmed what it has, and writes the place into the
+journal. When the job goes on, the size and time of the source must be the same as before, and the last MiB
+of the copy is compared with it. Otherwise the file starts again.
+
+The tests take a disk away before each single change that a job makes, bring it back, and compare the end.
+They do the same with a connection that breaks in one single call. On Linux they also attach and detach real
+file systems. A real stick and a real server were not tried yet.
+
 ## The queue
 
 Two copies on one disk at the same time are slower than one after the other. So jobs on the same

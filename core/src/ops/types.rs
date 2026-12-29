@@ -403,6 +403,11 @@ pub enum JobState {
         /// The name of the disk for people.
         disk: String,
     },
+    /// The disk or the network folder went away. The job goes on by itself when it is back.
+    Away {
+        /// Its name for people.
+        disk: String,
+    },
     /// It works.
     Running,
     /// A person stopped it for a while.
@@ -520,6 +525,43 @@ impl Failure {
         Self::because(path, kind, &trouble.to_string())
     }
 
+    /// Whether it may only mean that the disk is not there any more. The other reasons need a disk that
+    /// answers.
+    pub(super) fn may_mean_a_lost_disk(&self) -> bool {
+        let answers = [
+            Errno::EXIST,
+            Errno::ACCESS,
+            Errno::PERM,
+            Errno::NOSPC,
+            Errno::DQUOT,
+            Errno::FBIG,
+            Errno::NOTEMPTY,
+            Errno::NAMETOOLONG,
+        ];
+        self.kind != FailureKind::Locked
+            && !answers
+                .iter()
+                .any(|error| error.raw_os_error() == self.os_code)
+    }
+
+    /// Whether a connection to a server broke, even if the server answers again by now.
+    pub(super) fn is_broken_connection(&self) -> bool {
+        [
+            Errno::NOTCONN,
+            Errno::CONNRESET,
+            Errno::CONNABORTED,
+            Errno::CONNREFUSED,
+            Errno::TIMEDOUT,
+            Errno::HOSTDOWN,
+            Errno::HOSTUNREACH,
+            Errno::NETDOWN,
+            Errno::NETUNREACH,
+            Errno::STALE,
+        ]
+        .iter()
+        .any(|error| error.raw_os_error() == self.os_code)
+    }
+
     pub(super) fn because(path: impl Into<PathBuf>, kind: FailureKind, reason: &str) -> Self {
         Self {
             kind,
@@ -542,6 +584,8 @@ pub enum NoteKind {
     NoJournal = 2,
     /// The disk did not confirm in time that everything is stored.
     NotConfirmed = 3,
+    /// The job was ended while its disk was away, so something unfinished may still be in this folder.
+    LeftBehind = 4,
 }
 
 /// The notes of one kind, counted instead of listed.

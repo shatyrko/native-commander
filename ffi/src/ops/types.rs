@@ -289,6 +289,7 @@ const _: () = {
     assert!(PackLevel::Best as u8 == 2);
     assert!(NoteKind::Details as u8 == 0 && NoteKind::ChangedMeanwhile as u8 == 1);
     assert!(NoteKind::NoJournal as u8 == 2 && NoteKind::NotConfirmed as u8 == 3);
+    assert!(NoteKind::LeftBehind as u8 == 4);
 };
 
 fn number_of_state(state: &JobState) -> u8 {
@@ -302,6 +303,7 @@ fn number_of_state(state: &JobState) -> u8 {
         JobState::DoneWithFailures => 6,
         JobState::Cancelled => 7,
         JobState::Interrupted => 8,
+        JobState::Away { .. } => 9,
     }
 }
 
@@ -455,7 +457,7 @@ impl From<&JobSnapshot> for NcJob {
     fn from(job: &JobSnapshot) -> Self {
         let current = job.current.as_deref().unwrap_or(Path::new(""));
         let waits_for = match &job.state {
-            JobState::Waiting { disk } => disk,
+            JobState::Waiting { disk } | JobState::Away { disk } => disk,
             _ => "",
         };
         Self {

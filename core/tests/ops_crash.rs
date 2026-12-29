@@ -60,6 +60,14 @@ const SCENARIOS: &[Scenario] = &[
         act: |world| transfer(world, TransferKind::Move),
     },
     Scenario {
+        name: "move from another disk",
+        two_disks: true,
+        prepare: |world| many_things_between(world, &there(world), &world.path("b")),
+        act: |world| {
+            transfer_between(world, &there(world), &world.path("b"), TransferKind::Move);
+        },
+    },
+    Scenario {
         name: "replace a whole folder",
         two_disks: true,
         prepare: many_things,
@@ -120,27 +128,34 @@ const SCENARIOS: &[Scenario] = &[
         name: "rename",
         two_disks: false,
         prepare: |world| {
-            for name in ["1", "2", "3", "x", "y", "p", "q", "alone"] {
-                put(world, &world.path("a").join(name));
-            }
+            things_with_short_names(world, &world.path("a"));
         },
+        act: |world| give_new_names(world, &world.path("a")),
+    },
+    // Only for disks that go away. Whether there is a second disk makes no difference for a crash.
+    Scenario {
+        name: "trash on another disk",
+        two_disks: true,
+        prepare: |world| many_things_between(world, &there(world), &world.path("b")),
         act: |world| {
-            let changes = [
-                "1 2",
-                "2 3",
-                "3 1",
-                "x y",
-                "y x",
-                "p q",
-                "q r",
-                "alone Alone",
-            ];
-            let changes = changes.iter().map(|change| {
-                let (from, to) = change.split_once(' ').unwrap();
-                (world.path("a").join(from), OsString::from(to))
-            });
-            world.done(world.engine().rename(changes.collect()).unwrap());
+            let paths = vec![there(world).join("f"), there(world).join("two")];
+            world.done(world.engine().trash(paths).unwrap());
         },
+    },
+    Scenario {
+        name: "delete on another disk",
+        two_disks: true,
+        prepare: |world| many_things_between(world, &there(world), &world.path("b")),
+        act: |world| {
+            let paths = vec![there(world).join("f"), there(world).join("two")];
+            world.done(world.engine().delete_for_good(paths).unwrap());
+        },
+    },
+    Scenario {
+        name: "rename on another disk",
+        two_disks: true,
+        prepare: |world| things_with_short_names(world, &there(world)),
+        act: |world| give_new_names(world, &there(world)),
     },
     Scenario {
         name: "undo a copy",
@@ -173,6 +188,31 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
 ];
+
+fn things_with_short_names(world: &World, folder: &Path) {
+    for name in ["1", "2", "3", "x", "y", "p", "q", "alone"] {
+        put(world, &folder.join(name));
+    }
+}
+
+/// A circle, an exchange, a chain, and another case.
+fn give_new_names(world: &World, folder: &Path) {
+    let changes = [
+        "1 2",
+        "2 3",
+        "3 1",
+        "x y",
+        "y x",
+        "p q",
+        "q r",
+        "alone Alone",
+    ];
+    let changes = changes.iter().map(|change| {
+        let (from, to) = change.split_once(' ').unwrap();
+        (folder.join(from), OsString::from(to))
+    });
+    world.done(world.engine().rename(changes.collect()).unwrap());
+}
 
 /// Where copies and moves go.
 fn there(world: &World) -> PathBuf {
@@ -213,7 +253,10 @@ fn line_of(text: &str) -> String {
 }
 
 fn many_things(world: &World) {
-    let there = there(world);
+    many_things_between(world, &world.path("a"), &there(world));
+}
+
+fn many_things_between(world: &World, here: &Path, there: &Path) {
     for name in [
         "f/new",
         "f/sub/replaced",
@@ -222,10 +265,10 @@ fn many_things(world: &World) {
         "f/deep/er/one",
         "two",
     ] {
-        put(world, &world.path("a").join(name));
+        put(world, &here.join(name));
     }
-    symlink("../two", world.path("a/f/link")).unwrap();
-    fs::create_dir(world.path("a/f/empty")).unwrap();
+    symlink("../two", here.join("f/link")).unwrap();
+    fs::create_dir(here.join("f/empty")).unwrap();
     for name in ["f/sub/replaced", "f/sub/both", "f/skipped", "f/other"] {
         put(world, &there.join(name));
     }
@@ -256,8 +299,12 @@ fn transfer(world: &World, kind: TransferKind) {
 }
 
 fn transfer_from(world: &World, folder: &Path, kind: TransferKind) {
-    let sources = [folder.join("f"), folder.join("two")];
-    let plan = world.plan(kind, &sources, &there(world));
+    transfer_between(world, folder, &there(world), kind);
+}
+
+fn transfer_between(world: &World, here: &Path, there: &Path, kind: TransferKind) {
+    let sources = [here.join("f"), here.join("two")];
+    let plan = world.plan(kind, &sources, there);
     let snapshot = world.ready(plan);
     for (place, state) in snapshot.conflicts.iter().enumerate() {
         let name = state.conflict.target.file_name().unwrap().to_str().unwrap();
@@ -361,6 +408,23 @@ fn helper() {
 /// Lets another process do something and kills it before its change number `last`. Returns whether it
 /// came to its end before that.
 fn run_until(world: &World, task: &str, last: usize) -> bool {
+    let mut die = |child: i32| {
+        // SAFETY: this process was started by this test and has not been waited for.
+        unsafe { libc::kill(child, libc::SIGKILL) };
+    };
+    run_with(world, task, last, &mut die, &mut |_| {})
+}
+
+/// Lets another process do something. `at_last` is called with its number before its change number `last`,
+/// and `at_call` with the number of the thread at the beginning and at the end of each system call after
+/// that. Returns whether the process came to its end by itself.
+fn run_with(
+    world: &World,
+    task: &str,
+    last: usize,
+    at_last: &mut dyn FnMut(i32),
+    at_call: &mut dyn FnMut(i32),
+) -> bool {
     let mut command = Command::new(env::current_exe().unwrap());
     command
         .args(["--exact", "helper", "--nocapture"])
@@ -408,10 +472,14 @@ fn run_until(world: &World, task: &str, last: usize) -> bool {
         }
         let signal = match libc::WSTOPSIG(status) {
             stop if stop == libc::SIGTRAP | 0x80 => {
-                changes += usize::from(is_about_to_change_something(thread));
+                if changes < last {
+                    changes += usize::from(is_about_to_change_something(thread));
+                    if changes == last {
+                        at_last(child);
+                    }
+                }
                 if changes == last {
-                    // SAFETY: this process was started above and has not been waited for.
-                    unsafe { libc::kill(child, libc::SIGKILL) };
+                    at_call(thread);
                 }
                 0
             }
@@ -424,22 +492,29 @@ fn run_until(world: &World, task: &str, last: usize) -> bool {
     }
 }
 
-/// Whether a stopped thread is at the beginning of a system call that changes files.
-fn is_about_to_change_something(thread: i32) -> bool {
+/// The system call that a stopped thread is about to make: its number and what it is given.
+fn call_of(thread: i32) -> Option<(i64, [u64; 6])> {
     // SAFETY: a struct of plain numbers, for which zeros are valid.
     let mut info: libc::ptrace_syscall_info = unsafe { mem::zeroed() };
     let size = mem::size_of_val(&info);
     // SAFETY: the system writes at most `size` bytes to `info`.
     unsafe { libc::ptrace(libc::PTRACE_GET_SYSCALL_INFO, thread, size, &raw mut info) };
     if info.op != libc::PTRACE_SYSCALL_INFO_ENTRY {
-        return false;
+        return None;
     }
     // SAFETY: at the beginning of a call it is this part of the union.
     let call = unsafe { info.u.entry };
-    let number = i64::try_from(call.nr).unwrap();
+    Some((i64::try_from(call.nr).unwrap(), call.args))
+}
+
+/// Whether a stopped thread is at the beginning of a system call that changes files.
+fn is_about_to_change_something(thread: i32) -> bool {
+    let Some((number, args)) = call_of(thread) else {
+        return false;
+    };
     match number {
-        libc::SYS_openat => call.args[2] & libc::O_CREAT as u64 != 0,
-        libc::SYS_write | libc::SYS_pwrite64 => call.args[0] > 2,
+        libc::SYS_openat => args[2] & libc::O_CREAT as u64 != 0,
+        libc::SYS_write | libc::SYS_pwrite64 => args[0] > 2,
         _ => [
             libc::SYS_renameat,
             libc::SYS_renameat2,
@@ -761,4 +836,274 @@ fn there_is_never_half_an_archive() {
             return;
         }
     }
+}
+
+// ---- A disk that goes away ---------------------------------------------------------------------
+
+/// Takes the second disk away while another process works, and gives it back after a moment.
+///
+/// Its folder gets another name, so no path leads there. What the process has open there does not work
+/// either: the tracer answers instead of the system that the disk cannot be read or written.
+#[cfg(target_arch = "x86_64")]
+mod away {
+    use super::*;
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Trouble {
+        /// It is not there for a moment, and nothing works.
+        Away,
+        /// It is a server, and the connection breaks in one single call.
+        Break,
+    }
+
+    pub struct Disk {
+        trouble: Trouble,
+        folder: PathBuf,
+        hidden: PathBuf,
+        /// Since when it is not there. `None` before and after that.
+        since: Option<Instant>,
+        /// Threads in a call that must not work.
+        refused: HashSet<i32>,
+        pub refusals: usize,
+    }
+
+    impl Disk {
+        pub fn new(folder: &Path, trouble: Trouble) -> Self {
+            Self {
+                trouble,
+                folder: folder.to_owned(),
+                hidden: folder.with_extension("away"),
+                since: None,
+                refused: HashSet::new(),
+                refusals: 0,
+            }
+        }
+
+        pub fn go(&mut self) {
+            if self.trouble == Trouble::Away {
+                fs::rename(&self.folder, &self.hidden).unwrap();
+            } else {
+                self.hidden.clone_from(&self.folder);
+            }
+            self.since = Some(Instant::now());
+        }
+
+        pub fn come_back(&mut self) {
+            if self.since.take().is_some() && self.trouble == Trouble::Away {
+                fs::rename(&self.hidden, &self.folder).unwrap();
+            }
+        }
+
+        /// The thread is at the beginning or at the end of a system call.
+        pub fn watch(&mut self, thread: i32) {
+            let Some((number, args)) = call_of(thread) else {
+                if self.refused.remove(&thread) {
+                    let error = match self.trouble {
+                        Trouble::Away => libc::EIO,
+                        Trouble::Break => libc::ETIMEDOUT,
+                    };
+                    change_registers(thread, |all| all.rax = -i64::from(error) as u64);
+                }
+                return;
+            };
+            match self.since {
+                None => return,
+                Some(since) if since.elapsed() > Duration::from_millis(30) => {
+                    return self.come_back();
+                }
+                Some(_) => {}
+            }
+            let is_there = |place: &usize| {
+                let link = format!("/proc/{thread}/fd/{}", args[*place] as i32);
+                fs::read_link(link).is_ok_and(|path| path.starts_with(&self.hidden))
+            };
+            // Details that cannot be copied are a note and not a failure, so nobody would try again.
+            let is_detail = [
+                libc::SYS_fchmod,
+                libc::SYS_fchown,
+                libc::SYS_utimensat,
+                libc::SYS_flistxattr,
+                libc::SYS_fgetxattr,
+                libc::SYS_fsetxattr,
+            ]
+            .contains(&number);
+            if self.trouble == Trouble::Break && is_detail {
+                return;
+            }
+            if files_in(number).iter().any(is_there) {
+                // There is no call with this number, so nothing happens.
+                change_registers(thread, |all| all.orig_rax = u64::MAX);
+                self.refused.insert(thread);
+                self.refusals += 1;
+                if self.trouble == Trouble::Break {
+                    self.since = None;
+                }
+            }
+        }
+    }
+
+    impl Drop for Disk {
+        fn drop(&mut self) {
+            // So that the folder is removed even if the test has failed.
+            if self.since.is_some() && self.trouble == Trouble::Away {
+                let _ = fs::rename(&self.hidden, &self.folder);
+            }
+        }
+    }
+
+    /// Which arguments of a system call are open files.
+    fn files_in(number: i64) -> &'static [usize] {
+        match number {
+            libc::SYS_close | libc::SYS_dup | libc::SYS_fcntl => &[],
+            libc::SYS_symlinkat => &[1],
+            libc::SYS_renameat
+            | libc::SYS_renameat2
+            | libc::SYS_linkat
+            | libc::SYS_copy_file_range => &[0, 2],
+            libc::SYS_openat
+            | libc::SYS_openat2
+            | libc::SYS_read
+            | libc::SYS_write
+            | libc::SYS_pread64
+            | libc::SYS_pwrite64
+            | libc::SYS_getdents64
+            | libc::SYS_newfstatat
+            | libc::SYS_statx
+            | libc::SYS_fstat
+            | libc::SYS_fstatfs
+            | libc::SYS_unlinkat
+            | libc::SYS_mkdirat
+            | libc::SYS_readlinkat
+            | libc::SYS_utimensat
+            | libc::SYS_ftruncate
+            | libc::SYS_fallocate
+            | libc::SYS_fchmod
+            | libc::SYS_fchown
+            | libc::SYS_fsync
+            | libc::SYS_fdatasync
+            | libc::SYS_syncfs
+            | libc::SYS_sync_file_range
+            | libc::SYS_ioctl
+            | libc::SYS_lseek
+            | libc::SYS_flistxattr
+            | libc::SYS_fgetxattr
+            | libc::SYS_fsetxattr => &[0],
+            _ => &[],
+        }
+    }
+
+    fn change_registers(thread: i32, change: impl FnOnce(&mut libc::user_regs_struct)) {
+        // SAFETY: a struct of plain numbers, for which zeros are valid.
+        let mut all: libc::user_regs_struct = unsafe { mem::zeroed() };
+        // SAFETY: the thread is stopped, and the system writes exactly this struct.
+        let got = unsafe { libc::ptrace(libc::PTRACE_GETREGS, thread, 0, &raw mut all) };
+        assert_eq!(got, 0, "{}", io::Error::last_os_error());
+        change(&mut all);
+        // SAFETY: the same.
+        let set = unsafe { libc::ptrace(libc::PTRACE_SETREGS, thread, 0, &raw const all) };
+        assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    }
+
+    /// Makes trouble before every single change. The job has to come to the same end by itself.
+    pub fn go_away_everywhere(name: &str, trouble: Trouble) {
+        let scenario = SCENARIOS
+            .iter()
+            .find(|scenario| scenario.name == name)
+            .unwrap();
+        let wanted = {
+            let (mut world, _) = new_world(scenario);
+            world.restart();
+            (scenario.act)(&world);
+            state(&world)
+        };
+        let mut refusals = 0;
+        for last in 1.. {
+            let at = At(format!("{name}, the disk went away before change {last}"));
+            let (mut world, before) = new_world(scenario);
+            let known = texts(&world);
+            let disk = std::cell::RefCell::new(Disk::new(world.second().unwrap(), trouble));
+            let (mut was_away, mut is_early) = (false, false);
+            let jobs = world.path("state/jobs");
+            let earlier = names_in(&jobs);
+            let ended = run_with(
+                &world,
+                name,
+                last,
+                &mut |_| {
+                    // Before the job has looked at its folder, a person is told that it is not there.
+                    let mut new = names_in(&jobs);
+                    new.retain(|name| !earlier.contains(name));
+                    is_early = !new.iter().any(|name| {
+                        let text = fs::read(jobs.join(name)).unwrap();
+                        String::from_utf8_lossy(&text).contains(" volume ")
+                    });
+                    if !is_early {
+                        was_away = true;
+                        disk.borrow_mut().go();
+                    }
+                },
+                &mut |thread| disk.borrow_mut().watch(thread),
+            );
+            if is_early {
+                continue;
+            }
+            disk.borrow_mut().come_back();
+            refusals += disk.borrow().refusals;
+            assert!(ended, "{at}: it did not end");
+            world.restart();
+            assert!(world.engine().interrupted().is_empty(), "{at}");
+            world.assert_tidy();
+            let deletes = name.starts_with("delete");
+            check_the_dead(&world, &known, deletes, &at.0);
+            assert_same(&state(&world), &wanted, &at.0);
+            if !deletes {
+                turn_back(&world, name);
+                assert_same(&state(&world), &before, &format!("{at}: not undone"));
+                world.assert_tidy();
+            }
+            if !was_away {
+                assert!(last > 8, "{name} made only {last} changes");
+                // A trash of the system works with paths, and those do not lead anywhere then.
+                let by_path = world.trash_kind != TrashKind::Ours && name.starts_with("trash");
+                assert!(
+                    by_path || refusals > last / 2,
+                    "{name}: only {refusals} calls were refused"
+                );
+                return;
+            }
+        }
+    }
+}
+
+macro_rules! make_trouble_everywhere {
+    ($($test:ident: $name:literal, $trouble:ident,)*) => {
+        $(#[cfg(target_arch = "x86_64")]
+        #[test]
+        fn $test() {
+            away::go_away_everywhere($name, away::Trouble::$trouble);
+        })*
+    };
+}
+
+make_trouble_everywhere! {
+    a_copy_waits_for_its_disk: "copy to another disk", Away,
+    a_move_waits_for_its_disk: "move to another disk", Away,
+    a_move_waits_for_the_disk_of_its_sources: "move from another disk", Away,
+    replacing_a_whole_folder_waits_for_its_disk: "replace a whole folder", Away,
+    the_trash_waits_for_its_disk: "trash on another disk", Away,
+    deleting_waits_for_its_disk: "delete on another disk", Away,
+    new_names_wait_for_their_disk: "rename on another disk", Away,
+    the_trash_survives_a_broken_connection: "trash on another disk", Break,
+    deleting_survives_a_broken_connection: "delete on another disk", Break,
+    new_names_survive_a_broken_connection: "rename on another disk", Break,
+    an_undo_of_a_move_waits_for_its_disk: "undo a move to another disk", Away,
+    a_redo_of_a_move_waits_for_its_disk: "redo a move to another disk", Away,
+    an_undo_of_a_move_survives_a_broken_connection: "undo a move to another disk", Break,
+    a_redo_of_a_move_survives_a_broken_connection: "redo a move to another disk", Break,
+    a_copy_survives_a_broken_connection: "copy to another disk", Break,
+    a_move_survives_a_broken_connection: "move to another disk", Break,
+    a_move_survives_a_broken_connection_to_its_sources: "move from another disk", Break,
+    replacing_a_whole_folder_survives_a_broken_connection: "replace a whole folder", Break,
 }

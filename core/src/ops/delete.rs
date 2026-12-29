@@ -81,10 +81,19 @@ pub fn delete(
     }
 
     let volumes = worker.shared.volumes.clone();
+    let mut last = None;
     let stable_ids: Vec<bool> = (0..tree.tops().len())
         .map(|top| {
             let path = tree.outside(top);
-            sys::open_folder(path).is_ok_and(|open| volumes.of(open.as_fd(), path).stable_ids)
+            // Usually everything is in one folder.
+            if let Some((_, stable)) = last.filter(|(known, _)| *known == path) {
+                return stable;
+            }
+            let volume = sys::open_folder(path).map(|open| volumes.of(open.as_fd(), path));
+            worker.needs(volume.iter());
+            let stable = volume.is_ok_and(|volume| volume.stable_ids);
+            last = Some((path, stable));
+            stable
         })
         .collect();
     let mut removal = Removal {
@@ -182,6 +191,10 @@ impl Removal<'_> {
                     .filter(|_| found.is_folder())
                     .unwrap_or(error);
                 let failure = Failure::system(self.tree.path(node), error);
+                if self.worker.went_away(&failure) {
+                    // The next `check` ends this, and it goes on later.
+                    return;
+                }
                 if found.is_folder() {
                     self.failed.push(self.tree.top_of(node));
                     self.worker.job.fail(failure, self.tree.top_of(node));

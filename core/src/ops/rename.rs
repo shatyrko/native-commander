@@ -97,6 +97,7 @@ impl InFolder<'_> {
             }
         };
         let volume = self.worker.shared.volumes.of(folder.as_fd(), self.path);
+        self.worker.needs(std::iter::once(&volume));
         self.ignores_case = volume.ignores_case;
         self.stable_ids = volume.stable_ids;
         let mut wanted: HashMap<OsString, usize> = HashMap::new();
@@ -196,8 +197,15 @@ impl InFolder<'_> {
             inode_b: info_a.item.inode,
         });
         let result = sys::exchange(folder, &name_a, folder, &name_b);
+        match result {
+            Ok(true) => {}
+            Ok(false) => self.worker.void(fact),
+            Err(error) => {
+                let path = self.path.join(&name_a);
+                self.worker.void_after(fact, &path, error);
+            }
+        }
         if !matches!(result, Ok(true)) {
-            self.worker.void(fact);
             return result;
         }
         let (at_a, at_b) = (self.left.remove(a), self.left.remove(b));
@@ -262,6 +270,10 @@ impl InFolder<'_> {
     }
 
     fn fail(&mut self, change: &Change, failure: Failure) {
+        if self.worker.went_away(&failure) {
+            // The next `check` ends this, and it goes on later.
+            return;
+        }
         self.worker.job.files.failed.fetch_add(1, Relaxed);
         self.worker.job.fail(failure, change.index);
         self.failed.push(change.index);

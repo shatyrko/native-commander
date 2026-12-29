@@ -343,7 +343,7 @@ impl Transfer<'_> {
             let from = sys::open_to_read(&**there, &old).map_err(failed)?;
             let to = sys::create_file(&*folder, &new, 0o600).map_err(failed)?;
             let info = sys::info_of(&from).map_err(failed)?;
-            let mut contents = super::Contents::new(&info, true);
+            let mut contents = super::Contents::new(&info, 0, true);
             let mut pace = super::Pace::default();
             let mut buffer = Vec::new();
             while contents

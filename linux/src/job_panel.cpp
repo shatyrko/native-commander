@@ -25,6 +25,7 @@ QColor colorOf(const Operations::Job &job) {
     switch (job.state) {
     case Operations::JobState::NeedsAnswer:
     case Operations::JobState::Interrupted:
+    case Operations::JobState::Away:
         return colors.warning;
     case Operations::JobState::DoneWithFailures:
         return colors.danger;
@@ -43,7 +44,7 @@ Icon iconOf(const Operations::Job &job) {
     using Kind = Operations::JobKind;
     if (job.state == Operations::JobState::DoneWithFailures ||
         job.state == Operations::JobState::NeedsAnswer ||
-        job.state == Operations::JobState::Interrupted)
+        job.state == Operations::JobState::Interrupted || job.state == Operations::JobState::Away)
         return Icon::Alert;
     if (job.state == Operations::JobState::Done)
         return Icon::CheckCircle;
@@ -138,6 +139,11 @@ void drawSpeeds(QPainter &painter, const QRectF &where, const Operations::Job &j
     painter.restore();
 }
 
+bool canPause(const Operations::Job &job) {
+    return !job.isOver() && job.state != Operations::JobState::Interrupted &&
+           job.state != Operations::JobState::Away;
+}
+
 bool isSmall(const Operations::Job &job) {
     using Kind = Operations::JobKind;
     return job.kind == Kind::Rename || job.kind == Kind::MakeFolder || job.kind == Kind::MakeFile;
@@ -167,6 +173,7 @@ void JobBar::refresh() {
         case State::NeedsAnswer:
             return 6;
         case State::Interrupted:
+        case State::Away:
             return 5;
         case State::Running:
         case State::Finishing:
@@ -214,8 +221,7 @@ JobBar::Part JobBar::partAt(const QPoint &position) const {
     const Operations::Job *job = m_operations.job(m_job);
     if (job && partRect(Part::Cancel).contains(position))
         return Part::Cancel;
-    if (job && !job->isOver() && job->state != Operations::JobState::Interrupted &&
-        partRect(Part::Pause).contains(position))
+    if (job && canPause(*job) && partRect(Part::Pause).contains(position))
         return Part::Pause;
     return Part::Bar;
 }
@@ -277,7 +283,7 @@ void JobBar::paintEvent(QPaintEvent *) {
                  m_hovered == part && part == Part::Cancel && !job->isOver() ? QColor(Qt::white)
                                                                              : colors.icon);
     };
-    if (!job->isOver() && job->state != Operations::JobState::Interrupted)
+    if (canPause(*job))
         button(Part::Pause, job->state == Operations::JobState::Paused ? Icon::Play : Icon::Pause);
     button(Part::Cancel, Icon::X);
 }
@@ -379,6 +385,8 @@ void JobList::build() {
             add(Action::Cancel, tr("Clean Up"));
         } else if (job.state == State::Paused) {
             add(Action::Resume, tr("Resume"), true);
+        } else if (job.state == State::Away) {
+            add(Action::Resume, tr("Try Now"), true);
         } else if (job.state == State::Waiting) {
             add(Action::StartNow, tr("Start Now"));
         } else if (job.state == State::Running && !isSmall(job)) {

@@ -1,6 +1,7 @@
 //! Making folders and empty files, and moving things to the trash.
 
 use std::ffi::OsStr;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -113,6 +114,10 @@ pub fn trash(worker: &mut Worker, sources: &[PathBuf], known: &[Option<Item>]) -
         // Usually everything is in one folder.
         if open.as_ref().is_none_or(|(known, _)| *known != path) {
             open = Some((path, sys::open_folder(path)));
+            if let Some((_, Ok(folder))) = &open {
+                let volume = worker.shared.volumes.of(folder.as_fd(), path);
+                worker.needs(std::iter::once(&volume));
+            }
         }
         let done = match &open {
             Some((_, Ok(folder))) => trash_one(worker, folder, path, name, known.get(index)),
@@ -124,6 +129,8 @@ pub fn trash(worker: &mut Worker, sources: &[PathBuf], known: &[Option<Item>]) -
                 job.files.done.fetch_add(1, Relaxed);
                 job.moved_on();
             }
+            // The next `check` ends this, and it goes on later.
+            Err(failure) if worker.went_away(&failure) => {}
             Err(failure) => {
                 job.files.failed.fetch_add(1, Relaxed);
                 job.fail(failure, index);

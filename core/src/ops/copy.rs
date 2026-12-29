@@ -47,6 +47,8 @@ pub struct Contents {
     /// The part that is being copied: from here to there.
     at: u64,
     end: u64,
+    /// Whether nothing has been looked for yet.
+    is_new: bool,
     /// Whether the file may have holes that have to be found.
     holes: bool,
     /// Whether the system may copy by itself, without this program in between.
@@ -55,12 +57,14 @@ pub struct Contents {
 }
 
 impl Contents {
-    pub fn new(info: &Info, by_system: bool) -> Self {
+    /// `start`: how much of it is there already.
+    pub fn new(info: &Info, start: u64, by_system: bool) -> Self {
         let size = info.item.size;
         Self {
             size,
-            at: 0,
-            end: 0,
+            at: start,
+            end: start,
+            is_new: true,
             holes: info.on_disk < size,
             by_system,
             refused: false,
@@ -107,12 +111,11 @@ impl Contents {
 
     /// Finds the next part that is not a hole.
     fn next_part(&mut self, from: &OwnedFd, to: &OwnedFd) -> Result<bool> {
-        if self.at == 0 && !self.holes {
-            self.end = self.size.max(1);
-            return Ok(true);
-        }
+        let is_new = std::mem::take(&mut self.is_new);
         if !self.holes {
-            return Ok(false);
+            // Also what says that it is empty is read once.
+            self.end = self.size.max(1);
+            return Ok(is_new && self.at < self.end);
         }
         match next_data(from, self.at, self.size) {
             Ok(Some((start, end))) => {
@@ -126,8 +129,8 @@ impl Contents {
                 self.end = self.size;
                 Ok(false)
             }
-            Err(Errno::INVAL | Errno::OPNOTSUPP) if self.at == 0 => {
-                self.holes = false;
+            Err(Errno::INVAL | Errno::OPNOTSUPP) if is_new => {
+                (self.holes, self.is_new) = (false, true);
                 self.next_part(from, to)
             }
             Err(error) => Err(error),
@@ -310,7 +313,7 @@ mod tests {
 
     fn copy(from: &OwnedFd, to: &OwnedFd, by_system: bool) -> Vec<(u64, u64)> {
         let info = sys::info_of(from).unwrap();
-        let mut contents = Contents::new(&info, by_system);
+        let mut contents = Contents::new(&info, 0, by_system);
         let (mut pace, mut buffer) = (Pace::default(), Vec::new());
         let mut steps = Vec::new();
         while let Some(step) = contents

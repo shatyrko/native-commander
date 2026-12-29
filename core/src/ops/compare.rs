@@ -90,6 +90,14 @@ pub struct Comparison {
     pub problems: Arc<Vec<Problem>>,
 }
 
+impl Comparison {
+    /// The volumes of all sources and destinations.
+    pub fn all_volumes(&self) -> impl Iterator<Item = &Volume> {
+        let destinations = self.destinations.iter().map(|it| &it.volume);
+        self.volumes.iter().chain(destinations)
+    }
+}
+
 /// What is left to do with some answers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ToDo {

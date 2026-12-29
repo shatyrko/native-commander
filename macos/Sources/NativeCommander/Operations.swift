@@ -102,7 +102,7 @@ final class Operations {
 
     enum JobState: UInt8 {
         case waiting, running, paused, finishing, needsAnswer, done, doneWithFailures, cancelled
-        case interrupted
+        case interrupted, away
     }
 
     struct Amount {
@@ -523,6 +523,8 @@ final class Operations {
         return switch UInt32(note.kind) {
         case NC_NOTE_DETAILS.rawValue: "\(who): permissions or dates could not be copied"
         case NC_NOTE_CHANGED_MEANWHILE.rawValue: "\(who): changed while it was copied"
+        case NC_NOTE_LEFT_BEHIND.rawValue:
+            "\(who): may contain an unfinished hidden file, because the disk was not connected"
         case NC_NOTE_NO_JOURNAL.rawValue: "This job cannot be undone"
         default: "The disk did not confirm that everything is stored. Eject it before removing it"
         }

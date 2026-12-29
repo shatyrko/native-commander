@@ -152,6 +152,7 @@ public:
         DoneWithFailures = 6,
         Cancelled = 7,
         Interrupted = 8,
+        Away = 9, ///< Its disk is not there any more. It goes on when that is back.
     };
     struct Amount {
         quint64 total = 0;

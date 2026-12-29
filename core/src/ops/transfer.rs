@@ -36,7 +36,7 @@ use super::compare::{
 use super::copy::{Contents, Pace, copy_details, copy_link_details};
 use super::delete::remove_tree;
 use super::job::{Again, Halt, Outcome, View, Worker, lock};
-use super::journal::{Decided, Fact};
+use super::journal::{Decided, Fact, Part};
 use super::names::free_names;
 use super::plan::{same_bytes, same_contents};
 use super::rename::change_case;
@@ -67,6 +67,9 @@ const SETTLE_FILES: usize = 500;
 const MARK_BYTES: u64 = 4 << 30;
 const MARK_FILES: usize = 20_000;
 
+/// A slow disk makes the beginning of a large file safe this often.
+const PART_TIME: Duration = Duration::from_secs(10);
+
 /// How long copies are still read back after a person has cancelled the job.
 const LAST_CHECKS: Duration = Duration::from_secs(3);
 
@@ -88,6 +91,8 @@ pub struct Options {
     /// Those of `ours` that the disk may have lost, because the system was restarted before it had
     /// confirmed them.
     pub doubtful: HashSet<PathBuf>,
+    /// Large files of an earlier run that can be continued, by their source.
+    pub parts: HashMap<PathBuf, Part>,
     /// Folders around the sources of a second try. The first one could not remove them, because these
     /// sources were still in them.
     pub around: BTreeSet<PathBuf>,
@@ -265,6 +270,8 @@ pub struct Transfer<'w> {
     files_in_flight: usize,
     /// Files of which a part could not be written.
     bad: HashMap<u32, Errno>,
+    /// The large file that is being copied.
+    large: Option<Large>,
     /// How much the disk has taken since when, to choose the length of the line.
     landed: (Instant, u64),
     most_in_flight: u64,
@@ -308,6 +315,7 @@ impl<'w> Transfer<'w> {
             .map(|&place| comparison.destinations[place].id)
             .collect();
         let view = Arc::new(View::new(tree.clone(), order.goals, places));
+        worker.needs(comparison.all_volumes());
         let mut choices: HashMap<u32, (Option<Answer>, Item)> = HashMap::new();
         for (taken, answer) in comparison.taken.iter().zip(answers) {
             choices.insert(taken.node, (*answer, taken.item));
@@ -344,6 +352,7 @@ impl<'w> Transfer<'w> {
             in_flight: 0,
             files_in_flight: 0,
             bad: HashMap::new(),
+            large: None,
             landed: (Instant::now(), 0),
             most_in_flight: LEAST_IN_FLIGHT,
             leaving: VecDeque::new(),
@@ -371,10 +380,15 @@ impl<'w> Transfer<'w> {
     /// second transfer.
     pub fn run(mut self, answers: &[Option<Answer>]) -> Result<Vec<usize>, Halt> {
         let result = self.run_all(answers);
+        // The last thing that did not work may have been the end of the disk.
+        let result = match self.worker.job.halt() {
+            Some(Halt::Away) => Err(Halt::Away),
+            _ => result,
+        };
         if let Err(halt) = result {
             self.wind_down(halt);
         }
-        if !matches!(result, Err(Halt::Quitting)) {
+        if !matches!(result, Err(Halt::Quitting | Halt::Away)) {
             self.remove_unpacked();
         }
         let again = std::mem::take(&mut self.again);
@@ -575,6 +589,9 @@ impl<'w> Transfer<'w> {
 
     /// The node with everything in it did not work.
     fn fail(&mut self, node: u32, failure: Failure) {
+        if self.worker.went_away(&failure) {
+            return;
+        }
         if self.is_packed(node) {
             self.forget_bytes(node);
         }
@@ -589,6 +606,9 @@ impl<'w> Transfer<'w> {
 
     /// Something around a node did not work, although the node itself was counted already.
     fn fail_afterwards(&mut self, node: u32, failure: Failure) {
+        if self.worker.went_away(&failure) {
+            return;
+        }
         self.remember_for_again(node);
         self.worker.job.fail(failure, self.top(node));
     }
@@ -951,19 +971,24 @@ impl<'w> Transfer<'w> {
     }
 
     fn finish_details(&mut self, node: u32) {
-        let done = (|| {
+        let done: Step<bool> = (|| {
+            let to = self
+                .target_of(Key::Node(node))
+                .map_err(|error| self.target_failed(node, error))?;
             if self.is_packed(node) {
-                let to = self.target_of(Key::Node(node)).ok()?;
-                return Some(self.finish_unpacked_folder(node, &to));
+                return Ok(self.finish_unpacked_folder(node, &to));
             }
-            let outside = self.source_folder(node).ok()?;
-            let from = sys::open_folder_at(&*outside, self.tree.name(node)).ok()?;
-            let info = sys::info_of(&from).ok()?;
-            let to = self.target_of(Key::Node(node)).ok()?;
-            Some(copy_details(&from, &to, &info))
+            let outside = self.source_folder(node)?;
+            let (from, info) = sys::open_folder_at(&*outside, self.tree.name(node))
+                .and_then(|from| sys::info_of(&from).map(|info| (from, info)))
+                .map_err(|error| self.source_failed(node, error))?;
+            Ok(copy_details(&from, &to, &info))
         })();
-        if done != Some(true) {
-            self.details_lost(node);
+        match done {
+            Ok(true) => {}
+            // It is done again when the disk is back.
+            Err(Stop::Fail(failure)) if self.worker.went_away(&failure) => {}
+            _ => self.details_lost(node),
         }
     }
 
@@ -989,6 +1014,9 @@ impl<'w> Transfer<'w> {
                     journal.whole_ends();
                 }
                 Ok(())
+            }
+            Err(Stop::Fail(failure)) if self.worker.went_away(&failure) => {
+                Err(Stop::Halt(Halt::Away))
             }
             Err(stop) => {
                 self.discard_whole(&folder, &whole);
@@ -1365,7 +1393,8 @@ impl<'w> Transfer<'w> {
         }
     }
 
-    fn bring_back(&mut self, folder: &OwnedFd, name: &OsStr, aside: Aside) {
+    /// Whether the old one has its name again.
+    fn bring_back(&mut self, folder: &OwnedFd, name: &OsStr, aside: Aside) -> bool {
         let (result, fact) = match aside {
             Aside::Unfinished(aside, fact) => (sys::rename_new(folder, &aside, folder, name), fact),
             Aside::Trash(place, fact) => (super::undo::restore(&place, folder, name), fact),
@@ -1373,6 +1402,7 @@ impl<'w> Transfer<'w> {
         if result.is_ok() {
             self.worker.void(fact);
         }
+        result.is_ok()
     }
 
     /// Gives a complete new file or folder the name of an old one. A new folder has its fact already.
@@ -1407,7 +1437,9 @@ impl<'w> Transfer<'w> {
             if let Ok(true) = result {
                 return Ok(number.unwrap_or(usize::MAX));
             }
-            if let Some(number) = number {
+            let is_unsure =
+                matches!(&result, Err(Stop::Fail(failure)) if self.worker.went_away(failure));
+            if let (Some(number), false) = (number, is_unsure) {
                 self.worker.void(number);
             }
             result?;
@@ -1416,14 +1448,25 @@ impl<'w> Transfer<'w> {
             true => Some(self.take_away(node, folder, &path, name)?),
             false => None,
         };
+        let first = self.worker.next_fact();
         let renamed = match fact {
             Some(fact) => self.worker.rename_new(fact, (folder, new), (folder, name)),
             None => sys::rename_new(folder, new, folder, name).map(|()| usize::MAX),
         };
+        let unsure = first..self.worker.next_fact();
         if let Some(aside) = aside {
             match renamed {
                 Ok(_) => self.forget_aside(folder, aside),
-                Err(_) => self.bring_back(folder, name, aside),
+                Err(_) => {
+                    let is_back = self.bring_back(folder, name, aside);
+                    if is_back && self.worker.job.halt() == Some(Halt::Away) {
+                        // The name was free for the old one, so the new one never got it. Later they could
+                        // be mistaken for each other.
+                        for fact in unsure {
+                            self.worker.void(fact);
+                        }
+                    }
+                }
             }
         }
         renamed.map_err(|error| self.target_failed(node, error))
@@ -1548,10 +1591,29 @@ impl<'w> Transfer<'w> {
         if !self.is_packed(node) {
             self.correct_total(self.tree.node(node).size, info.item.size);
         }
-        let to = sys::create_file(&*folder, &unfinished, 0o600)
-            .map_err(|error| self.target_failed(node, error))?;
+        let begun = self.begun(node, &folder, &from, &info);
+        let (unfinished, to, start) = match begun {
+            Some(begun) => begun,
+            None => {
+                let to = sys::create_file(&*folder, &unfinished, 0o600)
+                    .map_err(|error| self.target_failed(node, error))?;
+                (unfinished, to, 0)
+            }
+        };
         let to = Rc::new(to);
-        match self.fill(node, &from, &to, &info) {
+        if info.item.size >= self.worker.shared.part_size && !self.is_packed(node) {
+            self.large = Some(Large {
+                node,
+                path: self.target_folder_path(node).join(&unfinished),
+                source: info.item,
+                landed: start,
+                safe: start,
+                since: Instant::now(),
+            });
+        }
+        let filled = self.fill(node, &from, &to, &info, start);
+        let safe = self.large.take().map_or(0, |large| large.safe);
+        match filled {
             Ok((item, is_shared)) => self.send(Finished {
                 node,
                 unfinished,
@@ -1563,13 +1625,79 @@ impl<'w> Transfer<'w> {
             Err(stop) => {
                 self.forget_parts(node);
                 drop(to);
-                let _ = sys::remove_file(&*folder, &unfinished);
+                let stop = match stop {
+                    Stop::Fail(failure) if self.worker.went_away(&failure) => {
+                        Stop::Halt(Halt::Away)
+                    }
+                    other => other,
+                };
+                // What can be continued stays. The journal knows it.
+                if !matches!(stop, Stop::Halt(Halt::Quitting | Halt::Away)) || safe == 0 {
+                    let _ = sys::remove_file(&*folder, &unfinished);
+                }
                 let bytes = self.view.take_back(node);
                 self.worker.job.bytes.done.fetch_sub(bytes, Relaxed);
                 self.correct_total(info.item.size, self.tree.node(node).size);
                 Err(stop)
             }
         }
+    }
+
+    /// The beginning of a large file that an earlier run has left. `None` if there is none, or if it is not
+    /// sure that it still belongs to this source.
+    fn begun(
+        &mut self,
+        node: u32,
+        folder: &OwnedFd,
+        from: &OwnedFd,
+        info: &Info,
+    ) -> Option<(OsString, OwnedFd, u64)> {
+        let part = self.options.parts.remove(&self.tree.path(node))?;
+        let (place, name) = split(&part.path)?;
+        let stable = self.stable_from[self.top(node)];
+        let is_right = place == self.target_folder_path(node)
+            && part.bytes <= info.item.size
+            && is_same(&info.item, &part.source, stable);
+        let to = is_right
+            .then(|| sys::open_to_go_on(folder, name, part.bytes).ok())
+            .flatten()
+            .filter(|to| ends_the_same(from, to, part.bytes));
+        match to {
+            Some(to) => Some((name.to_owned(), to, part.bytes)),
+            None => {
+                let _ = sys::open_folder(place).and_then(|place| sys::remove_file(place, name));
+                None
+            }
+        }
+    }
+
+    /// From time to time, the beginning of a large file is made safe. After a crash, or when the disk comes
+    /// back, the copy goes on there.
+    fn mark_large(&mut self, node: u32, to: &OwnedFd) -> Step<()> {
+        let part_size = self.worker.shared.part_size;
+        let Some(large) = &self.large else {
+            return Ok(());
+        };
+        let new = large.landed - large.safe;
+        let is_slow = new >= part_size / 16 && large.since.elapsed() >= PART_TIME;
+        if new < part_size && !is_slow {
+            return Ok(());
+        }
+        let file = to
+            .try_clone()
+            .map_err(|_| self.target_failed(node, Errno::MFILE))?;
+        self.wait_for_disk(vec![file], false)?
+            .map_err(|error| self.target_failed(node, error))?;
+        if let (Some(large), Some(journal)) = (&mut self.large, &mut self.worker.journal) {
+            (large.safe, large.since) = (large.landed, Instant::now());
+            let part = Part {
+                path: large.path.clone(),
+                source: large.source,
+                bytes: large.safe,
+            };
+            journal.part(&self.tree.path(node), &part);
+        }
+        Ok(())
     }
 
     /// The file has another size than when the sources were counted.
@@ -1590,12 +1718,14 @@ impl<'w> Transfer<'w> {
         from: &OwnedFd,
         to: &Rc<OwnedFd>,
         info: &Info,
+        start: u64,
     ) -> Step<(Item, bool)> {
         let made = sys::info_of(&**to).map_err(|error| self.target_failed(node, error))?;
         let devices = (info.device, made.device);
         // Blocks can also be shared between two parts of one btrfs, which have different numbers.
         let volumes = self.volumes(node);
         let may_clone = info.item.size > 0
+            && start == 0
             && (devices.0 == devices.1 || volumes.0.pool == volumes.1.pool)
             && !self.no_clones.contains(&devices);
         let mut cloned = false;
@@ -1614,8 +1744,9 @@ impl<'w> Transfer<'w> {
             self.add_bytes(node, info.item.size);
         } else {
             let by_system = !self.no_ranges.contains(&devices);
-            let mut contents = Contents::new(info, by_system);
-            let mut holes = info.item.size;
+            let mut contents = Contents::new(info, start, by_system);
+            self.add_bytes(node, start);
+            let mut holes = info.item.size - start;
             loop {
                 self.worker.check_part()?;
                 let largest = usize::try_from(self.most_in_flight / 4).unwrap_or(usize::MAX);
@@ -1645,6 +1776,7 @@ impl<'w> Transfer<'w> {
                 if let Some(error) = self.bad.remove(&node) {
                     return Err(self.target_failed(node, error));
                 }
+                self.mark_large(node, to)?;
             }
             if contents.was_refused() {
                 self.no_ranges.insert(devices);
@@ -1724,6 +1856,10 @@ impl<'w> Transfer<'w> {
                     Ok(()) => {
                         self.add_bytes(node, length);
                         self.worker.job.moved_on();
+                        // The parts of a file come one after the other, so everything before is there too.
+                        if let Some(large) = self.large.as_mut().filter(|it| it.node == node) {
+                            large.landed = offset + length;
+                        }
                     }
                     Err(error) => {
                         self.bad.insert(node, error);
@@ -2007,12 +2143,14 @@ impl<'w> Transfer<'w> {
         };
         let top = self.top(node);
         let is_still = |file: &OwnedFd, item: &Item, stable: bool| {
-            sys::info_of(file).is_ok_and(|now| is_same(&now.item, item, stable))
+            sys::info_of(file).map(|now| is_same(&now.item, item, stable))
         };
-        if !is_still(&copy, &copied.copy, self.stable_to[top])
-            || !is_still(&source, &copied.source, self.stable_from[top])
-        {
-            return Ok(Ok(true));
+        let copy_is_still = is_still(&copy, &copied.copy, self.stable_to[top]);
+        let source_is_still = is_still(&source, &copied.source, self.stable_from[top]);
+        match (copy_is_still, source_is_still) {
+            (Ok(true), Ok(true)) => {}
+            (Err(error), _) | (_, Err(error)) => return Ok(Err(error)),
+            _ => return Ok(Ok(true)),
         }
         sys::forget_contents(&copy, copied.copy.size);
         let (until, worker) = (self.check_until, &mut *self.worker);
@@ -2080,7 +2218,8 @@ impl<'w> Transfer<'w> {
             to: self.target_path(node),
         });
         sys::remove_file(&*folder, self.tree.name(node)).map_err(|error| {
-            self.worker.void(fact);
+            let path = self.tree.path(node);
+            self.worker.void_after(fact, &path, error);
             self.source_failed(node, error)
         })
     }
@@ -2088,12 +2227,20 @@ impl<'w> Transfer<'w> {
     /// Only an empty folder goes. In one that is not empty is something that stays on purpose.
     fn remove_source_folder(&mut self, node: u32) {
         self.sources.forget(Key::Node(node));
-        let Ok(folder) = self.source_folder(node) else {
-            return;
-        };
-        let name = self.tree.name(node);
-        let Ok(info) = sys::info_at(&*folder, name) else {
-            return;
+        let found = self.source_folder(node).and_then(|folder| {
+            let info = sys::info_at(&*folder, self.tree.name(node))
+                .map_err(|error| self.source_failed(node, error))?;
+            Ok((folder, info))
+        });
+        let (folder, info) = match found {
+            Ok(found) => found,
+            // Somebody else has removed it, or something around it.
+            Err(Stop::Fail(failure)) if failure.kind == FailureKind::Missing => {
+                self.worker.went_away(&failure);
+                return;
+            }
+            Err(Stop::Fail(failure)) => return self.fail_afterwards(node, failure),
+            Err(Stop::Halt(_)) => return,
         };
         let fact = self.worker.fact(&Fact::RemovedFolder {
             path: self.tree.path(node),
@@ -2101,8 +2248,9 @@ impl<'w> Transfer<'w> {
             modified: self.tree.node(node).modified,
         });
         let result = sys::remove_folder(&*folder, self.tree.name(node));
-        if result.is_err() {
-            self.worker.void(fact);
+        if let Err(error) = result {
+            let path = self.tree.path(node);
+            self.worker.void_after(fact, &path, error);
         }
         match result {
             Ok(()) | Err(Errno::NOTEMPTY | Errno::NOENT) => {}
@@ -2132,8 +2280,8 @@ impl<'w> Transfer<'w> {
                 modified: info.item.modified,
             });
             // If it is not empty, it stays, and that is no failure.
-            if sys::remove_folder(&parent, name).is_err() {
-                self.worker.void(fact);
+            if let Err(error) = sys::remove_folder(&parent, name) {
+                self.worker.void_after(fact, path, error);
             }
         }
     }
@@ -2177,6 +2325,10 @@ impl<'w> Transfer<'w> {
             return Ok(Ok(()));
         }
         let result = self.wait_for_disk(files, whole)?;
+        if self.worker.job.halt() == Some(Halt::Away) {
+            // Nobody knows about the last change before that.
+            return Err(Halt::Away);
+        }
         if let (Ok(()), Some(journal)) = (&result, &mut self.worker.journal) {
             journal.durable();
         }
@@ -2227,6 +2379,9 @@ impl<'w> Transfer<'w> {
                     "the disk did not store everything, look at the copies: {}",
                     failure.reason
                 );
+                if self.worker.went_away(&failure) {
+                    return Err(Halt::Away);
+                }
                 self.worker.job.fail(failure, 0);
                 Ok(())
             }
@@ -2245,6 +2400,10 @@ impl<'w> Transfer<'w> {
     /// Leaves complete files and removes everything unfinished.
     fn wind_down(&mut self, halt: Halt) {
         self.view.current.store(u32::MAX, Relaxed);
+        if halt == Halt::Away {
+            // Nothing can be done there now. The journal knows what is unfinished.
+            return;
+        }
         let pending: Vec<Pending> = self.questions.drain().map(|(_, pending)| pending).collect();
         for file in pending.into_iter().filter_map(|pending| pending.file) {
             self.discard(Some(file));
@@ -2283,6 +2442,42 @@ impl<'w> Transfer<'w> {
             let path = self.view.goals[0].folder.clone();
             self.worker.job.note(NoteKind::NotConfirmed, &path);
         }
+    }
+}
+
+/// A large file on its way.
+struct Large {
+    node: u32,
+    /// Its unfinished name.
+    path: PathBuf,
+    source: Item,
+    /// Up to here the disk has taken it, and up to here it is safe.
+    landed: u64,
+    safe: u64,
+    since: Instant,
+}
+
+/// Whether two files are the same right before a place. That costs little, and says that the beginning of a
+/// copy was not mistaken for the one of another file.
+fn ends_the_same(source: &OwnedFd, copy: &OwnedFd, end: u64) -> bool {
+    let length = usize::try_from(end).map_or(1 << 20, |end| end.min(1 << 20));
+    let read = |file: &OwnedFd| {
+        let mut bytes = vec![0; length];
+        let mut done = 0;
+        while done < length {
+            let at = end - (length - done) as u64;
+            match rustix::io::pread(file, &mut bytes[done..], at) {
+                Ok(0) => return None,
+                Ok(count) => done += count,
+                Err(Errno::INTR) => {}
+                Err(_) => return None,
+            }
+        }
+        Some(bytes)
+    };
+    match (read(source), read(copy)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
     }
 }
 

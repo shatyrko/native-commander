@@ -61,7 +61,8 @@ pub struct Trashes {
 /// All trash folders that were needed so far.
 pub struct Trash {
     trashes: Trashes,
-    cans: HashMap<u64, Option<Rc<AnyCan>>>,
+    /// By the number of the file system. An error says why it has none.
+    cans: HashMap<u64, Result<Rc<AnyCan>>>,
     /// The last folder something was taken from, and its path without links.
     last: Option<(PathBuf, PathBuf)>,
 }
@@ -108,6 +109,9 @@ impl Place {
 /// Hears where something will be before it goes there, and that it did not go there after all.
 pub trait Witness {
     fn before(&mut self, place: &Place);
+    /// After this error nobody knows whether it went there, because the disk did not answer any more. Then
+    /// everything stays as it is.
+    fn is_unsure(&mut self, error: Errno) -> bool;
     fn not_after_all(&mut self);
     /// It went to another place than was said before.
     fn in_fact(&mut self, place: &Place);
@@ -162,7 +166,7 @@ impl Trash {
         device: u64,
         path: &Path,
         volume: impl FnOnce() -> Volume,
-    ) -> Option<Rc<AnyCan>> {
+    ) -> Result<Rc<AnyCan>> {
         let Trashes { home, system } = &self.trashes;
         self.cans
             .entry(device)
@@ -170,12 +174,12 @@ impl Trash {
                 if let Some(trash) = system {
                     let can = SystemCan {
                         trash: trash.clone(),
-                        folder: trash.folder_for(path)?,
+                        folder: trash.folder_for(path).ok_or(Errno::OPNOTSUPP)?,
                     };
-                    return Some(Rc::new(AnyCan::System(can)));
+                    return Ok(Rc::new(AnyCan::System(can)));
                 }
                 let can = if device_near(home) == Some(device) {
-                    open_home(home).ok()
+                    open_home(home)
                 } else {
                     open_top(&volume().root, device)
                 };
@@ -244,20 +248,20 @@ fn open_home(_: &Path) -> Result<Can> {
 }
 
 /// The trash of a file system that is not the one of the home folder.
-fn open_top(root: &Path, device: u64) -> Option<Can> {
+fn open_top(root: &Path, device: u64) -> Result<Can> {
     if !cfg!(target_os = "linux") {
-        return None;
+        return Err(Errno::OPNOTSUPP);
     }
-    let top = sys::open_folder(root).ok()?;
+    let top = sys::open_folder(root)?;
     // Part of a file system that is attached somewhere else has no top folder of its own.
-    if sys::info_of(&top).ok()?.device != device {
-        return None;
+    if sys::info_of(&top)?.device != device {
+        return Err(Errno::XDEV);
     }
     if let Some(shared) = shared_folder(&top) {
         let name = OsString::from(user().to_string());
         let path = root.join(".Trash").join(&name);
-        if let Some(can) = open_own(&shared, &name, path, root) {
-            return Some(can);
+        if let Ok(can) = open_own(&shared, &name, path, root) {
+            return Ok(can);
         }
     }
     let name = own_name();
@@ -273,13 +277,13 @@ fn shared_folder(top: &OwnedFd) -> Option<OwnedFd> {
     (info.mode & 0o1000 != 0).then_some(shared)
 }
 
-fn open_own(folder: &OwnedFd, name: &OsStr, path: PathBuf, root: &Path) -> Option<Can> {
-    make_if_missing(folder, name).ok()?;
-    let own = sys::open_folder_at(folder, name).ok()?;
-    if !sys::info_of(&own).is_ok_and(|info| is_mine(&info)) {
-        return None;
+fn open_own(folder: &OwnedFd, name: &OsStr, path: PathBuf, root: &Path) -> Result<Can> {
+    make_if_missing(folder, name)?;
+    let own = sys::open_folder_at(folder, name)?;
+    if !is_mine(&sys::info_of(&own)?) {
+        return Err(Errno::PERM);
     }
-    Can::open(&own, path, Some(root.to_owned())).ok()
+    Can::open(&own, path, Some(root.to_owned()))
 }
 
 fn make_if_missing(folder: &OwnedFd, name: &OsStr) -> Result<()> {
@@ -346,8 +350,11 @@ impl SystemCan {
                 Ok(place)
             }
             Err(error) => {
-                witness.not_after_all();
-                Err(Errno::from_io_error(&error).unwrap_or(Errno::IO))
+                let error = Errno::from_io_error(&error).unwrap_or(Errno::IO);
+                if !witness.is_unsure(error) {
+                    witness.not_after_all();
+                }
+                Err(error)
             }
         }
     }
@@ -447,6 +454,9 @@ impl Can {
             let description = match sys::create_file(&self.info, &info_name, 0o600) {
                 Ok(description) => description,
                 Err(error) => {
+                    if witness.is_unsure(error) {
+                        return Err(error);
+                    }
                     witness.not_after_all();
                     if error == Errno::EXIST {
                         continue;
@@ -459,6 +469,9 @@ impl Can {
             match result {
                 Ok(()) => return Ok(place),
                 Err(error) => {
+                    if witness.is_unsure(error) {
+                        return Err(error);
+                    }
                     // In this order, so that a crash leaves no description that nobody knows of.
                     let _ = sys::remove_file(&self.info, &info_name);
                     witness.not_after_all();
@@ -573,6 +586,9 @@ mod tests {
     struct Nobody;
     impl Witness for Nobody {
         fn before(&mut self, _: &Place) {}
+        fn is_unsure(&mut self, _: Errno) -> bool {
+            false
+        }
         fn not_after_all(&mut self) {}
         fn in_fact(&mut self, _: &Place) {}
     }
@@ -592,7 +608,7 @@ mod tests {
         }
 
         fn top(&self) -> Option<Can> {
-            open_top(self.temp.path(), self.device)
+            open_top(self.temp.path(), self.device).ok()
         }
 
         fn own(&self) -> PathBuf {

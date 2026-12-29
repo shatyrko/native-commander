@@ -79,6 +79,10 @@ QString noteText(const NcNote &note) {
                                                "permissions or dates could not be copied");
         case NC_NOTE_CHANGED_MEANWHILE:
             return QCoreApplication::translate("Operations", "was changed while it was copied");
+        case NC_NOTE_LEFT_BEHIND:
+            return QCoreApplication::translate(
+                "Operations",
+                "may contain an unfinished hidden file, because the disk was not connected");
         case NC_NOTE_NO_JOURNAL:
             return QCoreApplication::translate("Operations", "this cannot be undone");
         default:
@@ -708,6 +712,10 @@ QString progressText(const Operations::Job &job) {
     case State::Cancelled:
         parts << tr("Stopped");
         parts += result();
+        break;
+    case State::Away:
+        parts << tr("“%1” is not connected, the job continues when it is back").arg(job.waitsFor);
+        parts += amount();
         break;
     case State::Interrupted:
         parts << tr("Interrupted when the program closed");

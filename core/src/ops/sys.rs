@@ -184,6 +184,18 @@ pub fn create_file(folder: impl AsFd, name: &OsStr, mode: u32) -> Result<OwnedFd
     fs::openat(folder, name, flags, mode_bits(mode))
 }
 
+/// Opens a file for writing at any place, and cuts off everything after `size`.
+pub fn open_to_go_on(folder: impl AsFd, name: &OsStr, size: u64) -> Result<OwnedFd> {
+    let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = fs::openat(folder, name, flags, Mode::empty())?;
+    let info = info_of(&file)?;
+    if info.kind != Kind::File || info.item.size < size {
+        return Err(Errno::INVAL);
+    }
+    fs::ftruncate(&file, size)?;
+    Ok(file)
+}
+
 /// Makes a folder that did not exist.
 pub fn create_folder(folder: impl AsFd, name: &OsStr, mode: u32) -> Result<()> {
     fs::mkdirat(folder, name, mode_bits(mode))

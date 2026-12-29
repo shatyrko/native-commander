@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
 
@@ -24,7 +24,7 @@ use super::types::{
     Amount, Answer, Conflict, Expected, Failure, FailureKind, JobId, JobKind, JobSnapshot,
     JobState, Manner, Note, NoteKind, Question, TransferKind,
 };
-use super::volume::Disk;
+use super::volume::{Attached, Disk, Volume};
 
 /// Why a job stops in the middle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,11 +33,14 @@ pub enum Halt {
     Cancelled,
     /// The program ends. What takes long stays for the next start.
     Quitting,
+    /// A disk or a network folder went away. The job goes on when it is back.
+    Away,
 }
 
 const PAUSE: u8 = 1;
 const CANCEL: u8 = 2;
 const QUIT: u8 = 4;
+const AWAY: u8 = 8;
 
 /// What a second try would be about.
 #[derive(Clone, Debug)]
@@ -107,7 +110,12 @@ struct Inner {
     meter: Meter,
     /// The journal of an interrupted job.
     interrupted: Option<u64>,
+    /// How often the connection to a server broke at the same file.
+    breaks: HashMap<PathBuf, u8>,
 }
+
+/// How often a file is tried again by itself after the connection to its server broke.
+const MOST_BREAKS: u8 = 3;
 
 /// What a copy or a move will create, so that the window can already show it.
 pub struct View {
@@ -266,6 +274,7 @@ impl Job {
                 view: None,
                 meter: Meter::default(),
                 interrupted: None,
+                breaks: HashMap::new(),
             }),
             wake: Condvar::new(),
             bell,
@@ -351,9 +360,70 @@ impl Job {
             Some(Halt::Quitting)
         } else if flags & CANCEL != 0 {
             Some(Halt::Cancelled)
+        } else if flags & AWAY != 0 {
+            Some(Halt::Away)
         } else {
             None
         }
+    }
+
+    /// The same without what no person has decided.
+    pub fn halt_by_person(&self) -> Option<Halt> {
+        self.halt().filter(|halt| *halt != Halt::Away)
+    }
+
+    /// One of the volumes is not there any more. The thread stops as soon as it sees that.
+    pub fn goes_away(&self, disk: &str) {
+        self.set_state(JobState::Away {
+            disk: disk.to_owned(),
+        });
+        self.set_flag(AWAY, true);
+    }
+
+    /// Whether a file deserves another try, because only the connection to its server broke.
+    fn may_try_again(&self, failure: &Failure) -> bool {
+        if !failure.is_broken_connection() {
+            return false;
+        }
+        let mut inner = lock(&self.inner);
+        let times = inner.breaks.entry(failure.path.clone()).or_default();
+        *times = times.saturating_add(1);
+        *times <= MOST_BREAKS
+    }
+
+    /// Stands still for some time, or until a person wants something.
+    pub fn rest(&self, time: Duration) {
+        let inner = lock(&self.inner);
+        let _ = self.wake.wait_timeout(inner, time);
+    }
+
+    /// Everything is counted again from the beginning, because the job goes on with what is left.
+    pub fn start_over(&self) {
+        let counters = [&self.files, &self.bytes];
+        for counter in counters {
+            for number in [
+                &counter.total,
+                &counter.done,
+                &counter.skipped,
+                &counter.failed,
+            ] {
+                number.store(0, Ordering::Relaxed);
+            }
+        }
+        self.checked.store(0, Ordering::Relaxed);
+        self.checking.store(false, Ordering::Relaxed);
+        let mut inner = lock(&self.inner);
+        inner.failures.clear();
+        inner.failed_sources.clear();
+        inner.notes.clear();
+        inner.questions.clear();
+        inner.answers.clear();
+        inner.created.clear();
+        inner.again = Again::Nothing;
+        inner.view = None;
+        inner.meter.forget();
+        drop(inner);
+        self.set_flag(AWAY, false);
     }
 
     fn is_paused(&self) -> bool {
@@ -571,6 +641,8 @@ pub struct Worker {
     /// The disks this job uses, once it needs a turn.
     disks: Option<Vec<Disk>>,
     has_turn: bool,
+    /// What the job cannot do without.
+    pub volumes: Vec<Attached>,
 }
 
 impl Worker {
@@ -589,7 +661,52 @@ impl Worker {
             last_trashed: usize::MAX,
             disks: None,
             has_turn: false,
+            volumes: Vec::new(),
         }
+    }
+
+    /// The job needs these volumes. If one of them goes away, it waits.
+    pub fn needs<'a>(&mut self, volumes: impl Iterator<Item = &'a Volume>) {
+        self.needs_again(volumes.map(Volume::attached));
+    }
+
+    /// The same for volumes that another job has used.
+    pub fn needs_again(&mut self, volumes: impl Iterator<Item = Attached>) {
+        for volume in volumes {
+            // If the system itself goes away, nobody is left to wait for it.
+            if volume.root != Path::new("/") && !self.volumes.contains(&volume) {
+                if let Some(journal) = &mut self.journal {
+                    journal.needs(&volume);
+                }
+                self.volumes.push(volume);
+            }
+        }
+    }
+
+    /// Whether something failed only because a disk or a network folder is not there any more. Then it is
+    /// no failure, and the job stops until the disk is back.
+    pub fn went_away(&mut self, failure: &Failure) -> bool {
+        if self.job.halt() == Some(Halt::Away) {
+            return true;
+        }
+        // Without a journal nobody would know where to go on.
+        if self.journal.is_none() || !failure.may_mean_a_lost_disk() {
+            return false;
+        }
+        let volumes = &self.shared.volumes;
+        let lost = self.volumes.iter().find(|it| !volumes.is_there(it));
+        let lost = lost.or_else(|| {
+            // The server is back already, but what was open is lost.
+            let around = |it: &&Attached| failure.path.starts_with(&it.root);
+            let volume = self.volumes.iter().find(around);
+            let volume = volume.or(self.volumes.first())?;
+            self.job.may_try_again(failure).then_some(volume)
+        });
+        let Some(lost) = lost else {
+            return false;
+        };
+        self.job.goes_away(&lost.name);
+        true
     }
 
     /// The same as [`Worker::check`] between two parts of a file.
@@ -729,7 +846,7 @@ impl Worker {
         match sys::rename_new(from, old, to, new) {
             Ok(()) => Ok(number),
             Err(error) => {
-                self.void(number);
+                self.void_after(number, fact.path(), error);
                 Err(error)
             }
         }
@@ -792,6 +909,11 @@ impl Worker {
         }
     }
 
+    /// The number that the next fact gets.
+    pub fn next_fact(&self) -> usize {
+        self.journal.as_ref().map_or(0, Journal::next_fact)
+    }
+
     /// It did not happen.
     pub fn void(&mut self, fact: usize) {
         if let Some(journal) = &mut self.journal {
@@ -799,9 +921,17 @@ impl Worker {
         }
     }
 
+    /// It ended with an error, so it did not happen, unless the disk or the server went away before it could
+    /// answer. Then the fact stays, and a look at the disk will tell when that is back.
+    pub fn void_after(&mut self, fact: usize, path: &Path, error: Errno) {
+        if !self.went_away(&Failure::system(path, error)) {
+            self.void(fact);
+        }
+    }
+
     /// The trash for the things in a folder.
-    fn can_for(&mut self, folder: &OwnedFd, path: &Path) -> Option<Rc<AnyCan>> {
-        let device = sys::info_of(folder).ok()?.device;
+    fn can_for(&mut self, folder: &OwnedFd, path: &Path) -> sys::Result<Rc<AnyCan>> {
+        let device = sys::info_of(folder)?.device;
         let volumes = self.shared.volumes.clone();
         self.trash
             .for_folder(device, path, || volumes.of(folder.as_fd(), path))
@@ -847,9 +977,11 @@ impl Worker {
         let item = sys::info_at(folder, name)
             .map_err(|error| Failure::system(&full, error))?
             .item;
-        let Some(can) = self.can_for(folder, path) else {
-            return Err(no_trash("there is no trash on this disk"));
-        };
+        let can = self.can_for(folder, path).map_err(|error| Failure {
+            // It may only be that the disk did not answer.
+            os_code: error.raw_os_error(),
+            ..no_trash("there is no trash on this disk")
+        })?;
         let real = self.trash.real_path(path, name);
         if can.touches(&real) {
             return Err(Failure::because(
@@ -900,6 +1032,10 @@ impl Witness for TrashWitness<'_> {
         let likely = self.fact;
         self.before(place);
         self.worker.void(likely);
+    }
+
+    fn is_unsure(&mut self, error: Errno) -> bool {
+        self.worker.went_away(&Failure::system(self.from, error))
     }
 
     fn not_after_all(&mut self) {
