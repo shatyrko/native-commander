@@ -242,11 +242,20 @@ fn a_changed_archive_is_read_again() {
 #[test]
 fn reading_a_large_archive_can_be_watched_and_stopped() {
     let world = World::with_some_trash();
-    // Small as a file, and long to read.
-    fs::write(world.path("a/zeros"), vec![0; 400 << 20]).unwrap();
+    // The first file is small in there and takes long to read. The second one cannot be made smaller, so
+    // that there is something left to read when somebody has stopped it.
+    fs::write(world.path("a/1"), vec![0; 400 << 20]).unwrap();
+    let mut number = 1_u64;
+    let noise = std::iter::repeat_with(|| {
+        number = number
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (number >> 56) as u8
+    });
+    fs::write(world.path("a/2"), noise.take(4 << 20).collect::<Vec<_>>()).unwrap();
     let archive = pack(
         &world,
-        &[world.path("a/zeros")],
+        &[world.path("a/1"), world.path("a/2")],
         "x.tar.gz",
         PackFormat::TarGz,
     );
@@ -270,7 +279,7 @@ fn reading_a_large_archive_can_be_watched_and_stopped() {
     assert!(error.to_string().contains("stopped"), "{error}");
     assert_eq!(archive::progress(&archive), None);
     // Another time, somebody wants to see it.
-    assert_eq!(list(&archive).len(), 1);
+    assert_eq!(list(&archive).len(), 2);
 }
 
 #[test]
