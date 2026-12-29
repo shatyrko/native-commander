@@ -7,6 +7,7 @@
 #include "menu.h"
 #include "notice.h"
 #include "quick_view.h"
+#include "shelf_edge.h"
 #include "shelf_panel.h"
 #include "side_card.h"
 
@@ -36,6 +37,8 @@ void MainWindow::setUpShelf() {
     IconButton *button = m_toolbar->buttonFor(u"view.shelf"_s);
     m_shelfPeek = new ShelfPeek(*m_shelf, button, this);
     connectShelf(m_shelfPeek->view());
+    m_shelfEdge = new ShelfEdge(*m_shelf, this);
+    connect(m_shelfEdge, &ShelfEdge::dropped, this, &MainWindow::putOnShelf);
     const auto counted = [this, button] {
         const int count = m_shelf->count();
         button->setBadge(count > 0 ? QString::number(count) : QString());
@@ -120,12 +123,16 @@ void MainWindow::setShelfShown(bool shown) {
 // ---- Putting in and taking out ----
 
 void MainWindow::addToShelf(const QList<QByteArray> &paths) {
-    if (paths.isEmpty())
-        return;
     if (!active()->archive().isEmpty()) {
         m_notice->show(tr("Files in an archive have to be copied out first"));
         return;
     }
+    putOnShelf(paths);
+}
+
+void MainWindow::putOnShelf(const QList<QByteArray> &paths) {
+    if (paths.isEmpty())
+        return;
     const int section = m_shelf->latest();
     const int count = m_shelf->put(paths, {section, -1});
     if (count < paths.size()) {

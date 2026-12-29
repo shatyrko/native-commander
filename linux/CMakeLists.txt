@@ -97,6 +97,7 @@ add_library(window STATIC
     src/search_bar.cpp
     src/settings_window.cpp
     src/shelf.cpp
+    src/shelf_edge.cpp
     src/shelf_panel.cpp
     src/shelf_view.cpp
     src/side_card.cpp

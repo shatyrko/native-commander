@@ -1,12 +1,14 @@
 #include "copy_dialog.h"
 #include "dialog.h"
 #include "eject_dialog.h"
+#include "file_drag.h"
 #include "job_panel.h"
 #include "layout_menu.h"
 #include "main_window.h"
 #include "menu.h"
 #include "quick_view.h"
 #include "search_bar.h"
+#include "shelf_edge.h"
 #include "shelf_panel.h"
 #include "terminal_panel.h"
 #include "theme.h"
@@ -14,18 +16,28 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QDragEnterEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QMimeData>
 #include <QPainter>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWindow>
 
 #include <csignal>
 #include <cstdio>
 #include <functional>
+#include <type_traits>
 
 using namespace Qt::StringLiterals;
+
+/// Newer versions of Qt want the finer place of a drag.
+using Place = std::conditional_t<
+    std::is_constructible_v<QDragEnterEvent, QPointF, Qt::DropActions, const QMimeData *,
+                            Qt::MouseButtons, Qt::KeyboardModifiers>,
+    QPointF, QPoint>;
 
 /// Draws the window in many states into picture files, to look at the design without using the
 /// screen:
@@ -583,9 +595,27 @@ int main(int argc, char *argv[]) {
     });
     window.toolbar()->setItems({});
     window.list()->setFocus();
+    const auto photo = [&](const char *name) { return QFile::encodeName(folder) + '/' + name; };
+    for (const bool over : {false, true}) {
+        picture(over ? u"shelf-edge-over"_s : u"shelf-edge"_s, [&] {
+            const std::unique_ptr<QMimeData> files(
+                draggedFiles({photo("notes.txt")}, DragFrom::Folder));
+            const auto drag = [&](const QPoint &at) {
+                QDragMoveEvent event(Place(at), Qt::CopyAction, files.get(), Qt::LeftButton, {});
+                QCoreApplication::sendEvent(window.windowHandle(), &event);
+            };
+            QDragEnterEvent comes(Place(500, 300), Qt::CopyAction, files.get(), Qt::LeftButton, {});
+            QCoreApplication::sendEvent(window.windowHandle(), &comes);
+            QTest::qWait(300);
+            if (over)
+                drag(window.findChild<ShelfEdge *>()->geometry().center());
+            QTest::qWait(300);
+        });
+        QDragLeaveEvent ends;
+        QCoreApplication::sendEvent(window.windowHandle(), &ends);
+    }
     picture(u"shelf-empty"_s, [&] { window.commands().run(u"view.shelf"_s); });
     Shelf *shelf = window.shelf();
-    const auto photo = [&](const char *name) { return QFile::encodeName(folder) + '/' + name; };
     picture(u"shelf"_s, [&] {
         shelf->put({photo("Coast, the long walk to the lighthouse in the rain.jpg"),
                     photo("Green hills.jpg"), photo("Lake at dawn.jpg"), photo("Family"),

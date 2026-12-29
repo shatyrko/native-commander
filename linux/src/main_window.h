@@ -26,6 +26,7 @@ class JobPanel;
 class Notice;
 class SideCard;
 class Shelf;
+class ShelfEdge;
 class ShelfPanel;
 class ShelfPeek;
 class ShelfView;
@@ -146,6 +147,7 @@ private:
     void connectShelf(ShelfView *view);
     void setShelfShown(bool shown);
     void addToShelf(const QList<QByteArray> &paths);
+    void putOnShelf(const QList<QByteArray> &paths);
     void removeFromShelf(const QList<QByteArray> &paths);
     void shelfEmptied(int count);
     void openFromShelf(const QByteArray &path);
@@ -235,6 +237,7 @@ private:
     SideCard *m_shelfCard = nullptr;
     ShelfPanel *m_shelfPanel = nullptr;
     ShelfPeek *m_shelfPeek = nullptr;
+    ShelfEdge *m_shelfEdge = nullptr;
     int m_shelfWidth = 270;
     SideCard *m_terminalCard = nullptr;
     TerminalPanel *m_terminal = nullptr;

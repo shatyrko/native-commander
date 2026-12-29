@@ -389,6 +389,8 @@ QWidget *SettingsWindow::filesPage() {
               &Settings::tabStripAlways);
     addSwitch(all, tr("Reopen last tabs at startup"), {}, &Settings::restoreTabs);
     addSwitch(all, tr("Show recent folders in Places"), {}, &Settings::recentShown);
+    addSwitch(all, tr("Drop Zone at the edge while dragging"),
+              tr("Appears beside the panes as long as files are dragged."), &Settings::shelfAtEdge);
 
     all->addSpacing(px(12));
     all->addWidget(caption(tr("Date format")));

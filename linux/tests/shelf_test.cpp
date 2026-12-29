@@ -2,11 +2,13 @@
 #include "file_drag.h"
 #include "notice.h"
 #include "quick_view.h"
+#include "shelf_edge.h"
 #include "shelf_panel.h"
 #include "window_fixture.h"
 
 #include <QDropEvent>
 #include <QMimeData>
+#include <QWindow>
 
 #include <type_traits>
 
@@ -28,14 +30,15 @@ class ShelfTest : public WindowFixture {
         return m_window->notice()->isVisible() ? m_window->notice()->text() : QString();
     }
 
+    /// Newer versions of Qt want the finer place.
+    using Place = std::conditional_t<
+        std::is_constructible_v<QDragEnterEvent, QPointF, Qt::DropActions, const QMimeData *,
+                                Qt::MouseButtons, Qt::KeyboardModifiers>,
+        QPointF, QPoint>;
+
     /// Drags files over a widget and lets them go there, as Qt would tell it.
     bool drop(QWidget *onto, const QPoint &point, const QList<QByteArray> &paths,
               Qt::KeyboardModifiers held = {}, bool fromShelf = false) const {
-        // Newer versions of Qt want the finer place.
-        using Place = std::conditional_t<
-            std::is_constructible_v<QDragEnterEvent, QPointF, Qt::DropActions, const QMimeData *,
-                                    Qt::MouseButtons, Qt::KeyboardModifiers>,
-            QPointF, QPoint>;
         const auto actions = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
         const std::unique_ptr<QMimeData> data(
             draggedFiles(paths, fromShelf ? DragFrom::Shelf : DragFrom::Folder));
@@ -280,6 +283,74 @@ private slots:
         QTRY_VERIFY(!m_window->findChild<QuickView *>());
         QVERIFY(view()->hasFocus());
         QCOMPARE(current(), before);
+    }
+
+    void whileFilesAreDraggedThereIsAWayIn() {
+        auto *edge = m_window->findChild<ShelfEdge *>();
+        QVERIFY(edge->isHidden());
+        // The window of the system hears of a drag first, and passes it on.
+        QWindow *window = m_window->windowHandle();
+        const auto actions = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+        const auto drag = [&](const QMimeData *data, const QPoint &point) {
+            QDragEnterEvent comes(Place(point), actions, data, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(window, &comes);
+            QDragMoveEvent moves(Place(point), actions, data, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(window, &moves);
+            return moves.isAccepted();
+        };
+        const auto end = [&] {
+            QDragLeaveEvent event;
+            QCoreApplication::sendEvent(window, &event);
+        };
+        const QPoint files = list()->mapTo(m_window.get(), QPoint(px(100), px(300)));
+        const std::unique_ptr<QMimeData> data(
+            draggedFiles({path(u"from/a.txt"_s)}, DragFrom::Folder));
+        drag(data.get(), files);
+        QVERIFY(edge->isVisible());
+        const QRect area = m_window->pane(0)->geometry() | m_window->pane(1)->geometry();
+        QTRY_VERIFY(area.contains(edge->geometry()) &&
+                    area.right() - edge->geometry().right() == px(8));
+        const int narrow = edge->width();
+        end();
+        QTRY_VERIFY(edge->isHidden());
+
+        // It opens under the pointer and takes the files, which stay in their folder.
+        drag(data.get(), files);
+        QTRY_VERIFY(area.right() - edge->geometry().right() == px(8));
+        const QPoint middle = edge->geometry().center();
+        QDragMoveEvent moves(Place(middle), actions, data.get(), Qt::LeftButton, {});
+        QCoreApplication::sendEvent(window, &moves);
+        QVERIFY(moves.isAccepted());
+        QCOMPARE(moves.dropAction(), Qt::CopyAction);
+        QTRY_VERIFY(edge->width() > 2 * narrow);
+        QDropEvent drops(QPointF(middle), actions, data.get(), Qt::LeftButton, {});
+        QCoreApplication::sendEvent(window, &drops);
+        QCOMPARE(drops.dropAction(), Qt::CopyAction);
+        QCOMPARE(items(), QStringList{u"a.txt"_s});
+        QVERIFY(said().contains(u"a.txt"_s));
+        QVERIFY(QFile::exists(QFile::decodeName(path(u"from/a.txt"_s))));
+        QTRY_VERIFY(edge->isHidden());
+
+        // Not for what comes from the Drop Zone, for a text, or when nobody wants it.
+        const std::unique_ptr<QMimeData> own(
+            draggedFiles({path(u"from/a.txt"_s)}, DragFrom::Shelf));
+        drag(own.get(), files);
+        QVERIFY(edge->isHidden());
+        end();
+        QMimeData text;
+        text.setText(u"hello"_s);
+        drag(&text, files);
+        QVERIFY(edge->isHidden());
+        end();
+        run("view.shelf");
+        drag(data.get(), files);
+        QVERIFY(edge->isHidden());
+        end();
+        m_store->settings.shelfAtEdge = false;
+        run("view.shelf");
+        drag(data.get(), files);
+        QVERIFY(edge->isHidden());
+        end();
     }
 
     void aFolderOpensInThePane() {

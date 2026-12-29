@@ -150,6 +150,7 @@ void Store::load() {
     for (const QJsonValue &value : from.value("toolbar"_L1).toArray())
         settings.toolbar.append(value.toString());
     settings.shelfShown = flag("shelfShown", usual.shelfShown);
+    settings.shelfAtEdge = flag("shelfAtEdge", usual.shelfAtEdge);
     settings.keySet = from.value("keySet"_L1) == "desktop"_L1 ? KeySet::Desktop : KeySet::Commander;
     const QJsonObject keys = from.value("keys"_L1).toObject();
     for (auto it = keys.begin(); it != keys.end(); ++it) {
@@ -227,6 +228,7 @@ void Store::saveNow() {
         {u"workspaces"_s, workspaces},
         {u"shelf"_s, shelf},
         {u"shelfShown"_s, settings.shelfShown},
+        {u"shelfAtEdge"_s, settings.shelfAtEdge},
         {u"toolbar"_s, QJsonArray::fromStringList(settings.toolbar)},
         {u"keySet"_s, settings.keySet == KeySet::Desktop ? u"desktop"_s : u"commander"_s},
         {u"keys"_s, keys},

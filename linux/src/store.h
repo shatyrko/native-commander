@@ -50,6 +50,8 @@ struct Settings {
     QList<ShelfSection> shelf;
     QStringList toolbar; ///< What is in it; nothing at all for the usual one.
     bool shelfShown = false;
+    /// A way into the Drop Zone at the edge of the panes, while files are dragged.
+    bool shelfAtEdge = true;
 
     bool askBeforeCopy = true;
     bool askBeforeTrash = true;

@@ -10,6 +10,7 @@
 #include "notice.h"
 #include "palette.h"
 #include "quick_view.h"
+#include "shelf_edge.h"
 #include "shelf_panel.h"
 #include "side_card.h"
 #include "terminal_panel.h"
@@ -989,6 +990,7 @@ void MainWindow::place() {
     }
     m_shelfCard->setVisible(shelf);
     m_shelfPeek->setUseful(!shelf);
+    m_shelfEdge->setUseful(!shelf && m_store.settings.shelfAtEdge);
     const int room = right - left;
     int bottom = height() - edge;
     m_jobBar->setVisible(m_jobBar->isUseful());
@@ -1010,6 +1012,7 @@ void MainWindow::place() {
     }
     m_notice->setBottom(height() - bottom);
     m_panesArea = QRect(left, top, room, bottom - top);
+    m_shelfEdge->setRoom(m_panesArea);
     for (Pane *pane : std::as_const(m_panes))
         pane->setVisible(!covered && (!m_onePane || pane == active()));
     const bool preview = m_previewShown && !m_onePane && paneCount() > 1 && !covered;

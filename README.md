@@ -25,7 +25,7 @@ The first version is nearly done on both systems and has not been released yet.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
   `Ctrl+Click` on a name shows the file in the pane, and on an address opens it.
 - **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, and they are
-  copied or moved from there all at once.
+  copied or moved from there all at once. While files are dragged, a small area at the edge takes them too.
 - **Copies can be checked** by reading them back from the disk. When files move to another disk, that
   happens before the originals go. A copy can also leave out names such as `node_modules`.
 - **A disk or network folder that goes away** does not end a job. It waits, and goes on when the disk is back.
