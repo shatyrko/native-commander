@@ -198,6 +198,14 @@ void TerminalPanel::updateMessage() {
     place();
 }
 
+void TerminalPanel::leaveDisk(const QByteArray &mounted, const QByteArray &to) {
+    for (const Tab &tab : std::as_const(m_tabs)) {
+        const QByteArray folder = tab.view->state().folder;
+        if (folder == mounted || folder.startsWith(mounted + '/'))
+            tab.view->goTo(to);
+    }
+}
+
 QStringList TerminalPanel::running() const {
     QStringList running;
     for (const Tab &tab : m_tabs)

@@ -428,6 +428,36 @@ bool nc_digest_sum_of(const NcDigest *digest, const uint8_t *name, size_t name_l
  */
 bool nc_listing_take_sizes(NcListing *listing, const NcDigest *digest);
 
+/* ---- Who uses a disk ---- */
+
+/* NcHolder.whose */
+typedef enum NcWhose {
+    NC_WHOSE_OTHER = 0,
+    NC_WHOSE_OURS = 1,    /* this program itself */
+    NC_WHOSE_STARTED = 2  /* something that was started from it, such as a shell in a terminal */
+} NcWhose;
+
+/* A program that uses something on a disk. */
+typedef struct NcHolder {
+    NcText name;          /* its short name, for example "vlc" */
+    NcText file;          /* the path of something it has open there; empty on macOS */
+    size_t process_count; /* several processes of the same name are one program */
+    uint8_t whose;        /* NcWhose */
+} NcHolder;
+
+typedef struct NcHolders {
+    const NcHolder *holders;
+    size_t count;
+} NcHolders;
+
+/*
+ * Which programs have something open on the disk that is mounted at this folder. Programs of other people
+ * and of the system cannot be seen. Asks every program, which can take a tenth of a second. The caller
+ * frees the answer.
+ */
+NcHolders *nc_who_holds(const uint8_t *mounted, size_t mounted_length);
+void nc_holders_free(NcHolders *found);
+
 /* ---- The folders a person goes to ---- */
 
 /* Remembers visited folders, so that a few letters are enough to find one again. One thread only. */

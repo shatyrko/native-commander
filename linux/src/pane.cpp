@@ -843,6 +843,30 @@ void Pane::closeTab(int index) {
     emit stateChanged();
 }
 
+void Pane::leaveDisk(const QByteArray &mounted) {
+    const auto isThere = [&](const QByteArray &folder) {
+        return folder == mounted || folder.startsWith(mounted + '/');
+    };
+    for (qsizetype i = 0; i < m_tabs.size(); ++i) {
+        Tab &one = m_tabs[i];
+        const auto gone = [&](const Spot &spot) { return isThere(spot.folder); };
+        one.back.removeIf(gone);
+        one.forward.removeIf(gone);
+        if (!isThere(one.folder) && !(one.searching && isThere(one.searchedFrom)))
+            continue;
+        one.searching = false;
+        if (i == m_current) {
+            load(homeFolder(), {});
+        } else {
+            one.search.reset();
+            one.folder = homeFolder();
+            one.cursor.clear();
+        }
+    }
+    updateTabs();
+    emit stateChanged();
+}
+
 void Pane::closeOtherTabs(int index) {
     for (int other = tabCount() - 1; other >= 0; --other)
         if (other != index)

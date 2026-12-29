@@ -18,6 +18,7 @@
 #include <QVariantAnimation>
 #include <QWidget>
 
+class EjectDialog;
 class FileInfo;
 class FilePanel;
 class JobBar;
@@ -78,6 +79,9 @@ public:
     Shelf *shelf() const { return m_shelf; }
     ShelfPanel *shelfPanel() const { return m_shelfPanel; }
     ShelfPeek *shelfPeek() const { return m_shelfPeek; }
+    Places *places() const { return m_places; }
+    /// Stores everything on a disk and lets go of it. If it is in use, a dialog says by whom.
+    void eject(const QByteArray &mounted);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -106,6 +110,9 @@ private:
     void addCommands();
     void addFileCommands();
     void addOperationCommands();
+    void addDiskCommands();
+    void tryToEject(const QByteArray &mounted, const QString &name);
+    void ejected(const QByteArray &mounted, const QString &name);
     void addNavigationCommands();
     void addMarkCommands();
     void addViewCommands();
@@ -211,6 +218,9 @@ private:
     Visits m_visits;
     SideCard *m_placesCard;
     Places *m_places;
+    /// The disks that are on their way out.
+    QSet<QByteArray> m_ejecting;
+    QPointer<EjectDialog> m_ejectDialog;
     Toolbar *m_toolbar;
     QList<Pane *> m_panes;
     Arrangement m_arrangement;

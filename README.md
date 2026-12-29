@@ -28,6 +28,8 @@ The first version is nearly done on both systems and has not been released yet.
   happens before the originals go. A copy can also leave out names such as `node_modules`.
 - **A disk or network folder that goes away** does not end a job. It waits, and goes on when the disk is back.
   Large files continue where they stopped.
+- **Disks are ejected with `Ctrl+E`** or their button in Places. If one is still in use, the window says by which
+  program, and ejects it as soon as nobody uses it any more. On Linux; on the Mac without the names so far.
 - **Undo** for copying, moving, renaming and the trash. On Linux the history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.

@@ -149,6 +149,8 @@ const char *drawing(Icon icon) {
         return sheet;
     case Icon::Download:
         return "M12 4V15M7 10.5L12 15.5L17 10.5M4.5 20H19.5";
+    case Icon::Eject:
+        return "M12 5L19 14.5H5ZM5 19H19";
     case Icon::Eye:
         return "M2 12C4.3 7.6 7.8 5.3 12 5.3C16.2 5.3 19.7 7.6 22 12C19.7 16.4 16.2 18.7 12 18.7"
                "C7.8 18.7 4.3 16.4 2 12ZO12 12 3";

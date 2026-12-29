@@ -15,7 +15,7 @@ include(CTest)
 include(GNUInstallDirs)
 option(NC_SANITIZE "Build with the address and undefined behaviour sanitizers" OFF)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets DBus)
 find_program(CARGO cargo REQUIRED)
 
 # The core. Cargo knows best whether there is something to build, so it is always asked.
@@ -51,6 +51,8 @@ add_library(window STATIC
     src/controls.cpp
     src/copy_dialog.cpp
     src/dialog.cpp
+    src/disks.cpp
+    src/eject_dialog.cpp
     src/file_drag.cpp
     src/file_facts.cpp
     src/file_grid.cpp
@@ -73,6 +75,7 @@ add_library(window STATIC
     src/main_window.cpp
     src/main_window_archives.cpp
     src/main_window_beside.cpp
+    src/main_window_disks.cpp
     src/main_window_files.cpp
     src/main_window_shelf.cpp
     src/main_window_terminal.cpp
@@ -108,7 +111,7 @@ add_library(window STATIC
     src/toolbar_editor.cpp
     src/visits.cpp)
 target_include_directories(window PUBLIC src)
-target_link_libraries(window PUBLIC Qt6::Widgets core)
+target_link_libraries(window PUBLIC Qt6::Widgets Qt6::DBus core)
 # Quick View shows PDF files if this module is there; everything else works without it.
 find_package(Qt6 6.8 QUIET COMPONENTS PdfWidgets)
 if(Qt6PdfWidgets_FOUND)
@@ -144,7 +147,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations away folder search panes grid columns beside archive terminal shelf
+    foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks
         toolbar)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)

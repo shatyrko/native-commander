@@ -92,22 +92,70 @@ QList<Places::Disk> Places::readDisks() {
 
 /// On another thread: a network disk that does not answer would stop the window.
 void Places::askForDisks() {
-    if (m_asking)
+    if (m_asking || m_isFixed)
         return;
     m_asking = true;
     auto promise = std::make_shared<QPromise<QList<Disk>>>();
     promise->future().then(this, [this](const QList<Disk> &disks) {
         m_asking = false;
-        if (disks != m_disks) {
-            m_disks = disks;
-            rebuild();
-        }
+        if (!m_isFixed)
+            present(disks);
     });
     QThreadPool::globalInstance()->start([promise] {
         promise->start();
         promise->addResult(readDisks());
         promise->finish();
     });
+}
+
+void Places::setDisks(const QList<Disk> &disks) {
+    m_isFixed = true;
+    present(disks);
+}
+
+void Places::present(const QList<Disk> &disks) {
+    if (disks == m_disks)
+        return;
+    m_disks = disks;
+    rebuild();
+}
+
+std::optional<Places::Disk> Places::removableWith(const QByteArray &folder) const {
+    for (const Disk &disk : m_disks)
+        if (disk.removable && (folder == disk.path || folder.startsWith(disk.path + '/')))
+            return disk;
+    return std::nullopt;
+}
+
+std::optional<Places::Disk> Places::removableWithKeys() const {
+    if (!hasFocus() || m_keyLine < 0 || !m_lines.at(m_keyLine).removable)
+        return std::nullopt;
+    return removableWith(m_lines.at(m_keyLine).path);
+}
+
+bool Places::hasRemovable() const {
+    return std::any_of(m_disks.cbegin(), m_disks.cend(),
+                       [](const Disk &disk) { return disk.removable; });
+}
+
+std::optional<Places::Disk> Places::onlyRemovable() const {
+    std::optional<Disk> only;
+    for (const Disk &disk : m_disks) {
+        if (!disk.removable)
+            continue;
+        if (only)
+            return std::nullopt;
+        only = disk;
+    }
+    return only;
+}
+
+void Places::setEjecting(const QByteArray &disk, bool ejecting) {
+    if (ejecting)
+        m_leaving.insert(disk);
+    else
+        m_leaving.remove(disk);
+    rebuild();
 }
 
 void Places::rebuild() {
@@ -131,7 +179,9 @@ void Places::rebuild() {
         Line line;
         line.kind = Line::Kind::Place;
         line.title = from.name;
-        line.note = tr("%1 free").arg(formatSize(from.free));
+        line.leaving = m_leaving.contains(from.path);
+        line.note = line.leaving ? tr("Ejecting…") : tr("%1 free").arg(formatSize(from.free));
+        line.removable = from.removable;
         line.path = from.path;
         line.icon = from.removable ? Icon::Usb : Icon::Disk;
         line.used = from.total > 0
@@ -243,6 +293,25 @@ int Places::lineAt(int y) const {
     return -1;
 }
 
+QRect Places::ejectRect(const Line &line) const {
+    const int side = px(24);
+    const QRect where(0, line.top - verticalScrollBar()->value(), viewport()->width(), line.height);
+    return QRect(where.right() - px(12) - side, where.top() + (where.height() - px(6) - side) / 2,
+                 side, side);
+}
+
+QRect Places::ejectRectOf(const QByteArray &disk) const {
+    for (const Line &line : m_lines)
+        if (line.removable && line.path == disk)
+            return ejectRect(line);
+    return {};
+}
+
+bool Places::isOnEject(const QPoint &at) const {
+    const int line = lineAt(at.y());
+    return line >= 0 && m_lines.at(line).removable && ejectRect(m_lines.at(line)).contains(at);
+}
+
 void Places::paintEvent(QPaintEvent *) {
     const Colors &colors = Theme::the().colors();
     QPainter painter(viewport());
@@ -281,16 +350,31 @@ void Places::paintEvent(QPaintEvent *) {
         const QFont titleFont = uiFont(14, Weight::Medium);
         const QFont noteFont = uiFont(12);
         const int title = QFontMetrics(titleFont).horizontalAdvance(line.title);
-        const int room = text.width() - title - px(12);
+        QRect note = text;
+        if (line.removable) {
+            const QRect button = ejectRect(line);
+            note.setRight(button.left() - px(2));
+            const bool over = i == m_hovered && m_overEject && !line.leaving;
+            if (over) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(colors.tint(0.13));
+                painter.drawRoundedRect(button, px(6), px(6));
+            }
+            drawIcon(painter, button, Icon::Eject, pxf(15),
+                     line.leaving ? colors.tint(0.3)
+                     : over       ? colors.text
+                                  : colors.icon);
+        }
+        const int room = note.width() - title - px(12);
         painter.setFont(titleFont);
         painter.setPen(colors.text);
         painter.drawText(
             text, Qt::AlignVCenter,
-            painter.fontMetrics().elidedText(line.title, Qt::ElideMiddle, text.width()));
+            painter.fontMetrics().elidedText(line.title, Qt::ElideMiddle, note.width()));
         if (!line.note.isEmpty() && room > px(40)) {
             painter.setFont(noteFont);
             painter.setPen(colors.second);
-            painter.drawText(text, Qt::AlignVCenter | Qt::AlignRight,
+            painter.drawText(note, Qt::AlignVCenter | Qt::AlignRight,
                              painter.fontMetrics().elidedText(line.note, Qt::ElideLeft, room));
         }
         if (disk) {
@@ -324,17 +408,27 @@ bool Places::viewportEvent(QEvent *event) {
 }
 
 void Places::mouseMoveEvent(QMouseEvent *event) {
-    setHover(lineAt(event->position().toPoint().y()));
+    const QPoint at = event->position().toPoint();
+    const bool overEject = isOnEject(at);
+    if (std::exchange(m_overEject, overEject) != overEject)
+        viewport()->update();
+    setHover(lineAt(at.y()));
 }
 
 void Places::mousePressEvent(QMouseEvent *event) {
     m_pressed = event->button() == Qt::LeftButton ? lineAt(event->position().toPoint().y()) : -1;
+    m_ejectPressed = isOnEject(event->position().toPoint());
 }
 
 void Places::mouseReleaseEvent(QMouseEvent *event) {
     const int line = lineAt(event->position().toPoint().y());
-    if (line >= 0 && line == m_pressed)
-        emit folderWanted(m_lines.at(line).path);
+    if (line >= 0 && line == m_pressed) {
+        const QByteArray path = m_lines.at(line).path;
+        if (!m_ejectPressed)
+            emit folderWanted(path);
+        else if (isOnEject(event->position().toPoint()))
+            emit ejectWanted(path);
+    }
     m_pressed = -1;
 }
 

@@ -1,5 +1,6 @@
 #include "copy_dialog.h"
 #include "dialog.h"
+#include "eject_dialog.h"
 #include "job_panel.h"
 #include "layout_menu.h"
 #include "main_window.h"
@@ -16,9 +17,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QPainter>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <csignal>
 #include <cstdio>
 #include <functional>
 
@@ -590,6 +593,35 @@ int main(int argc, char *argv[]) {
     });
     window.shelfPeek()->close();
     shelf->clear();
+    window.places()->setDisks(
+        {{"/", u"File System"_s, 212'000'000'000, 1'000'000'000'000, false},
+         {QFile::encodeName(folder), u"STICK"_s, 11'000'000'000, 64'000'000'000, true},
+         {"/run/media/card", u"CAMERA"_s, 1'200'000'000, 32'000'000'000, true}});
+    window.places()->setEjecting("/run/media/card", true);
+    picture(u"eject"_s, [&] {
+        const QPoint at = window.places()->ejectRectOf(QFile::encodeName(folder)).center();
+        QTest::mouseMove(window.places()->viewport(), at);
+        qint64 number = 0;
+        QProcess player;
+        player.setProgram(u"tail"_s);
+        player.setArguments(
+            {u"-f"_s, QDir(folder).entryInfoList(QDir::Files).constFirst().filePath()});
+        player.setStandardOutputFile(QProcess::nullDevice());
+        player.startDetached(&number);
+        QProcess worker;
+        worker.setWorkingDirectory(folder);
+        worker.start(u"sleep"_s, {u"20"_s});
+        worker.waitForStarted();
+        auto *dialog = new EjectDialog(&window, u"STICK"_s, QFile::encodeName(folder));
+        dialog->open();
+        QTest::qWait(1'500);
+        ::kill(static_cast<pid_t>(number), SIGTERM);
+        worker.kill();
+        worker.waitForFinished();
+    });
+    if (auto *dialog = window.findChild<EjectDialog *>())
+        dialog->done();
+
     picture(u"pending"_s, [&] {
         window.other()->list()->setExpected(
             {{"holiday", true, 1}, {"IMG_0001.jpg", false, 0.6}, {"IMG_0002.jpg", false, 0}});

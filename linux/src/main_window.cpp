@@ -87,6 +87,7 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     });
     connect(m_places, &Places::keysReturned, this, [this] { list()->setFocus(); });
     connect(m_places, &Places::menuWanted, this, &MainWindow::showPlaceMenu);
+    connect(m_places, &Places::ejectWanted, this, &MainWindow::eject);
 
     for (Pane *pane : std::as_const(m_panes))
         connectPane(pane);
@@ -201,6 +202,7 @@ void MainWindow::addCommands() {
     addMarkCommands();
     addViewCommands();
     addTerminalCommands();
+    addDiskCommands();
     addShelfCommands();
 }
 
@@ -1379,6 +1381,9 @@ void MainWindow::showPlaceMenu(const QByteArray &folder, int favorite, const QPo
     menu->addEntry(tr("Open in Other Pane"), Icon::TwoPanes,
                    [this, folder] { other()->open(folder); });
     menu->addEntry(tr("Copy Path"), Icon::Link, [this, folder] { copyText(readable(folder)); });
+    if (const auto disk = m_places->removableWith(folder); disk && disk->path == folder)
+        menu->addEntry(tr("Eject “%1”").arg(disk->name), Icon::Eject,
+                       [this, folder] { eject(folder); });
     menu->addSeparator();
     auto &favorites = m_store.settings.favorites;
     if (favorite < 0) {

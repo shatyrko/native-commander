@@ -29,6 +29,7 @@ enum class Icon {
     Disk,
     Document,
     Download,
+    Eject,
     Eye,
     EyeOff,
     File,

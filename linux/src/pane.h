@@ -73,6 +73,8 @@ public:
 
     void newTab(const QByteArray &folder, bool goThere = true);
     void closeTab(int index = -1);
+    /// A disk is not there any more: every tab that shows something of it goes home.
+    void leaveDisk(const QByteArray &mounted);
     void closeOtherTabs(int index);
     void reopenTab();
     bool canReopenTab() const { return !m_closed.isEmpty(); }

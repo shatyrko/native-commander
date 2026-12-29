@@ -29,6 +29,9 @@ public:
     QStringList running() const;
     void setLarge(bool large);
     void applySettings();
+    /// Shells that wait in a folder of this disk go to another one, because they would keep it in
+    /// use.
+    void leaveDisk(const QByteArray &mounted, const QByteArray &to);
 
 signals:
     void newTabWanted();

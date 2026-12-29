@@ -10,11 +10,13 @@
 pub mod archive;
 mod digest;
 mod entry;
+mod holders;
 mod listing;
 mod names;
 pub mod ops;
 mod order;
 mod pattern;
+mod process;
 mod read;
 #[cfg(target_os = "macos")]
 mod read_bulk;
@@ -25,6 +27,7 @@ mod visits;
 
 pub use digest::{Digest, FileClass, FileFact, Part, Sum, Summary};
 pub use entry::{Entry, Kind, LineFound, Target, Timestamp};
+pub use holders::{Holder, Whose, who_holds};
 pub use listing::Listing;
 pub use order::{Direction, SortKey};
 pub use pattern::Pattern;
