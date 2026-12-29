@@ -1,6 +1,11 @@
 //! What the tests of the file operations share: temporary folders, an engine, and waiting.
 //!
 //! Everything happens in new temporary folders. The trash of the person is a folder among them.
+//!
+//! All tests can also run as if they were on another file system:
+//! - `NC_TEST_PLAIN=1`: without the calls that only some file systems know (Linux only);
+//! - `NC_TEST_VAGUE=1`: the numbers of files (inodes) prove nothing;
+//! - `TMPDIR` chooses a real one.
 
 #![allow(dead_code, clippy::unwrap_used)] // Each test file uses its own part of this.
 
@@ -39,6 +44,9 @@ impl Volumes for TestVolumes {
             Some((root, device)) if volume.device == *device => volume.root.clone_from(root),
             // No test may ever put a trash at the top of a real disk.
             _ => volume.root = PathBuf::from("/nowhere"),
+        }
+        if std::env::var_os("NC_TEST_VAGUE").is_some() {
+            volume.stable_ids = false;
         }
         if let Some(tweak) = &self.tweak {
             tweak(path, &mut volume);
@@ -112,6 +120,10 @@ impl World {
     fn start(&mut self, tweak: Option<Tweak>) {
         // The old one first: two engines at once would be two windows of the program.
         self.engine = None;
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("NC_TEST_PLAIN").is_some() {
+            plain::only_plain_calls();
+        }
         let notes = self.notes.clone();
         let mut config = Config::new(self.path("state"), self.path("data"), move || {
             notes.fetch_add(1, Ordering::Relaxed);
@@ -339,4 +351,65 @@ pub fn is_root() -> bool {
 
 pub fn name(text: &str) -> &OsStr {
     OsStr::new(text)
+}
+
+#[cfg(target_os = "linux")]
+mod plain {
+    use std::cell::Cell;
+    use std::io;
+    use std::mem::offset_of;
+
+    use libc::{seccomp_data, sock_filter, sock_fprog};
+
+    /// From now on, this thread and all that it starts live on a system that cannot rename without
+    /// replacing, exchange names, share blocks, or copy by itself.
+    pub fn only_plain_calls() {
+        thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+        if DONE.replace(true) {
+            return;
+        }
+        let step = |code: u32, k: usize, yes: u8, no: u8| sock_filter {
+            code: u16::try_from(code).unwrap(),
+            jt: yes,
+            jf: no,
+            k: u32::try_from(k).unwrap(),
+        };
+        let load = |offset: usize| step(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, offset, 0, 0);
+        let is =
+            |what: usize, yes, no| step(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, what, yes, no);
+        let answer = |what: u32| step(libc::BPF_RET | libc::BPF_K, what as usize, 0, 0);
+        let fail = |error: i32| answer(libc::SECCOMP_RET_ERRNO | error.unsigned_abs());
+        let number = |call: libc::c_long| usize::try_from(call).unwrap();
+        // The lower half of an argument, on computers that store that half first.
+        let argument = |index: usize| offset_of!(seccomp_data, args) + 8 * index;
+        let mut filter = [
+            load(offset_of!(seccomp_data, nr)),
+            is(number(libc::SYS_renameat2), 3, 0),
+            is(number(libc::SYS_ioctl), 5, 0),
+            is(number(libc::SYS_copy_file_range), 7, 0),
+            answer(libc::SECCOMP_RET_ALLOW),
+            // A renaming with any wish.
+            load(argument(4)),
+            is(0, 6, 0),
+            fail(libc::EINVAL),
+            // Only the ioctl that shares blocks.
+            load(argument(1)),
+            is(libc::FICLONE as usize, 0, 3),
+            fail(libc::EOPNOTSUPP),
+            fail(libc::ENOSYS),
+            fail(libc::ENOSYS),
+            answer(libc::SECCOMP_RET_ALLOW),
+        ];
+        let program = sock_fprog {
+            len: u16::try_from(filter.len()).unwrap(),
+            filter: filter.as_mut_ptr(),
+        };
+        // SAFETY: `program` and the filter in it are alive during the calls. They only take rights away
+        // from this thread.
+        let result = unsafe {
+            libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+                | libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program)
+        };
+        assert_eq!(result, 0, "{}", io::Error::last_os_error());
+    }
 }

@@ -1,0 +1,134 @@
+# File operations
+
+Copying, moving, renaming, deleting, creating and undoing live in `core/src/ops`, without any window. A
+program has one engine. Commands go in, snapshots come out: a window never waits for the disk.
+
+What must not happen, in this order: losing a file, changing one that nobody asked about, telling a
+person something that is not true. Speed comes after that.
+
+## Rules
+
+1. An unfinished file never has the real name. A copy is written next to its place under a name that
+   starts with `.native-commander-part-` and gets the real name when it is complete.
+2. Nothing is overwritten by surprise. Giving a name fails if the name is taken, and then a person is
+   asked while everything else goes on.
+3. What is replaced goes to the trash, and only when the new one is complete. If the disk has no trash,
+   the plan says so before the start, and a person has to agree to lose it.
+4. A move to another disk removes a source only after the disk has confirmed the copy, and only if the
+   source has not changed since. A source folder is removed only if it is empty.
+5. Links are copied as links. Nothing follows a link while it copies, moves or deletes what is in a
+   folder.
+6. One failure does not stop the others. Each is listed with its path and its reason, and can be tried
+   again.
+7. A name is a list of bytes and need not be valid text.
+
+## Copying and moving
+
+**The plan.** Before the start, the engine counts the files, compares them with the destination and
+lists everything that needs a decision: taken names, too little space, names or sizes that the
+destination cannot store, a folder that would be copied into itself. Another destination or name does
+not count the sources again.
+
+| At the destination | Without an answer |
+| --- | --- |
+| A file of the same size and time | Skipped, because it is taken for the same file |
+| A folder with the same name | The contents go into it |
+| Any other file, or a file against a folder | A question. The job does the rest and then waits |
+
+The answers are skip, replace, keep both (`photo (2).jpg`), and for folders merge or replace whole.
+Comparing the contents of files that seem to be the same is a command of its own, because it reads both.
+
+**The copy.** If the file system can share blocks, a copy takes no time and no space. Otherwise the
+system copies, or the program reads and writes. Holes stay holes. Permissions, times, extended
+attributes and access lists are copied; the owner only where the system allows it. What could not be
+copied of these is a note, not a failure.
+
+**The progress** counts what the disk has taken, not what waits in memory. So the bar does not run to
+the end and then stand still. On Linux that is asked for each part of a file.
+
+**The move** within a file system is a renaming. Between two it is a copy, and then the sources are
+removed in groups, each after the disk has confirmed the copies.
+
+## The trash
+
+Linux: the [specification of freedesktop.org](https://specifications.freedesktop.org/trash-spec/latest/)
+with the trash of the person and the ones at the top of other disks. If there is no usable trash, the
+job says so. It never deletes instead. The optional file `directorysizes` is not written.
+
+macOS: the engine has no trash there yet and says so. The window can use the one of the system.
+
+## Undo and redo
+
+| Done | Undone by |
+| --- | --- |
+| Copied | Moving the copies to the trash, if nobody has changed them |
+| Moved, renamed | Moving back |
+| Replaced | Moving back or to the trash as above, then bringing the old one back |
+| Moved to the trash | Bringing it back |
+| Created | Removing it, if it is still empty |
+
+Undoing follows the same rules: it never overwrites, and it leaves alone what was changed in the
+meantime. It lists what it could not undo and why. Redo is undoing the undo. Deleting for good, and
+replacing without a trash, cannot be undone.
+
+The history survives a restart of the program. It has the last 500 jobs, or fewer if they need more than
+64 MiB. A single job that writes more than 128 MiB into its journal cannot be undone.
+
+## The journal and crashes
+
+Each job has a journal in the state folder. It writes every change down **before** making it, with the
+number of the file (inode). After a crash one look at the disk shows whether the last change happened.
+
+When the program starts again, the job is listed as interrupted. There are two ways on:
+
+- **Resume** brings order into the last changes, then does what is left with the answers that were given.
+- **Clean up** removes the unfinished files and leaves the rest as it is. What was done can be undone.
+
+If the program is killed, at any moment:
+
+- Every file still exists: at its old place, at its new place, or in the trash. Only what was to be
+  deleted for good may be gone already.
+- No file with a real name is half written.
+- Going on leads to the same result as without the crash, and the job can then be undone.
+
+The tests kill a process before each single change that it makes to the disk, let it go on, and compare.
+They also do that a second time while it goes on.
+
+After a **power cut** the same rules hold for moves, because sources only go after the disk has confirmed
+their copies. The end of a journal may be missing then, and a copy that had just been finished may be
+damaged on some file systems. If a large job is resumed, it checks the copies that were not confirmed.
+This is built but was never tested with a real power cut.
+
+## The queue
+
+Two copies on one disk at the same time are slower than one after the other. So jobs on the same
+physical disk wait for each other, and jobs on different disks run side by side. Partitions, btrfs
+subvolumes, encrypted and logical volumes are followed down to the disk they are on. Where that is not
+possible, the device number decides.
+
+- A waiting job says for which disk it waits, and can be told to start at once.
+- Renaming, moving within a file system, and jobs under 64 MiB and 500 files do not wait.
+- A job that is paused or waits for an answer lets the others use the disk.
+
+## File systems with fewer abilities
+
+- **No shared blocks, no exchange of two names, no renaming that refuses taken names** (many network and
+  FUSE file systems): the engine takes more steps. During a replacement the name is free for a moment. A
+  crash there is put right on the next start.
+- **Files do not keep their numbers** (FAT, exFAT, NTFS, network and FUSE file systems): size and time
+  have to do instead. Two names are never exchanged there, because nobody could tell afterwards.
+
+The tests can imitate both, see `core/tests/ops_common/mod.rs`.
+
+## Known limits
+
+- A file with several names (hard links) becomes several files at the destination.
+- Named pipes, sockets and devices are reported and not copied.
+- A file that another program writes while it is copied may mix old and new. If size or time have
+  changed, there is a note, and a move keeps the source.
+- The same size and time do not prove the same contents. Those who need to know can let the plan compare.
+- On a file system that has neither second names nor a renaming that refuses taken names, a crash in the
+  wrong moment can leave an empty file.
+- Cancelling waits up to three seconds if the disk is just confirming what it has.
+- macOS: the code is written for it but was only run on Linux. It does not share blocks there yet.
+- Reasons for failures are in English. Each also has a number, so that a window can use its own words.

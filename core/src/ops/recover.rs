@@ -31,7 +31,15 @@ struct Look<'a> {
     before: HashMap<PathBuf, Option<u64>>,
 }
 
-impl Look<'_> {
+impl<'a> Look<'a> {
+    fn new(worker: &'a Worker) -> Self {
+        Self {
+            worker,
+            last: None,
+            before: HashMap::new(),
+        }
+    }
+
     /// What has this name now, with whether files keep their numbers there.
     fn on_disk(&mut self, path: &Path) -> Option<(Info, bool)> {
         let (folder, name) = split(path)?;
@@ -138,14 +146,18 @@ pub fn settle(worker: &mut Worker, record: &mut Record) {
         find_new(worker, record);
     }
     if let Some((path, place)) = record.restoring.take() {
+        finish_renaming(&place.file, &path);
         if std::fs::symlink_metadata(&place.file).is_err() {
             remove_description(&path, &place);
         }
     }
-    if let Some(first) = record.unfinished_whole.take() {
+    if let Some((first, unfinished)) = record.unfinished_whole.take() {
         // The first of these facts is the folder itself. If it is not true, the folder never got its
-        // name, and everything in it is removed below.
-        if matches!(record.facts.get(first), Some(None)) {
+        // name, and everything in it is removed below. Where files do not keep their numbers, that fact
+        // looks true if any folder is there, but the unfinished one is still there as well.
+        let mut look = Look::new(worker);
+        let is_waiting = matches!(look.on_disk(&unfinished), Some((_, false)));
+        if is_waiting || matches!(record.facts.get(first), Some(None)) {
             for fact in &mut record.facts[first..] {
                 *fact = None;
             }
@@ -169,16 +181,19 @@ pub fn settle(worker: &mut Worker, record: &mut Record) {
 fn check_facts(worker: &mut Worker, record: &mut Record) {
     let is_transfer = matches!(record.header.kind, JobKind::Copy | JobKind::Move);
     let mut wrong = Vec::new();
-    let mut look = Look {
-        worker,
-        last: None,
-        before: HashMap::new(),
-    };
+    let mut look = Look::new(worker);
+    let mut is_newest = true;
     for index in (record.durable..record.facts.len()).rev() {
         let Some(fact) = record.facts[index].clone() else {
             continue;
         };
         let mut is_true = look.has_happened(&fact);
+        if let (true, Fact::Moved { from, to, .. } | Fact::Trashed { from, file: to, .. }) =
+            (is_true && is_newest, &fact)
+        {
+            finish_renaming(from, to);
+        }
+        is_newest = false;
         if let Fact::Trashed {
             from, file, info, ..
         } = &fact
@@ -206,6 +221,27 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
     }
     for index in wrong {
         worker.void(index);
+    }
+}
+
+/// Some file systems cannot refuse a taken name. There, a file gets its new name as a second one before
+/// the old one goes, and the crash may have come in between. The new name was free before, so this
+/// cannot be a file that always had both.
+fn finish_renaming(from: &Path, to: &Path) {
+    let look = |path| {
+        let (folder, name) = split(path)?;
+        let folder = sys::open_folder(folder).ok()?;
+        let info = sys::info_at(&folder, name).ok()?;
+        // The folder has to know exactly this name. Otherwise both paths may be one name, written in two
+        // ways, and removing one would remove the file.
+        let is_listed = names_in(&folder).is_ok_and(|names| names.iter().any(|n| n == name));
+        (is_listed && !info.is_folder()).then_some((folder, name, info))
+    };
+    if let (Some((folder, name, old)), Some((_, _, new))) = (look(from), look(to)) {
+        let has_two = sys::count_names(&folder, name).is_ok_and(|count| count > 1);
+        if old.id() == new.id() && has_two {
+            let _ = sys::remove_file(&folder, name);
+        }
     }
 }
 

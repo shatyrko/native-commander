@@ -800,9 +800,10 @@ impl<'w> Transfer<'w> {
                 let unfinished = self.unfinished_name(node);
                 sys::create_folder(&*folder, &unfinished, 0o700)
                     .map_err(|error| self.target_failed(node, error))?;
+                let path = self.target_folder_path(node).join(&unfinished);
                 let first_fact = match &mut self.worker.journal {
                     Some(journal) => {
-                        journal.whole_starts();
+                        journal.whole_starts(&path);
                         journal.next_fact()
                     }
                     None => 0,
@@ -920,7 +921,7 @@ impl<'w> Transfer<'w> {
         };
         let name = self.view.name(node);
         let folder = self.target_folder(node)?;
-        let result = self.replace(node, &folder, &name, &whole.unfinished, whole.target);
+        let result = self.replace(node, &folder, &name, &whole.unfinished, whole.target, None);
         match result {
             Ok(()) => {
                 if let Some(journal) = &mut self.worker.journal {
@@ -1134,15 +1135,13 @@ impl<'w> Transfer<'w> {
         for name in names {
             self.try_name(node, &name);
             let target = self.target_folder_path(node).join(&name);
-            let fact = self.worker.fact(&Fact::Moved {
+            let fact = Fact::Moved {
                 from: source.clone(),
-                to: target.clone(),
+                to: target,
                 item: info.item,
-            });
-            let mut result = sys::rename_new(&*from, &old, &*to, &name);
-            if result.is_err() {
-                self.worker.void(fact);
-            }
+            };
+            let renamed = self.worker.rename_new(&fact, (&from, &old), (&to, &name));
+            let mut result = renamed.map(|_| ());
             // The name may be taken by the file itself, written with other capital letters.
             if result == Err(Errno::EXIST)
                 && is_same_folder(&from, &to)
@@ -1198,19 +1197,18 @@ impl<'w> Transfer<'w> {
         }
         let path = self.target_folder_path(node);
         let aside = self.take_away(node, to, &path, name)?;
-        let fact = self.worker.fact(&Fact::Moved {
+        let fact = Fact::Moved {
             from: self.tree.path(node),
             to: path.join(name),
             item: info.item,
-        });
-        match sys::rename_new(from, old, to, name) {
-            Ok(()) => {
+        };
+        match self.worker.rename_new(&fact, (from, old), (to, name)) {
+            Ok(_) => {
                 self.forget_aside(to, aside);
                 self.renamed(node);
                 Ok(Renamed::Done)
             }
             Err(error) => {
-                self.worker.void(fact);
                 self.bring_back(to, name, aside);
                 match error {
                     Errno::XDEV => {
@@ -1264,17 +1262,17 @@ impl<'w> Transfer<'w> {
             Err(failure) if self.may_delete(&failure) => {
                 let aside = self.worker.aside_name();
                 // After a crash, this line says that the old one has to come back.
-                let fact = self.worker.fact(&Fact::Moved {
+                let fact = Fact::Moved {
                     from: path.join(name),
                     to: path.join(&aside),
                     item: info.item,
-                });
-                match sys::rename_new(folder, name, folder, &aside) {
-                    Ok(()) => Ok(Aside::Unfinished(aside, fact)),
-                    Err(error) => {
-                        self.worker.void(fact);
-                        Err(self.target_failed(node, error))
-                    }
+                };
+                match self
+                    .worker
+                    .rename_new(&fact, (folder, name), (folder, &aside))
+                {
+                    Ok(fact) => Ok(Aside::Unfinished(aside, fact)),
+                    Err(error) => Err(self.target_failed(node, error)),
                 }
             }
             Err(failure) => Err(Stop::Fail(failure)),
@@ -1303,7 +1301,7 @@ impl<'w> Transfer<'w> {
         }
     }
 
-    /// Gives a complete new file or folder the name of an old one.
+    /// Gives a complete new file or folder the name of an old one. A new folder has its fact already.
     fn replace(
         &mut self,
         node: u32,
@@ -1311,12 +1309,10 @@ impl<'w> Transfer<'w> {
         name: &OsStr,
         new: &OsStr,
         target: Item,
+        fact: Option<&Fact>,
     ) -> Step<()> {
-        match sys::info_at(folder, name) {
-            Err(Errno::NOENT) => {
-                return sys::rename_new(folder, new, folder, name)
-                    .map_err(|error| self.target_failed(node, error));
-            }
+        let is_there = match sys::info_at(folder, name) {
+            Err(Errno::NOENT) => false,
             Err(error) => return Err(self.target_failed(node, error)),
             Ok(now) if !self.is_seen(node, &now, target) => {
                 return Err(Stop::Fail(Failure::because(
@@ -1325,41 +1321,69 @@ impl<'w> Transfer<'w> {
                     "it was changed in the meantime and was not replaced",
                 )));
             }
-            Ok(_) => {}
-        }
+            Ok(_) => true,
+        };
         let path = self.target_folder_path(node);
-        match self.worker.exchange_with_trash(folder, &path, name, new) {
-            Ok(Some(_)) => return Ok(()),
-            Err(failure) if self.may_delete(&failure) => {
-                // The old one gets the unfinished name of the new one and is then removed.
-                match sys::exchange(folder, new, folder, name) {
-                    Ok(true) => {
-                        let _ = remove_tree(folder, new);
-                        return Ok(());
-                    }
-                    Ok(false) => {}
-                    Err(error) => return Err(self.target_failed(node, error)),
-                }
-                let is_file = |name| sys::info_at(folder, name).is_ok_and(|i| !i.is_folder());
-                if is_file(name) && is_file(new) {
-                    return sys::rename_over_file(folder, new, name)
-                        .map_err(|error| self.target_failed(node, error));
-                }
+        // Where files do not keep their numbers, nobody could tell after a crash whether two of them
+        // have changed places. There, the old one has to leave before the new one comes.
+        if is_there && self.stable_to[self.top(node)] {
+            let number = fact.map(|fact| self.worker.fact(fact));
+            let result = self.exchange(node, folder, &path, name, new);
+            if let Ok(true) = result {
+                return Ok(());
             }
+            if let Some(number) = number {
+                self.worker.void(number);
+            }
+            result?;
+        }
+        let aside = match is_there {
+            true => Some(self.take_away(node, folder, &path, name)?),
+            false => None,
+        };
+        let renamed = match fact {
+            Some(fact) => {
+                let result = self.worker.rename_new(fact, (folder, new), (folder, name));
+                result.map(|_| ())
+            }
+            None => sys::rename_new(folder, new, folder, name),
+        };
+        if let Some(aside) = aside {
+            match renamed {
+                Ok(()) => self.forget_aside(folder, aside),
+                Err(_) => self.bring_back(folder, name, aside),
+            }
+        }
+        renamed.map_err(|error| self.target_failed(node, error))
+    }
+
+    /// Lets the new one and the old one change places in one step. The old one is in the trash then, or
+    /// gone if the person has agreed to that. `false` if the file system cannot do it.
+    fn exchange(
+        &mut self,
+        node: u32,
+        folder: &OwnedFd,
+        path: &Path,
+        name: &OsStr,
+        new: &OsStr,
+    ) -> Step<bool> {
+        match self.worker.exchange_with_trash(folder, path, name, new) {
+            Ok(place) => return Ok(place.is_some()),
+            Err(failure) if self.may_delete(&failure) => {}
             Err(failure) => return Err(Stop::Fail(failure)),
-            Ok(None) => {}
         }
-        let aside = self.take_away(node, folder, &path, name)?;
-        match sys::rename_new(folder, new, folder, name) {
-            Ok(()) => {
-                self.forget_aside(folder, aside);
-                Ok(())
-            }
-            Err(error) => {
-                self.bring_back(folder, name, aside);
-                Err(self.target_failed(node, error))
-            }
+        let failed = |error| self.target_failed(node, error);
+        if sys::exchange(folder, new, folder, name).map_err(failed)? {
+            // The old one has the unfinished name of the new one now.
+            let _ = remove_tree(folder, new);
+            return Ok(true);
         }
+        let is_file = |name| sys::info_at(folder, name).is_ok_and(|info| !info.is_folder());
+        if is_file(name) && is_file(new) {
+            sys::rename_over_file(folder, new, name).map_err(failed)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     // ---- Files and links -----------------------------------------------------------------------
@@ -1662,14 +1686,13 @@ impl<'w> Transfer<'w> {
             item: file.item,
         };
         if let Want::Replace(target) = file.want {
-            let number = self.worker.fact(&fact(&expected));
             let now = sys::info_at(&*folder, &expected);
             if now.is_ok_and(|now| !self.is_seen(node, &now, target)) {
-                self.worker.void(number);
                 return self.ask(node, target, Some(file));
             }
-            if let Err(stop) = self.replace(node, &folder, &expected, &file.unfinished, target) {
-                self.worker.void(number);
+            let (new, fact) = (&file.unfinished, fact(&expected));
+            let result = self.replace(node, &folder, &expected, new, target, Some(&fact));
+            if let Err(stop) = result {
                 self.discard(Some(file));
                 return Err(stop);
             }
@@ -1680,22 +1703,21 @@ impl<'w> Transfer<'w> {
         let names = std::iter::once(expected.clone()).chain(more.into_iter().flatten());
         for name in names {
             self.try_name(node, &name);
-            let number = self.worker.fact(&fact(&name));
-            match sys::rename_new(&*folder, &file.unfinished, &*folder, &name) {
-                Ok(()) => {
+            let now = (&*folder, file.unfinished.as_os_str());
+            let renamed = self.worker.rename_new(&fact(&name), now, (&folder, &name));
+            match renamed {
+                Ok(_) => {
                     self.rename_node(node, &name);
                     self.placed(&file);
                     return Ok(());
                 }
                 Err(Errno::EXIST) => {
-                    self.worker.void(number);
                     if !is_free {
                         self.meet(node, Some(file))?;
                         return Ok(());
                     }
                 }
                 Err(error) => {
-                    self.worker.void(number);
                     self.discard(Some(file));
                     return Err(self.target_failed(node, error));
                 }

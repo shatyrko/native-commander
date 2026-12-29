@@ -196,6 +196,13 @@ pub fn remove_folder(folder: impl AsFd, name: &OsStr) -> Result<()> {
     }
 }
 
+/// How many names a file has.
+#[allow(clippy::unnecessary_cast, clippy::useless_conversion)] // The types differ between systems.
+pub fn count_names(folder: impl AsFd, name: &OsStr) -> Result<u64> {
+    let stat = fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(stat.st_nlink as u64)
+}
+
 /// Whether an error says that the file system does not know this way of renaming.
 fn is_unknown_flag(error: Errno) -> bool {
     matches!(error, Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)

@@ -138,7 +138,7 @@ pub struct Record {
     /// All facts before this one were safe on the disk.
     pub durable: usize,
     /// The first fact inside a folder that was to replace another one and was not finished.
-    pub unfinished_whole: Option<usize>,
+    pub unfinished_whole: Option<(usize, PathBuf)>,
     /// Whether a person agreed to lose what is replaced where there is no trash.
     pub replace_for_good: bool,
     /// Whether facts are missing because there were too many.
@@ -462,8 +462,8 @@ impl Journal {
     }
 
     /// From here on, all facts are about a folder that has no name of its own yet.
-    pub fn whole_starts(&mut self) {
-        self.add("whole", |_| {});
+    pub fn whole_starts(&mut self, unfinished: &Path) {
+        self.add("whole", |line| line.path(unfinished));
     }
 
     /// The folder got its name.
@@ -899,7 +899,7 @@ impl Record {
             }),
             b"alias" => self.aliases.push((fields.path()?, fields.path()?)),
             b"in" => self.folders.push(fields.path()?),
-            b"whole" => self.unfinished_whole = Some(self.facts.len()),
+            b"whole" => self.unfinished_whole = Some((self.facts.len(), fields.path()?)),
             b"whole-done" => self.unfinished_whole = None,
             b"for-good" => self.replace_for_good = true,
             b"full" => self.incomplete = true,
