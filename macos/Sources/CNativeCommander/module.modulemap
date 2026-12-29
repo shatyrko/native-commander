@@ -1,0 +1,4 @@
+module CNativeCommander [system] {
+    header "shim.h"
+    export *
+}
