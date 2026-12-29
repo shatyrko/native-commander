@@ -172,9 +172,10 @@ impl Trash {
             .entry(device)
             .or_insert_with(|| {
                 if let Some(trash) = system {
+                    let none = || sys::open_folder(path).err().unwrap_or(Errno::OPNOTSUPP);
                     let can = SystemCan {
                         trash: trash.clone(),
-                        folder: trash.folder_for(path).ok_or(Errno::OPNOTSUPP)?,
+                        folder: trash.folder_for(path).ok_or_else(none)?,
                     };
                     return Ok(Rc::new(AnyCan::System(can)));
                 }
@@ -350,7 +351,12 @@ impl SystemCan {
                 Ok(place)
             }
             Err(error) => {
-                let error = Errno::from_io_error(&error).unwrap_or(Errno::IO);
+                // The system works with the path. If the disk has just gone away, it may give any reason.
+                let error = match std::fs::symlink_metadata(path) {
+                    Err(gone) => Errno::from_io_error(&gone),
+                    Ok(_) => Errno::from_io_error(&error),
+                };
+                let error = error.unwrap_or(Errno::IO);
                 if !witness.is_unsure(error) {
                     witness.not_after_all();
                 }
