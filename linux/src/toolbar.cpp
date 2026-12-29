@@ -37,6 +37,7 @@ Toolbar::Toolbar(Commands &commands, QWidget *parent)
     m_items.append({this, nullptr, 100, 0}); // the title
     button("view.list", 28);
     button("view.grid", 29);
+    button("view.columns", 27);
     line();
     button("view.hidden", 20);
     button("go.refresh", 10);

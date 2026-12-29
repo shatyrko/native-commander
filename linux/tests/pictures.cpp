@@ -194,6 +194,10 @@ int main(int argc, char *argv[]) {
         window.list()->setTileSide(260);
         QTest::qWait(1500);
     });
+    picture(u"columns"_s, [&] {
+        window.commands().run(u"view.columns"_s);
+        QTest::qWait(1500);
+    });
     window.setOnePane(false);
     window.commands().run(u"view.list"_s);
     // Copying, in folders of its own.

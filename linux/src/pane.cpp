@@ -1,5 +1,6 @@
 #include "pane.h"
 
+#include "columns.h"
 #include "format.h"
 #include "path_bar.h"
 #include "search_bar.h"
@@ -49,7 +50,8 @@ QString tabTitle(const QByteArray &folder) {
 
 Pane::Pane(QWidget *parent)
     : QWidget(parent), m_tabs{Tab{}}, m_strip(new TabStrip(this)), m_path(new PathBar(this)),
-      m_searchBar(new SearchBar(this)), m_list(new FileList(this)) {
+      m_searchBar(new SearchBar(this)), m_list(new FileList(this)),
+      m_columns(new Columns(m_list, this)) {
     m_strip->hide();
     m_searchBar->hide();
     m_slow.setSingleShot(true);
@@ -83,6 +85,15 @@ Pane::Pane(QWidget *parent)
     connect(m_list, &FileList::headerMenuWanted, this, &Pane::columnMenuWanted);
     connect(m_list, &FileList::sortChanged, this, &Pane::stateChanged);
     connect(m_list, &FileList::columnsChanged, this, &Pane::stateChanged);
+    connect(m_list, &FileList::tileSideChanged, this, &Pane::stateChanged);
+    connect(m_columns, &Columns::foldersChanged, this, &Pane::watchFolders);
+    connect(m_columns, &Columns::dropped, m_list, &FileList::dropped);
+    connect(m_columns, &Columns::folderWanted, this,
+            [this](const QByteArray &folder, const QByteArray &cursor) {
+                emit activationWanted();
+                m_list->setFocus();
+                open(folder, cursor);
+            });
     connect(m_list, &FileList::released, this, [this] {
         if (std::exchange(m_foundWhileHeld, false) && tab().search)
             tab().search->list();
@@ -140,6 +151,7 @@ Pane::Pane(QWidget *parent)
 
     connect(&m_watcher, &FolderWatcher::changed, this, &Pane::folderChangedOnDisk);
     connect(&Theme::the(), &Theme::changed, this, [this] {
+        looksChanged();
         place();
         update();
     });
@@ -214,14 +226,17 @@ void Pane::giveUpReading() {
 }
 
 void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
+    m_columns->leave();
     m_shown.reset();
     m_list->setRows(FileList::Rows::Folder);
+    applyView();
     m_reading = false;
     m_slow.stop();
     m_readMilliseconds = result.milliseconds;
     m_list->setListing(result.listing, folder, m_wantedCursor);
     if (m_wantedScroll >= 0)
         m_list->setScrollPosition(m_wantedScroll);
+    m_columns->arrive();
     if (!result.listing) {
         // Never as if it were empty: the person would think the files are gone.
         QString reason = result.error;
@@ -269,6 +284,10 @@ void Pane::folderChangedOnDisk(const QByteArray &folder) {
 
 /// Reads the folder of the pane or one that is opened in it again, and keeps what the person did.
 void Pane::refresh(const QByteArray &changed) {
+    if (m_columns->folders().contains(changed)) {
+        m_columns->readAgain(changed);
+        return;
+    }
     // One reading at a time for a folder, or an older answer could come last and stay.
     if (m_reading || m_refreshing.contains(changed)) {
         m_refreshAgain.insert(changed);
@@ -339,6 +358,7 @@ void Pane::watchFolders() {
         for (const uint32_t id : listing->openedFolders())
             folders.insert(joined(folder(), listing->path(id)));
     }
+    folders.unite(m_columns->folders());
     m_watcher.watch(folders);
 }
 
@@ -508,6 +528,7 @@ void Pane::presentFound(const std::shared_ptr<Listing> &listing) {
                                          : QRegularExpression::CaseInsensitiveOption);
         }
         m_shown = search;
+        applyView();
         m_reading = false;
         m_list->setRows(
             query.contents.isEmpty() ? FileList::Rows::Found : FileList::Rows::FoundLines, wanted);
@@ -566,23 +587,31 @@ void Pane::enterTab(int index) {
 }
 
 void Pane::applyTab() {
-    m_list->setView(tab().view);
+    applyView();
     m_list->sortBy(tab().sort, tab().order);
+}
+
+/// What a search has found comes from many folders, so it cannot stand in columns.
+void Pane::applyView() {
+    const bool columns = tab().view == FileList::View::Columns;
+    m_list->setView(columns && m_shown ? FileList::View::List : tab().view);
+    m_columns->setOn(columns && !m_shown);
+    place();
 }
 
 void Pane::setView(FileList::View view) {
     if (view == tab().view)
         return;
     tab().view = view;
-    if (view == FileList::View::Grid && m_list->listing() && !showsFound()) {
-        // Tiles have no place for what is in an opened folder.
+    if (view != FileList::View::List && m_list->listing() && !showsFound()) {
+        // Only the list has a place for what is in an opened folder.
         QByteArray cursor = m_list->cursorPath();
         cursor = cursor.first(qMax<qsizetype>(0, (cursor + '/').indexOf('/')));
         for (const uint32_t id : m_list->listing()->openedFolders())
             m_list->listing()->closeFolder(id);
         m_list->contentsChanged(cursor);
     }
-    m_list->setView(view);
+    applyView();
     emit stateChanged();
 }
 
@@ -681,7 +710,7 @@ QJsonObject Pane::state(bool allTabs) const {
                  (tab.searching ? tab.searchedFrom : tab.folder).toPercentEncoding("/ "))},
             {u"sort"_s, static_cast<int>(sort)},
             {u"descending"_s, order == Qt::DescendingOrder},
-            {u"grid"_s, tab.view == FileList::View::Grid},
+            {u"view"_s, static_cast<int>(tab.view)},
         });
     }
     const ColumnSetup &columns = m_list->columns();
@@ -709,8 +738,7 @@ void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
         tab.folder = QByteArray::fromPercentEncoding(from.value("folder"_L1).toString().toLatin1());
         tab.sort = static_cast<Column>(qBound(0, from.value("sort"_L1).toInt(), columnCount - 1));
         tab.order = from.value("descending"_L1).toBool() ? Qt::DescendingOrder : Qt::AscendingOrder;
-        if (from.value("grid"_L1).toBool())
-            tab.view = FileList::View::Grid;
+        tab.view = static_cast<FileList::View>(qBound(0, from.value("view"_L1).toInt(), 2));
         if (tab.folder.startsWith('/'))
             m_tabs.append(tab);
     }
@@ -750,9 +778,14 @@ void Pane::setDestination(bool destination) {
     update();
 }
 
+void Pane::looksChanged() {
+    m_columns->updateLooks();
+}
+
 void Pane::setTint(const QColor &tint) {
     m_tint = tint;
     m_list->setTint(tint);
+    looksChanged();
     m_path->setGround(tint.isValid() ? ground() : QColor());
     update();
 }
@@ -839,7 +872,7 @@ void Pane::place() {
         m_searchBar->setGeometry(margin, listTop + px(8), wide, tall);
         listTop += tall + px(10);
     }
-    m_list->setGeometry(2, listTop, width() - 4, height() - listTop - px(8));
+    m_columns->place({2, listTop, width() - 4, height() - listTop - px(8)});
 }
 
 void Pane::resizeEvent(QResizeEvent *) {
@@ -902,6 +935,8 @@ void Pane::paintEvent(QPaintEvent *) {
     painter.drawText(rest, Qt::AlignVCenter | Qt::AlignLeft,
                      painter.fontMetrics().elidedText(m_countRest, Qt::ElideRight, rest.width()));
 
+    for (const int border : m_columns->borders())
+        painter.fillRect(border, m_list->y(), 1, m_list->height(), colors.tint(0.09));
     if (m_strip->isHidden())
         drawIcon(painter, plusRect(), Icon::Plus, pxf(16), withAlpha(ink, 0.7));
     painter.fillRect(QRectF(1.5, top - pxf(2), width() - 3, pxf(2)),

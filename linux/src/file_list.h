@@ -58,7 +58,9 @@ class FileList : public QAbstractScrollArea {
 public:
     /// What the rows are: a folder, what a search has found by name, or by contents, with the line.
     enum class Rows { Folder, Found, FoundLines };
-    enum class View { List, Grid };
+    /// In the columns this is one of several lists side by side, with nothing but names; see
+    /// Columns.
+    enum class View { List, Grid, Columns };
 
     explicit FileList(QWidget *parent = nullptr);
 
@@ -77,6 +79,7 @@ public:
     void setMessage(const QString &text);
 
     Listing *listing() const { return m_listing.get(); }
+    const std::shared_ptr<Listing> &sharedListing() const { return m_listing; }
     const QByteArray &folder() const { return m_folder; }
 
     /// The entry under the cursor; nothing on "..".
@@ -88,6 +91,10 @@ public:
     bool moveCursor(int by);
     /// The path of the entry beside the cursor; empty at the ends.
     QByteArray pathBeside(int by) const;
+    /// Scrolls until the cursor can be seen.
+    void showCursor() { ensureVisible(lineOf(m_cursor)); }
+    /// The path of the entry at this point of the viewport, inside of the folder.
+    QByteArray pathAt(const QPoint &position) const;
     /// Where the icon under the cursor is in the viewport; not valid if it cannot be seen.
     QRect cursorIconRect() const;
 
@@ -104,6 +111,7 @@ public:
     void setColumns(const ColumnSetup &columns);
     const ColumnSetup &columns() const { return m_columns; }
     void setStriped(bool striped);
+    bool isStriped() const { return m_striped; }
     void setView(View view);
     View view() const { return m_view; }
     /// The side of the pictures of the grid. The first tile on the screen stays there.
@@ -111,8 +119,10 @@ public:
     int tileSide() const { return m_tile; }
     /// Whether the list shows small pictures in place of the icons. The grid always does.
     void setPictures(bool pictures);
+    bool arePicturesShown() const { return m_pictures; }
     /// See Pane::setTint.
     void setTint(const QColor &tint);
+    const QColor &tint() const { return m_tint; }
     /// The colour behind the names.
     QColor ground() const;
 
@@ -210,7 +220,9 @@ private:
         int width;
     };
 
-    bool hasParentLine() const { return m_rows == Rows::Folder && m_folder.size() > 1; }
+    bool hasParentLine() const {
+        return m_rows == Rows::Folder && m_folder.size() > 1 && !isColumns();
+    }
     void addHit(Texts &texts, const NcRow &row, int width) const;
     int rowHeight() const;
     int listTop() const;
@@ -228,6 +240,7 @@ private:
     void drawExpected(QPainter &painter, int index, const QRect &rect, const QList<Place> &places);
 
     bool isGrid() const { return m_view == View::Grid; }
+    bool isColumns() const { return m_view == View::Columns; }
     /// How many lines stand side by side.
     int across() const;
     int rowsFor(int lines) const { return (lines + across() - 1) / across(); }

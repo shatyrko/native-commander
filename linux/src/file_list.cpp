@@ -85,7 +85,7 @@ FileList::FileList(QWidget *parent) : QAbstractScrollArea(parent), m_header(new 
     m_dropOpen.setInterval(700);
     connect(&m_dropOpen, &QTimer::timeout, this, [this] {
         const auto row = rowAtLine(m_dropLine);
-        if (row && isFolderLike(*row) && !row->opened && !isGrid())
+        if (row && isFolderLike(*row) && !row->opened && m_view == View::List)
             emit folderOpenWanted(row->id);
     });
     m_dropScroll.setInterval(16);
@@ -107,7 +107,8 @@ void FileList::updateFonts() {
     m_font = uiFont(14);
     m_folderFont = uiFont(14, Weight::Medium);
     m_smallFont = uiFont(13);
-    setViewportMargins(0, px(headerHeight), 0, 0);
+    setViewportMargins(0, isColumns() ? 0 : px(headerHeight), 0, 0);
+    m_header->setVisible(!isColumns());
     m_header->setGeometry(0, 0, width(), px(headerHeight));
     forgetTexts();
     updateScrollBar();
@@ -360,6 +361,11 @@ void FileList::setCursorPath(const QByteArray &path) {
         setCursor(id);
 }
 
+QByteArray FileList::pathAt(const QPoint &position) const {
+    const auto id = idAtLine(lineAt(position));
+    return id ? m_listing->path(*id) : QByteArray();
+}
+
 bool FileList::moveCursor(int by) {
     const int line = lineOf(m_cursor) + by;
     if (!idAtLine(line))
@@ -505,7 +511,8 @@ std::optional<uint32_t> FileList::idAtLine(int line) const {
 }
 
 int FileList::nameLeft(int depth) const {
-    return px(plateMargin + 52 + depth * indentWidth);
+    // The arrow stands at the other end in the columns.
+    return px(plateMargin + (isColumns() ? 38 : 52) + depth * indentWidth);
 }
 
 QRect FileList::iconRect(int line, int depth) const {
@@ -514,12 +521,15 @@ QRect FileList::iconRect(int line, int depth) const {
         return {tile.left() + px(4), tile.top() + px(4), px(26), px(26)};
     }
     const QRect rect = lineRect(line);
-    return {px(plateMargin + 18 + depth * indentWidth), rect.top(), px(28), rect.height()};
+    const int before = isColumns() ? 4 : 18;
+    return {px(plateMargin + before + depth * indentWidth), rect.top(), px(28), rect.height()};
 }
 
 QList<FileList::Place> FileList::places() const {
     const int right = viewport()->width() - px(plateMargin + 12);
     const int left = nameLeft(0);
+    if (isColumns())
+        return {{Column::Name, left, right - px(12) - left}};
     std::array<bool, columnCount> shown = m_columns.shown;
     const auto needed = [&] {
         int sum = 0;
@@ -794,12 +804,13 @@ void FileList::drawLine(QPainter &painter, int line, const QList<Place> &places)
     if (pale)
         painter.setOpacity(strong ? 0.82 : 0.58);
 
-    if (folder)
-        drawIcon(painter,
-                 QRectF(px(plateMargin + 3 + row->depth * indentWidth), rect.top(), px(16),
-                        rect.height()),
+    if (folder) {
+        const int left = isColumns() ? rect.right() - px(plateMargin + 20)
+                                     : px(plateMargin + 3 + row->depth * indentWidth);
+        drawIcon(painter, QRectF(left, rect.top(), px(16), rect.height()),
                  row->opened ? Icon::ChevronDown : Icon::ChevronRight, pxf(12),
                  strong ? colors.onAccent : colors.tint(hovered ? 0.7 : 0.3));
+    }
 
     const QRect iconPlace = iconRect(line, row->depth);
     if (marked)
@@ -948,7 +959,10 @@ void FileList::keyPressEvent(QKeyEvent *event) {
         setCursorLine(lineCount() - 1, shift);
         return;
     case Qt::Key_Right:
-        if (row && isFolderLike(*row)) {
+        if (isColumns()) {
+            if (row && isFolderLike(*row))
+                emit activated(row->id);
+        } else if (row && isFolderLike(*row)) {
             if (!row->opened)
                 emit folderOpenWanted(row->id);
             else if (const auto next = rowAtLine(line + 1); next && next->depth > row->depth)
@@ -956,7 +970,9 @@ void FileList::keyPressEvent(QKeyEvent *event) {
         }
         return;
     case Qt::Key_Left:
-        if (row && row->opened) {
+        if (isColumns()) {
+            emit parentWanted();
+        } else if (row && row->opened) {
             const QByteArray path = cursorPath();
             m_listing->closeFolder(row->id);
             contentsChanged(path);
@@ -1059,7 +1075,7 @@ void FileList::mousePressEvent(QMouseEvent *event) {
 
     const auto row = rowAtLine(line);
     const QRect icon = row ? iconRect(line, row->depth) : QRect();
-    if (row && !isGrid() && isFolderLike(*row) && position.x() < icon.left()) {
+    if (row && m_view == View::List && isFolderLike(*row) && position.x() < icon.left()) {
         setCursorLine(line);
         QKeyEvent key(QEvent::KeyPress, row->opened ? Qt::Key_Left : Qt::Key_Right, Qt::NoModifier);
         if (row->opened)

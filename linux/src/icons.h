@@ -21,6 +21,7 @@ enum class Icon {
     CheckCircle,
     Clock,
     Code,
+    Columns,
     Command,
     Copy,
     Cut,

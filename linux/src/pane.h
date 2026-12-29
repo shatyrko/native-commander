@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class Columns;
 class PathBar;
 class SearchBar;
 class TabStrip;
@@ -20,6 +21,9 @@ public:
     explicit Pane(QWidget *parent = nullptr);
 
     FileList *list() const { return m_list; }
+    Columns *columns() const { return m_columns; }
+    /// After the settings of the list were changed.
+    void looksChanged();
     const QByteArray &folder() const { return tab().folder; }
     bool isReading() const { return m_reading; }
     double readMilliseconds() const { return m_readMilliseconds; }
@@ -140,6 +144,7 @@ private:
     void enterTab(int index);
     /// Gives the list the order and the view of the current tab.
     void applyTab();
+    void applyView();
     void load(const QByteArray &folder, const QByteArray &cursor, int scroll = -1);
     void present(const QByteArray &folder, const Listing::Opened &result);
     void refresh(const QByteArray &folder);
@@ -163,6 +168,7 @@ private:
     PathBar *m_path;
     SearchBar *m_searchBar;
     FileList *m_list;
+    Columns *m_columns;
     FolderWatcher m_watcher;
     QSet<QByteArray> m_changedWhileHeld;
     QSet<QByteArray> m_refreshing;

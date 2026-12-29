@@ -32,6 +32,8 @@ void FileList::setView(View view) {
     m_banding = false;
     forgetTexts();
     updateFonts();
+    if (!m_cursor && !hasParentLine())
+        m_cursor = idAtLine(0);
     ensureVisible(lineOf(m_cursor));
     m_acrossBefore = across();
 }

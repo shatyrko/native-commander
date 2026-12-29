@@ -184,6 +184,8 @@ const char *drawing(Icon icon) {
         return "R3 4 18 16 2O8.5 9.5 1.7M4 18L10 12.7L13.5 16L16.5 13.2L20.5 17";
     case Icon::Info:
         return "O12 12 9M12 11V16.5M12 7.8V7.7";
+    case Icon::Columns:
+        return "R3 4 18 16 2.5M9 4V20M15 4V20";
     case Icon::Grid:
         return "R3.5 3.5 7 7 1.5R13.5 3.5 7 7 1.5R3.5 13.5 7 7 1.5R13.5 13.5 7 7 1.5";
     case Icon::Layout:
