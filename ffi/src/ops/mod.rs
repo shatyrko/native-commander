@@ -9,11 +9,14 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-use nc_core::ops::{Config, Engine, JobId, PlanId, Request, TransferKind};
+use nc_core::ops::{
+    Config, Engine, JobId, PackRequest, PlanId, Request, TransferKind, proposed_name,
+};
 
 use crate::bytes;
 use crate::error::NcError;
 use crate::guard::guarded;
+use crate::marks::NcBytes;
 pub use types::{
     NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcNote, NcPlan, NcProblem, NcText,
     NcVolume,
@@ -132,7 +135,8 @@ pub unsafe extern "C" fn nc_plan_new(
             kind: match kind {
                 0 => TransferKind::Copy,
                 1 => TransferKind::Move,
-                _ => return Err("neither a copy nor a move".into()),
+                2 => TransferKind::Unpack,
+                _ => return Err("neither a copy nor a move nor unpacking".into()),
             },
             sources: sources.iter().map(PathBuf::from).collect(),
             destination: destination.to_owned(),
@@ -289,6 +293,16 @@ pub unsafe extern "C" fn nc_plan_compare_contents(
     }
 }
 
+/// Compares again.
+///
+/// # Safety
+/// `engine` is null or a living engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_plan_look_again(engine: *mut NcEngine, plan: u64) {
+    // SAFETY: the same promise.
+    unsafe { ask(engine, (), |engine| engine.look_again(PlanId(plan))) }
+}
+
 /// Forgets a plan.
 ///
 /// # Safety
@@ -383,6 +397,72 @@ pub unsafe extern "C" fn nc_engine_rename(
     };
     // SAFETY: the same promises.
     unsafe { command(engine, 0, error, begin) }
+}
+
+/// Makes an archive.
+///
+/// # Safety
+/// `engine` is null or a living engine. The texts are null or point to that many readable bytes. `error`
+/// is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_engine_pack(
+    engine: *mut NcEngine,
+    sources: *const u8,
+    sources_length: usize,
+    folder: *const u8,
+    folder_length: usize,
+    name: *const u8,
+    name_length: usize,
+    password: *const u8,
+    password_length: usize,
+    format: u32,
+    level: u32,
+    replace: bool,
+    error: *mut NcError,
+) -> u64 {
+    // SAFETY: the caller promises that the bytes are readable.
+    let (sources, folder, name, password) = unsafe {
+        (
+            paths(sources, sources_length),
+            path(folder, folder_length),
+            self::name(name, name_length),
+            bytes(password, password_length),
+        )
+    };
+    let begin = |engine: &Engine| {
+        let request = PackRequest {
+            sources: sources.iter().map(PathBuf::from).collect(),
+            folder: folder.to_owned(),
+            name: name.to_owned(),
+            format: types::pack_format(format).ok_or("there is no such kind of archive")?,
+            level: types::pack_level(level).ok_or("there is no such level")?,
+            password: match password {
+                [] => None,
+                text => Some(String::from_utf8(text.to_vec())?),
+            },
+            replace,
+        };
+        Ok(engine.pack(request)?.0)
+    };
+    // SAFETY: the same promises.
+    unsafe { command(engine, 0, error, begin) }
+}
+
+/// A name for a new archive, without its ending.
+///
+/// # Safety
+/// `sources` is null or points to `sources_length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_pack_proposed_name(
+    sources: *const u8,
+    sources_length: usize,
+) -> NcBytes {
+    // SAFETY: the same promise.
+    let sources = unsafe { paths(sources, sources_length) };
+    guarded(NcBytes::empty(), || {
+        let sources: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+        NcBytes::new(proposed_name(&sources).into_encoded_bytes())
+    })
 }
 
 /// Makes a folder with all folders on the way.

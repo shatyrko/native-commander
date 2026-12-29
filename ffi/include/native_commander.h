@@ -74,7 +74,11 @@ typedef enum NcErrorCode {
     NC_ERROR_NOT_A_FOLDER = 3,
     NC_ERROR_INVALID_ARGUMENT = 4,
     NC_ERROR_INTERNAL = 5, /* a panic inside the library */
-    NC_ERROR_OTHER = 6     /* see os_code and message */
+    NC_ERROR_OTHER = 6,    /* see os_code and message */
+    NC_ERROR_LOCKED = 7,   /* an archive that needs a password */
+    NC_ERROR_WRONG_PASSWORD = 8,
+    NC_ERROR_TOO_LARGE = 9,
+    NC_ERROR_STOPPED = 10  /* the caller has ended it */
 } NcErrorCode;
 
 typedef struct NcError {
@@ -361,6 +365,54 @@ NcBytes nc_visits_search(const NcVisits *visits, const uint8_t *text, size_t tex
 
 /* Writes the file. The old one stays until the new one is complete. */
 bool nc_visits_save(const NcVisits *visits);
+
+/* ---- Archives ---- */
+
+/*
+ * An archive is shown like a folder: nc_listing_open and the operations take paths that lead into one, for
+ * example "/home/me/photos.zip/2026/sea.jpg". Nothing can be changed in there. The first look at an archive
+ * can take long; the listing is then opened on another thread than the one of the window.
+ */
+
+/* Whether a file with this name should be opened like a folder. A program or a document may be an archive
+ * too, but there it is not what a person expects. Does not look at the disk. */
+bool nc_archive_is_name(const uint8_t *name, size_t name_length);
+
+/* The path of the archive that this path leads to or into. Nothing for an ordinary folder. For a file that is
+ * no archive, the answer is the file. */
+NcBytes nc_archive_of(const uint8_t *path, size_t path_length);
+
+/* How many bytes of an archive are read for a listing that is still being opened, and how many there are.
+ * false if nobody reads it just now. path may also lead into the archive, here and in the next one. */
+bool nc_archive_progress(const uint8_t *path, size_t path_length, uint64_t *done, uint64_t *all);
+
+/* Nobody wants to see the archive any more: nc_listing_open ends with NC_ERROR_STOPPED. */
+void nc_archive_stop_listing(const uint8_t *path, size_t path_length);
+
+/* Whether something in the archive, or in the folder or the file in it, needs a password that nobody has given
+ * yet. May wait for the disk, like the two below. */
+bool nc_archive_needs_password(const uint8_t *path, size_t path_length, NcError *error);
+
+/* Tries a password. The right one is remembered for this archive until the program ends, and never written to
+ * the disk. false with NC_ERROR_WRONG_PASSWORD, or with NC_ERROR_OTHER if this kind of archive cannot be
+ * unlocked at all. */
+bool nc_archive_unlock(const uint8_t *path, size_t path_length,
+                       const uint8_t *password, size_t password_length, NcError *error);
+
+/* Asked again and again during a long call, on its thread; false ends the call. */
+typedef bool (*NcGoOn)(void *context);
+
+/*
+ * Copies one file out of an archive into a folder for temporary files, to show it or to open it with a
+ * program. Returns the path of the copy, which keeps its name and cannot be written to. Asking again gives
+ * the same copy. The folder is made if it is missing; the caller removes it at the end.
+ *
+ *   largest  files with more bytes are refused with NC_ERROR_TOO_LARGE
+ *   go_on    may be NULL
+ */
+NcBytes nc_archive_take_out(const uint8_t *path, size_t path_length,
+                            const uint8_t *folder, size_t folder_length,
+                            uint64_t largest, NcGoOn go_on, void *context, NcError *error);
 
 /*
  * The library is built from ffi/src/lib.rs, which checks the same numbers. A change on one side only

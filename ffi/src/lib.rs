@@ -1,6 +1,7 @@
 //! The C interface of the core. `include/native_commander.h` describes it for the callers and is
 //! the contract; this file only keeps it. The file operations have a header and a module of their own.
 
+mod archive;
 mod error;
 mod guard;
 mod marks;
@@ -18,6 +19,7 @@ use std::slice;
 
 use nc_core::{Direction, ReadOptions, SortKey, Tree};
 
+pub use archive::*;
 pub use error::{NcError, NcErrorCode};
 use guard::guarded;
 pub use marks::*;

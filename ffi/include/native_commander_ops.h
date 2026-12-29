@@ -1,5 +1,5 @@
 /*
- * The C interface to everything that changes files: copy, move, trash, delete, rename, create, undo.
+ * The C interface to everything that changes files: copy, move, trash, delete, rename, create, pack, undo.
  *
  * A program has one NcEngine. It gives commands, which return at once, and looks at what is going on
  * through views. A view is a picture of one moment: it never changes, and the caller frees it.
@@ -55,7 +55,9 @@ typedef struct NcText {
 /* What a plan does. */
 typedef enum NcTransferKind {
     NC_TRANSFER_COPY = 0,
-    NC_TRANSFER_MOVE = 1
+    NC_TRANSFER_MOVE = 1,
+    NC_TRANSFER_UNPACK = 2 /* the sources are archives, and what is in them is copied. An archive with several
+                              things gets a folder with its name */
 } NcTransferKind;
 
 /* NcPlan.state */
@@ -106,8 +108,12 @@ typedef enum NcProblemKind {
     NC_PROBLEM_TOO_LARGE = 5,         /* larger than the file system allows; left out */
     NC_PROBLEM_NOT_A_FILE = 6,        /* a named pipe, a socket, a device; left out */
     NC_PROBLEM_MISSING = 7,
-    NC_PROBLEM_NO_TRASH = 8           /* what is replaced there would be deleted for good, see
+    NC_PROBLEM_NO_TRASH = 8,          /* what is replaced there would be deleted for good, see
                                          nc_plan_allow_replacing_for_good */
+    NC_PROBLEM_LEADS_OUT = 9,         /* a link or a path in an archive that leads out of it; left out */
+    NC_PROBLEM_LOCKED = 10,           /* an archive that needs a password: nc_archive_unlock, then
+                                         nc_plan_look_again. Without it, only what is not locked comes out */
+    NC_PROBLEM_NOT_AN_ARCHIVE = 11    /* or a damaged one; left out */
 } NcProblemKind;
 
 /* NcJob.kind and NcLabel.kind */
@@ -120,7 +126,9 @@ typedef enum NcJobKind {
     NC_JOB_MAKE_FOLDER = 5,
     NC_JOB_MAKE_FILE = 6,
     NC_JOB_UNDO = 7,
-    NC_JOB_REDO = 8
+    NC_JOB_REDO = 8,
+    NC_JOB_UNPACK = 9,
+    NC_JOB_PACK = 10
 } NcJobKind;
 
 /* NcJob.state */
@@ -144,7 +152,8 @@ typedef enum NcFailureKind {
     NC_FAILURE_CHANGED = 2,      /* somebody else has changed or replaced it in the meantime */
     NC_FAILURE_TAKEN = 3,        /* the name is taken */
     NC_FAILURE_NOT_POSSIBLE = 4,
-    NC_FAILURE_MISSING = 5       /* it is not there any more */
+    NC_FAILURE_MISSING = 5,      /* it is not there any more */
+    NC_FAILURE_LOCKED = 6        /* it needs a password */
 } NcFailureKind;
 
 /* Something that is not quite as it should be, although the file is fine: NcNote.kind */
@@ -348,6 +357,9 @@ void nc_plan_allow_replacing_for_good(NcEngine *engine, uint64_t plan, bool allo
 /* Reads both files of a conflict. The result comes in NcConflict.contents of a later view. */
 bool nc_plan_compare_contents(NcEngine *engine, uint64_t plan, uint64_t version, size_t conflict);
 
+/* Compares again, after something else has changed: an archive got its password. The answers are forgotten. */
+void nc_plan_look_again(NcEngine *engine, uint64_t plan);
+
 /* Forgets a plan. */
 void nc_plan_discard(NcEngine *engine, uint64_t plan);
 
@@ -395,6 +407,42 @@ uint64_t nc_engine_make_folder(NcEngine *engine, const uint8_t *parent, size_t p
                                const uint8_t *inside, size_t inside_length, NcError *error);
 uint64_t nc_engine_make_file(NcEngine *engine, const uint8_t *parent, size_t parent_length,
                              const uint8_t *name, size_t name_length, NcError *error);
+
+/* The kinds of archives that can be made. */
+typedef enum NcPackFormat {
+    NC_PACK_ZIP = 0,
+    NC_PACK_7Z = 1,
+    NC_PACK_TAR_GZ = 2,
+    NC_PACK_TAR_XZ = 3,
+    NC_PACK_TAR_ZST = 4,
+    NC_PACK_TAR = 5
+} NcPackFormat;
+
+typedef enum NcPackLevel {
+    NC_PACK_FAST = 0,
+    NC_PACK_NORMAL = 1,
+    NC_PACK_BEST = 2
+} NcPackLevel;
+
+/*
+ * Makes an archive. It appears with its name only when it is complete.
+ *
+ *   sources   a list of full paths
+ *   folder    the full path of an existing folder for the archive
+ *   name      with its ending
+ *   password  UTF-8; NULL or empty for none. Only for NC_PACK_ZIP
+ *   format    NcPackFormat
+ *   level     NcPackLevel
+ *   replace   what has the name now goes to the trash; otherwise the archive gets a free name
+ */
+uint64_t nc_engine_pack(NcEngine *engine, const uint8_t *sources, size_t sources_length,
+                        const uint8_t *folder, size_t folder_length,
+                        const uint8_t *name, size_t name_length,
+                        const uint8_t *password, size_t password_length,
+                        uint32_t format, uint32_t level, bool replace, NcError *error);
+
+/* A name for a new archive of these things, without its ending. */
+NcBytes nc_pack_proposed_name(const uint8_t *sources, size_t sources_length);
 
 /* Return the number of the job, or 0 if there is nothing to undo or to repeat. */
 uint64_t nc_engine_undo(NcEngine *engine);

@@ -240,6 +240,40 @@ fn a_changed_archive_is_read_again() {
 }
 
 #[test]
+fn reading_a_large_archive_can_be_watched_and_stopped() {
+    let world = World::new();
+    // Small as a file, and long to read.
+    fs::write(world.path("a/zeros"), vec![0; 400 << 20]).unwrap();
+    let archive = pack(
+        &world,
+        &[world.path("a/zeros")],
+        "x.tar.gz",
+        PackFormat::TarGz,
+    );
+    assert_eq!(archive::progress(&archive), None);
+    let inside = archive.join("somewhere/in/it");
+    let reading = std::thread::spawn({
+        let archive = archive.clone();
+        move || Listing::open(&archive, ReadOptions::default()).map(|listing| listing.len())
+    });
+    let all = fs::metadata(&archive).unwrap().len();
+    let started = std::time::Instant::now();
+    while !reading.is_finished() {
+        if let Some((done, of)) = archive::progress(&inside) {
+            assert!(done <= of && of == all);
+            archive::stop_listing(&inside);
+        }
+        assert!(started.elapsed().as_secs() < 30);
+        std::thread::yield_now();
+    }
+    let error = reading.join().unwrap().unwrap_err();
+    assert!(error.to_string().contains("stopped"), "{error}");
+    assert_eq!(archive::progress(&archive), None);
+    // Another time, somebody wants to see it.
+    assert_eq!(list(&archive).len(), 1);
+}
+
+#[test]
 fn what_is_no_archive_says_so() {
     let world = World::new();
     let text = world.write(

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use nc_core::ops::{
     Amount, Answer, Conflict, Contents, Expected, Failure, FailureKind, JobKind, JobSnapshot,
-    JobState, Label, Note, NoteKind, PlanSnapshot, PlanState, Problem, ProblemKind, Relation,
-    TransferKind, Volume,
+    JobState, Label, Note, NoteKind, PackFormat, PackLevel, PlanSnapshot, PlanState, Problem,
+    ProblemKind, Relation, TransferKind, Volume,
 };
 
 /// Bytes that belong to a view.
@@ -220,6 +220,7 @@ const _: () = {
 // The numbers of the enums in the header.
 const _: () = {
     assert!(TransferKind::Copy as u8 == 0 && TransferKind::Move as u8 == 1);
+    assert!(TransferKind::Unpack as u8 == 2);
     assert!(Relation::Identical as u8 == 0 && Relation::SourceNewer as u8 == 1);
     assert!(Relation::SourceOlder as u8 == 2 && Relation::DifferentSameTime as u8 == 3);
     assert!(Relation::FolderOverFile as u8 == 4 && Relation::FileOverFolder as u8 == 5);
@@ -234,15 +235,23 @@ const _: () = {
     assert!(ProblemKind::NameNotPossible as u8 == 2 && ProblemKind::SameName as u8 == 3);
     assert!(ProblemKind::Unreadable as u8 == 4 && ProblemKind::TooLarge as u8 == 5);
     assert!(ProblemKind::NotAFile as u8 == 6 && ProblemKind::Missing as u8 == 7);
-    assert!(ProblemKind::NoTrash as u8 == 8);
+    assert!(ProblemKind::NoTrash as u8 == 8 && ProblemKind::LeadsOut as u8 == 9);
+    assert!(ProblemKind::Locked as u8 == 10 && ProblemKind::NotAnArchive as u8 == 11);
     assert!(JobKind::Copy as u8 == 0 && JobKind::Move as u8 == 1);
     assert!(JobKind::Trash as u8 == 2 && JobKind::Delete as u8 == 3);
     assert!(JobKind::Rename as u8 == 4 && JobKind::MakeFolder as u8 == 5);
     assert!(JobKind::MakeFile as u8 == 6 && JobKind::Undo as u8 == 7);
-    assert!(JobKind::Redo as u8 == 8);
+    assert!(JobKind::Redo as u8 == 8 && JobKind::Unpack as u8 == 9);
+    assert!(JobKind::Pack as u8 == 10);
     assert!(FailureKind::System as u8 == 0 && FailureKind::NoTrash as u8 == 1);
     assert!(FailureKind::Changed as u8 == 2 && FailureKind::Taken as u8 == 3);
     assert!(FailureKind::NotPossible as u8 == 4 && FailureKind::Missing as u8 == 5);
+    assert!(FailureKind::Locked as u8 == 6);
+    assert!(PackFormat::Zip as u8 == 0 && PackFormat::SevenZip as u8 == 1);
+    assert!(PackFormat::TarGz as u8 == 2 && PackFormat::TarXz as u8 == 3);
+    assert!(PackFormat::TarZst as u8 == 4 && PackFormat::Tar as u8 == 5);
+    assert!(PackLevel::Fast as u8 == 0 && PackLevel::Normal as u8 == 1);
+    assert!(PackLevel::Best as u8 == 2);
     assert!(NoteKind::Details as u8 == 0 && NoteKind::ChangedMeanwhile as u8 == 1);
     assert!(NoteKind::NoJournal as u8 == 2 && NoteKind::NotConfirmed as u8 == 3);
 };
@@ -268,6 +277,27 @@ pub(super) fn answer(number: u32) -> Option<Answer> {
         3 => Answer::KeepBoth,
         4 => Answer::Merge,
         5 => Answer::ReplaceWhole,
+        _ => return None,
+    })
+}
+
+pub(super) fn pack_format(number: u32) -> Option<PackFormat> {
+    Some(match number {
+        0 => PackFormat::Zip,
+        1 => PackFormat::SevenZip,
+        2 => PackFormat::TarGz,
+        3 => PackFormat::TarXz,
+        4 => PackFormat::TarZst,
+        5 => PackFormat::Tar,
+        _ => return None,
+    })
+}
+
+pub(super) fn pack_level(number: u32) -> Option<PackLevel> {
+    Some(match number {
+        0 => PackLevel::Fast,
+        1 => PackLevel::Normal,
+        2 => PackLevel::Best,
         _ => return None,
     })
 }

@@ -17,6 +17,8 @@ use std::hash::{Hash, Hasher};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 use std::{fmt, thread};
@@ -185,6 +187,10 @@ struct Known {
     path: PathBuf,
     stamps: Vec<Stamp>,
     index: Mutex<Option<Result<Arc<Index>, Trouble>>>,
+    /// While it is being read: how many bytes are done. A folder on the screen that nobody wants any more can
+    /// stop it.
+    done: AtomicU64,
+    is_unwanted: AtomicBool,
 }
 
 /// The most recently used one is last.
@@ -222,6 +228,8 @@ fn known(path: &Path) -> io::Result<Arc<Known>> {
                 path: path.to_owned(),
                 stamps,
                 index: Mutex::new(None),
+                done: AtomicU64::new(0),
+                is_unwanted: AtomicBool::new(false),
             })
         }
     };
@@ -249,7 +257,11 @@ pub(crate) fn index(path: &Path, go_on: &mut GoOn<'_>) -> Result<Arc<Index>, Tro
     if let Some(index) = &*index {
         return index.clone();
     }
-    let read = Index::read(path, go_on).map(Arc::new);
+    let count = &mut |bytes| {
+        known.done.store(bytes, Relaxed);
+        go_on(bytes)
+    };
+    let read = Index::read(path, count).map(Arc::new);
     if !matches!(read, Err(Trouble::Stopped)) {
         *index = Some(read.clone());
     }
@@ -260,7 +272,9 @@ pub(crate) fn index(path: &Path, go_on: &mut GoOn<'_>) -> Result<Arc<Index>, Tro
 /// an archive.
 pub(crate) fn list(path: &Path) -> Option<io::Result<Vec<Entry>>> {
     let (archive, inside) = split(path)?;
-    let listed = index(&archive, &mut |_| true).and_then(|index| {
+    let listed = known(&archive).map_err(Trouble::from).and_then(|known| {
+        known.is_unwanted.store(false, Relaxed);
+        let index = index(&archive, &mut |_| !known.is_unwanted.load(Relaxed))?;
         let folder = index.folder(&inside).ok_or(Trouble::Missing)?;
         Ok(index.list(folder))
     });
@@ -270,6 +284,29 @@ pub(crate) fn list(path: &Path) -> Option<io::Result<Vec<Entry>>> {
         return None;
     }
     Some(listed.map_err(io::Error::from))
+}
+
+/// How far the reading of an archive for a listing has come, in bytes: done, and all. `None` if nobody reads it
+/// just now.
+pub fn progress(path: &Path) -> Option<(u64, u64)> {
+    let known = being_read(path)?;
+    let all = known.stamps.iter().map(|stamp| stamp.size).sum();
+    Some((known.done.load(Relaxed).min(all), all))
+}
+
+/// Nobody wants to see this archive any more: a listing that waits for it ends with an error. What else reads
+/// it, for example a copy, goes on.
+pub fn stop_listing(path: &Path) {
+    if let Some(known) = being_read(path) {
+        known.is_unwanted.store(true, Relaxed);
+    }
+}
+
+fn being_read(path: &Path) -> Option<Arc<Known>> {
+    let all = lock(&KNOWN);
+    let known = all.iter().find(|known| path.starts_with(&known.path))?;
+    let is_read = matches!(known.index.try_lock(), Err(TryLockError::WouldBlock));
+    is_read.then(|| known.clone())
 }
 
 // ---- Passwords ---------------------------------------------------------------------------------

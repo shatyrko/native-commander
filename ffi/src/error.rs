@@ -2,6 +2,8 @@ use std::ffi::c_char;
 use std::io;
 use std::mem::{offset_of, size_of};
 
+use nc_core::archive::Trouble;
+
 /// Why a folder could not be opened. The numbers are part of the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -20,6 +22,14 @@ pub enum NcErrorCode {
     Internal = 5,
     /// Any other error of the system.
     Other = 6,
+    /// An archive needs a password.
+    Locked = 7,
+    /// This is not the password.
+    WrongPassword = 8,
+    /// The file is larger than the caller wants.
+    TooLarge = 9,
+    /// The caller has ended it.
+    Stopped = 10,
 }
 
 const MESSAGE_SIZE: usize = 248;
@@ -72,8 +82,29 @@ impl NcError {
     }
 }
 
+impl From<&Trouble> for NcError {
+    fn from(trouble: &Trouble) -> Self {
+        let code = match trouble {
+            Trouble::Locked => NcErrorCode::Locked,
+            Trouble::WrongPassword => NcErrorCode::WrongPassword,
+            Trouble::TooLarge => NcErrorCode::TooLarge,
+            Trouble::Stopped => NcErrorCode::Stopped,
+            Trouble::Missing | Trouble::System(io::ErrorKind::NotFound, _) => NcErrorCode::NotFound,
+            Trouble::System(io::ErrorKind::PermissionDenied, _) => NcErrorCode::PermissionDenied,
+            _ => NcErrorCode::Other,
+        };
+        Self::new(code, 0, &trouble.to_string())
+    }
+}
+
 impl From<&io::Error> for NcError {
     fn from(error: &io::Error) -> Self {
+        let trouble = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Trouble>());
+        if let Some(trouble) = trouble {
+            return trouble.into();
+        }
         let code = match error.kind() {
             io::ErrorKind::NotFound => NcErrorCode::NotFound,
             io::ErrorKind::PermissionDenied => NcErrorCode::PermissionDenied,
