@@ -35,7 +35,7 @@ enum Column: String, CaseIterable {
 }
 
 /// Shows a listing in a table. It holds no rows: each one is fetched from the core when the table
-/// asks for its cells, and the table asks only for the rows on the screen.
+/// asks for its view, and the table asks only for the rows on the screen.
 @MainActor
 final class FileTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let tableView = NSTableView()
@@ -44,10 +44,14 @@ final class FileTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private(set) var listing: Listing?
     private(set) var lastSortMilliseconds: Double?
     private(set) var lastFilterMilliseconds: Double?
+    let icons = FileIcons()
     /// Called after the rows have changed.
     var onChange: () -> Void = {}
+    /// Called after new icons have arrived.
+    var onIconsChange: () -> Void = {}
 
-    private let icons = FileIcons()
+    private static let rowIdentifier = NSUserInterfaceItemIdentifier("row")
+
     private let sizes = ByteCountFormatter()
     private let dates = DateFormatter()
 
@@ -82,6 +86,10 @@ final class FileTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
+        icons.onArrival = { [weak self] in
+            self?.refreshRows()
+            self?.onIconsChange()
+        }
     }
 
     func show(_ listing: Listing?, filter: String) {
@@ -125,10 +133,26 @@ final class FileTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private func keepingSelection(_ change: () -> Void) {
         let selected = tableView.selectedRowIndexes.compactMap { listing?[$0]?.id }
         change()
-        tableView.reloadData()
+        // The views of the rows stay and get new contents: making them again costs far more.
+        tableView.noteNumberOfRowsChanged()
+        refreshRows()
         let rows = IndexSet(selected.compactMap { listing?.row(ofID: $0) })
         select(rows: rows.isEmpty ? IndexSet(integer: 0) : rows)
         onChange()
+    }
+
+    /// Fills the rows that have views, which are those on the screen and a few around them.
+    private func refreshRows() {
+        tableView.enumerateAvailableRowViews { view, row in
+            if let view = view as? FileRowView { fill(view, row: row) }
+        }
+    }
+
+    private func fill(_ view: FileRowView, row: Int) {
+        guard let file = listing?[row] else { return }
+        view.show(
+            Column.allCases.map { text(of: file, in: $0) }, icon: icons.icon(for: file),
+            dimmed: file.isHidden)
     }
 
     private func select(rows: IndexSet) {
@@ -152,23 +176,25 @@ final class FileTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
     // MARK: NSTableViewDelegate
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let view =
+            tableView.makeView(withIdentifier: Self.rowIdentifier, owner: nil) as? FileRowView
+            ?? FileRowView(identifier: Self.rowIdentifier, tableView: tableView)
+        fill(view, row: row)
+        return view
+    }
+
+    /// The row draws its cells itself. Without this method the table would not ask for row views.
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int)
         -> NSView?
     {
-        guard let identifier = tableColumn?.identifier,
-            let column = Column(rawValue: identifier.rawValue),
-            let file = listing?[row]
-        else { return nil }
+        nil
+    }
 
-        let cell =
-            tableView.makeView(withIdentifier: identifier, owner: nil) as? FileCell
-            ?? FileCell(
-                identifier: identifier, hasPicture: column == .name,
-                alignment: column == .size ? .right : .left)
-        cell.show(
-            text(of: file, in: column), dimmed: file.isHidden || column != .name,
-            image: column == .name ? icons.icon(for: file) : nil)
-        return cell
+    func tableViewColumnDidResize(_ notification: Notification) {
+        tableView.enumerateAvailableRowViews { view, _ in
+            (view as? FileRowView)?.columnsChanged()
+        }
     }
 
     func tableView(

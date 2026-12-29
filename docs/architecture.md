@@ -76,6 +76,19 @@ download, but not tested with every change. So the tests also run on an Intel Ma
 Two threads may read a listing at the same time. While one changes or frees it, nobody else may use it.
 The core does not lock; the windows keep this rule.
 
+## The list on macOS
+
+- **A row is one view that draws itself** (`FileRowView`). The usual way, a view for every cell with a
+  text field and an image inside, took five times as long for each frame of fast scrolling: AppKit
+  spent the time on making, placing and removing about ten views for each row, not on drawing.
+- **Sorting and filtering keep the views of the rows** and only change what they show.
+- **There are no constraints in the window**, and AppKit does not work out the order of the Tab key by
+  itself. Both cost time for each row that scrolls into view.
+- **Icons are fetched in the background.** The first question to the icon service of macOS can block
+  for minutes on a Mac that has just started. The title bar shows the icon of the folder, so it gets
+  its folder only after that service has answered once.
+- **VoiceOver** hears a row as one text. Single cells are not announced yet.
+
 ## What to look at next
 
 - **Reading on macOS.** `getattrlistbulk` returns names, sizes and dates of many files in one call. The

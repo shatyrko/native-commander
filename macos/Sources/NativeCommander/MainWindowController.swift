@@ -9,6 +9,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
 
     private let filterItem = NSSearchToolbarItem(itemIdentifier: .init("filter"))
     private let status = NSTextField(labelWithString: "")
+    private var folder: URL?
     /// Counts the calls of `openFolder`, so that a slow answer to an older one is ignored.
     private var request = 0
 
@@ -24,8 +25,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         window.toolbarStyle = .unified
         window.toolbar = toolbar()
         window.initialFirstResponder = table.tableView
+        // Otherwise AppKit looks through all views again for each row that scrolls into view.
+        window.autorecalculatesKeyViewLoop = false
         window.center()
         table.onChange = { [weak self] in self?.updateStatus() }
+        table.onIconsChange = { [weak self] in self?.showFolderInTitle() }
     }
 
     @available(*, unavailable)
@@ -36,8 +40,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     /// Reads the folder in the background and shows it when it is there.
     func openFolder(_ path: String) {
         let url = URL(fileURLWithPath: path, isDirectory: true)
+        folder = url
         window?.title = url.lastPathComponent
-        window?.representedURL = url
+        showFolderInTitle()
         status.stringValue = "Reading …"
 
         request += 1
@@ -47,6 +52,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             if current == request {
                 present(opened)
             }
+        }
+    }
+
+    /// The title bar draws the icon of the folder, so it has to wait for the icon service too.
+    private func showFolderInTitle() {
+        if table.icons.isServiceReady, window?.representedURL != folder {
+            window?.representedURL = folder
         }
     }
 
@@ -104,26 +116,23 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         status.stringValue = parts.joined(separator: "   ·   ")
     }
 
+    /// Placed by hand: with constraints in the window, every row that appears would take part in them.
     private func content() -> NSView {
-        let content = NSView()
-        let list = table.scrollView
-        for view in [list, status] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(view)
-        }
+        let size = NSSize(width: 1000, height: 700)
+        let content = NSView(frame: NSRect(origin: .zero, size: size))
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: content.topAnchor),
-            list.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            list.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            status.topAnchor.constraint(equalTo: list.bottomAnchor, constant: 6),
-            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -6),
-        ])
+
+        let height = status.intrinsicContentSize.height
+        let bar = height + 12
+        status.frame = NSRect(x: 12, y: 6, width: size.width - 24, height: height)
+        status.autoresizingMask = [.width, .maxYMargin]
+        table.scrollView.frame = NSRect(
+            x: 0, y: bar, width: size.width, height: size.height - bar)
+        table.scrollView.autoresizingMask = [.width, .height]
+        content.addSubview(table.scrollView)
+        content.addSubview(status)
         return content
     }
 

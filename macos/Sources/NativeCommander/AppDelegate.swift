@@ -30,7 +30,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         case .screenshot(let file):
             controller.onOpened = { [weak self] error in
-                self?.saveScreenshot(to: file, error: error)
+                if let error { fail(error) }
+                Task {
+                    while controller.table.icons.isFetching {
+                        try? await Task.sleep(for: .milliseconds(20))
+                    }
+                    self?.saveScreenshot(to: file)
+                }
             }
         case .window, .help:
             break
@@ -57,10 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The picture is drawn by the app itself, so it needs no permission to record the screen.
-    private func saveScreenshot(to file: String, error: String?) {
-        if let error {
-            fail(error)
-        }
+    private func saveScreenshot(to file: String) {
         // The content view with the title bar and the toolbar around it.
         guard let window = controller?.window, let view = window.contentView?.superview else {
             fail("there is no window")
