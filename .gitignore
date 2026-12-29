@@ -1,0 +1,9 @@
+/target/
+/build/
+/linux/build/
+/macos/.build/
+/macos/.swiftpm/
+/macos/build/
+/results/
+*.AppImage
+.DS_Store

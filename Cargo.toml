@@ -1,0 +1,24 @@
+[workspace]
+members = ["core", "ffi", "bench"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# Debian 13 (trixie), the oldest system the Linux version is built on, ships Rust 1.85.
+rust-version = "1.85"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+# The C interface turns a panic into an error value, which needs unwinding.
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
