@@ -230,18 +230,14 @@ fn it_says_where_the_shell_is_and_what_runs() {
     let start = Instant::now();
     let status = loop {
         let status = shell.terminal.status();
-        if status
-            .foreground
-            .as_ref()
-            .is_some_and(|it| it.name == "cat")
-        {
+        let runs = status.foreground.as_ref().map(|it| it.name.as_str());
+        if runs == Some("cat") && status.title == "busy now" {
             break status;
         }
         assert!(start.elapsed() < Duration::from_secs(20), "{status:?}");
         std::thread::sleep(Duration::from_millis(10));
     };
     assert!(!status.foreground.unwrap().is_shell);
-    assert_eq!(status.title, "busy now");
     assert_eq!(shell.terminal.go_to(&work), Err(CannotGo::Busy));
     // Ctrl+C ends the program, and the shell is there again.
     let ctrl = Held { ctrl: true, ..NONE };

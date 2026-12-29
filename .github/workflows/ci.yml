@@ -75,7 +75,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
-            g++ cmake ninja-build cargo git ca-certificates shellcheck valgrind \
+            g++ cmake ninja-build cargo git ca-certificates shellcheck valgrind xz-utils bzip2 7zip unzip \
             libarchive-dev qt6-base-dev qt6-pdf-dev qt6-svg-plugins shared-mime-info adwaita-icon-theme fonts-noto-core
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

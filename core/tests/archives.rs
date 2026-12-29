@@ -1017,7 +1017,7 @@ fn mode_of(path: &Path) -> u32 {
 
 // ---- Other programs ----------------------------------------------------------------------------
 
-/// Runs a program in a folder. `false` if it is not installed here.
+/// Runs a program in a folder. `false` if it, or a program that it needs, is not installed here.
 fn run(folder: &Path, line: &str) -> bool {
     let mut words = line.split(' ');
     let mut command = std::process::Command::new(words.next().unwrap());
@@ -1025,7 +1025,12 @@ fn run(folder: &Path, line: &str) -> bool {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         done => {
             let done = done.unwrap();
-            let text = String::from_utf8_lossy(&done.stdout);
+            let text = [done.stdout, done.stderr].concat();
+            let text = String::from_utf8_lossy(&text);
+            // tar leaves some formats to xz or bzip2.
+            if text.contains("Cannot exec") || text.contains("status 127") {
+                return false;
+            }
             assert!(done.status.success(), "{line}: {text}");
             true
         }
