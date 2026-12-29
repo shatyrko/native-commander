@@ -97,6 +97,9 @@ target_compile_definitions(native-commander PRIVATE NC_VERSION="${PROJECT_VERSIO
 target_link_libraries(native-commander PRIVATE window)
 target_link_options(native-commander PRIVATE -Wl,--gc-sections)
 install(TARGETS native-commander)
+# A short name for the terminal. `nc` would clash with netcat.
+install(CODE "file(CREATE_LINK native-commander
+    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/ncmd\" SYMBOLIC)")
 install(FILES packaging/native-commander.desktop
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES packaging/native-commander.svg

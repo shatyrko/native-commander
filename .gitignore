@@ -8,3 +8,6 @@
 /results/
 *.AppImage
 .DS_Store
+# What makepkg leaves behind.
+/linux/packaging/arch/*
+!/linux/packaging/arch/PKGBUILD
