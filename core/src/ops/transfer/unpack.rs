@@ -369,7 +369,7 @@ impl Transfer<'_> {
         if let Some(waiting) = self.unpacked.folders.get(&place) {
             return Ok(waiting.folder.clone());
         }
-        let destination = Rc::new(sys::open_folder(&self.view.goals[top].folder)?);
+        let destination = Rc::new(self.worker.open_folder(&self.view.goals[top].folder)?);
         if self.known_places.insert(Place::Destination(place)) {
             if let Some(journal) = &mut self.worker.journal {
                 journal.works_in(&self.view.goals[top].folder);

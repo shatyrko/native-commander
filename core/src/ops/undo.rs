@@ -27,9 +27,9 @@ use super::types::{Failure, FailureKind, Manner, TransferKind};
 use crate::entry::Timestamp;
 
 /// Brings something back from the trash. Fails if the name is taken.
-pub fn restore(place: &Place, folder: &OwnedFd, name: &OsStr) -> Result<()> {
+pub fn restore(worker: &Worker, place: &Place, folder: &OwnedFd, name: &OsStr) -> Result<()> {
     let (files, file) = split(&place.file).ok_or(Errno::INVAL)?;
-    sys::rename_new(sys::open_folder(files)?, file, folder, name)?;
+    sys::rename_new(worker.open_folder(files)?, file, folder, name)?;
     if let Some((infos, info)) = split(&place.info) {
         // Without its file, a description only confuses.
         let _ = sys::open_folder(infos).and_then(|infos| sys::remove_file(infos, info));
@@ -191,14 +191,16 @@ impl Work<'_> {
     fn look<'p>(&self, path: &'p Path) -> std::result::Result<There<'p>, Failure> {
         let failed = |error| Failure::system(path, error);
         let (folder_path, name) = split(path).ok_or_else(|| failed(Errno::INVAL))?;
-        let folder = sys::open_folder(folder_path).map_err(|error| match error {
-            Errno::NOENT => Failure::because(
-                path,
-                FailureKind::Missing,
-                "the folder it was in is not there any more",
-            ),
-            error => failed(error),
-        })?;
+        let folder = self
+            .worker
+            .open_folder(folder_path)
+            .map_err(|error| match error {
+                Errno::NOENT => Failure {
+                    reason: "the folder it was in is not there any more".to_owned(),
+                    ..failed(error)
+                },
+                error => failed(error),
+            })?;
         let info = match sys::info_at(&folder, name) {
             Ok(info) => Some(info),
             Err(Errno::NOENT) => None,
@@ -654,10 +656,18 @@ impl Work<'_> {
         place: &Place,
         item: &Item,
     ) -> std::result::Result<(), Failure> {
-        let in_trash = self.look(&place.file).ok().and_then(|found| {
-            let info = found.info?;
-            (info.item.inode == item.inode || !found.stable_ids).then_some(info)
-        });
+        let in_trash = match self.look(&place.file) {
+            Ok(found) => found
+                .info
+                .filter(|info| info.item.inode == item.inode || !found.stable_ids),
+            Err(failure) if failure.kind == FailureKind::Missing => None,
+            Err(failure) => {
+                return Err(Failure {
+                    path: from.to_owned(),
+                    ..failure
+                });
+            }
+        };
         let Some(info) = in_trash else {
             return Err(Failure::because(
                 from,
@@ -674,7 +684,7 @@ impl Work<'_> {
             path: from.to_owned(),
             item: info.item,
         });
-        restore(place, &found.folder, found.name).map_err(|error| {
+        restore(self.worker, place, &found.folder, found.name).map_err(|error| {
             self.worker.void_after(fact, from, error);
             Failure::system(from, error)
         })
@@ -731,7 +741,7 @@ impl Work<'_> {
     /// Now that everything is in them, the folders get their old dates and permissions.
     fn finish_folders(&mut self) {
         for (path, mode, modified) in &self.folders {
-            if let Ok(folder) = sys::open_folder(path) {
+            if let Ok(folder) = self.worker.open_folder(path) {
                 let time = Timespec {
                     tv_sec: modified.seconds,
                     tv_nsec: modified.nanos.into(),

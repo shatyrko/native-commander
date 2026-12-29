@@ -883,6 +883,8 @@ fn a_file_from_the_memory_is_there_or_not() {
 mod away {
     use super::*;
     use std::collections::HashSet;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::FileExt;
     use std::time::{Duration, Instant};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -891,6 +893,11 @@ mod away {
         Away,
         /// It is a server, and the connection breaks in one single call.
         Break,
+        /// Nothing is found there for a moment, but it is back as soon as somebody asks for it.
+        Blink,
+        /// It is back when somebody asks again, and goes away once more while the job looks at what it has
+        /// done before.
+        Twice,
     }
 
     pub struct Disk {
@@ -899,6 +906,10 @@ mod away {
         hidden: PathBuf,
         /// Since when it is not there. `None` before and after that.
         since: Option<Instant>,
+        /// How often somebody has asked whether it is there.
+        asked: usize,
+        /// The thread that asks just now.
+        asking: Option<i32>,
         /// Threads in a call that must not work.
         refused: HashSet<i32>,
         pub refusals: usize,
@@ -911,13 +922,15 @@ mod away {
                 folder: folder.to_owned(),
                 hidden: folder.with_extension("away"),
                 since: None,
+                asked: 0,
+                asking: None,
                 refused: HashSet::new(),
                 refusals: 0,
             }
         }
 
         pub fn go(&mut self) {
-            if self.trouble == Trouble::Away {
+            if self.trouble != Trouble::Break {
                 fs::rename(&self.folder, &self.hidden).unwrap();
             } else {
                 self.hidden.clone_from(&self.folder);
@@ -926,23 +939,51 @@ mod away {
         }
 
         pub fn come_back(&mut self) {
-            if self.since.take().is_some() && self.trouble == Trouble::Away {
+            if self.since.take().is_some() && self.trouble != Trouble::Break {
                 fs::rename(&self.hidden, &self.folder).unwrap();
             }
+        }
+
+        /// The test itself answers whether the disk is there, by looking at its folder.
+        fn is_asked_for(&self, thread: i32, number: i64, path: u64) -> bool {
+            let mut text = vec![0; self.folder.as_os_str().len() + 1];
+            number == libc::SYS_statx
+                && fs::File::open(format!("/proc/{thread}/mem"))
+                    .and_then(|memory| memory.read_exact_at(&mut text, path))
+                    .is_ok()
+                && text.pop() == Some(0)
+                && text == self.folder.as_os_str().as_bytes()
         }
 
         /// The thread is at the beginning or at the end of a system call.
         pub fn watch(&mut self, thread: i32) {
             let Some((number, args)) = call_of(thread) else {
+                if self.asking == Some(thread) {
+                    self.asking = None;
+                    if self.trouble == Trouble::Twice && self.asked == 3 {
+                        self.go();
+                    }
+                }
                 if self.refused.remove(&thread) {
                     let error = match self.trouble {
                         Trouble::Away => libc::EIO,
-                        Trouble::Break => libc::ETIMEDOUT,
+                        _ => libc::ETIMEDOUT,
                     };
                     change_registers(thread, |all| all.rax = -i64::from(error) as u64);
                 }
                 return;
             };
+            if matches!(self.trouble, Trouble::Blink | Trouble::Twice) {
+                if self.is_asked_for(thread, number, args[1]) {
+                    self.asked += 1;
+                    self.asking = Some(thread);
+                    self.refusals += usize::from(self.since.is_some());
+                    if self.trouble == Trouble::Blink || matches!(self.asked, 2 | 5) {
+                        self.come_back();
+                    }
+                }
+                return;
+            }
             match self.since {
                 None => return,
                 Some(since) if since.elapsed() > Duration::from_millis(30) => {
@@ -982,7 +1023,7 @@ mod away {
     impl Drop for Disk {
         fn drop(&mut self) {
             // So that the folder is removed even if the test has failed.
-            if self.since.is_some() && self.trouble == Trouble::Away {
+            if self.since.is_some() && self.trouble != Trouble::Break {
                 let _ = fs::rename(&self.hidden, &self.folder);
             }
         }
@@ -1102,8 +1143,12 @@ mod away {
                 assert!(last > 8, "{name} made only {last} changes");
                 // A trash of the system works with paths, and those do not lead anywhere then.
                 let by_path = world.trash_kind != TrashKind::Ours && name.starts_with("trash");
+                let least = match trouble {
+                    Trouble::Blink | Trouble::Twice => 0,
+                    _ => last / 2,
+                };
                 assert!(
-                    by_path || refusals > last / 2,
+                    by_path || refusals > least,
                     "{name}: only {refusals} calls were refused"
                 );
                 return;
@@ -1137,6 +1182,22 @@ make_trouble_everywhere! {
     a_redo_of_a_move_waits_for_its_disk: "redo a move to another disk", Away,
     an_undo_of_a_move_survives_a_broken_connection: "undo a move to another disk", Break,
     a_redo_of_a_move_survives_a_broken_connection: "redo a move to another disk", Break,
+    a_copy_survives_a_short_absence: "copy to another disk", Blink,
+    a_move_survives_a_short_absence: "move to another disk", Blink,
+    a_move_survives_a_short_absence_of_its_sources: "move from another disk", Blink,
+    replacing_a_whole_folder_survives_a_short_absence: "replace a whole folder", Blink,
+    the_trash_survives_a_short_absence: "trash on another disk", Blink,
+    deleting_survives_a_short_absence: "delete on another disk", Blink,
+    an_undo_of_a_move_survives_a_short_absence: "undo a move to another disk", Blink,
+    a_redo_of_a_move_survives_a_short_absence: "redo a move to another disk", Blink,
+    a_copy_waits_twice: "copy to another disk", Twice,
+    a_move_waits_twice: "move to another disk", Twice,
+    a_move_waits_twice_for_its_sources: "move from another disk", Twice,
+    replacing_a_whole_folder_waits_twice: "replace a whole folder", Twice,
+    the_trash_waits_twice: "trash on another disk", Twice,
+    deleting_waits_twice: "delete on another disk", Twice,
+    an_undo_of_a_move_waits_twice: "undo a move to another disk", Twice,
+    a_redo_of_a_move_waits_twice: "redo a move to another disk", Twice,
     a_copy_survives_a_broken_connection: "copy to another disk", Break,
     a_move_survives_a_broken_connection: "move to another disk", Break,
     a_move_survives_a_broken_connection_to_its_sources: "move from another disk", Break,

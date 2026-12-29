@@ -488,6 +488,7 @@ impl<'w> Transfer<'w> {
 
     fn target_of(&mut self, key: Key) -> sys::Result<Rc<OwnedFd>> {
         let way = TargetWay {
+            worker: self.worker,
             view: &self.view,
             whole: self.whole.as_ref(),
             ids: &self.target_ids,
@@ -1397,7 +1398,10 @@ impl<'w> Transfer<'w> {
     fn bring_back(&mut self, folder: &OwnedFd, name: &OsStr, aside: Aside) -> bool {
         let (result, fact) = match aside {
             Aside::Unfinished(aside, fact) => (sys::rename_new(folder, &aside, folder, name), fact),
-            Aside::Trash(place, fact) => (super::undo::restore(&place, folder, name), fact),
+            Aside::Trash(place, fact) => (
+                super::undo::restore(self.worker, &place, folder, name),
+                fact,
+            ),
         };
         if result.is_ok() {
             self.worker.void(fact);
@@ -2503,6 +2507,7 @@ fn is_same_folder(a: &OwnedFd, b: &OwnedFd) -> bool {
 
 /// The way through the destination.
 struct TargetWay<'a> {
+    worker: &'a Worker,
     view: &'a View,
     whole: Option<&'a Whole>,
     ids: &'a HashMap<u32, (u64, u64)>,
@@ -2511,7 +2516,7 @@ struct TargetWay<'a> {
 
 impl Way for TargetWay<'_> {
     fn outside(&self, top: usize) -> sys::Result<OwnedFd> {
-        let folder = sys::open_folder(&self.view.goals[top].folder)?;
+        let folder = self.worker.open_folder(&self.view.goals[top].folder)?;
         // Nobody may put another folder in its place while the job works.
         if self.stable[top] && sys::info_of(&folder)?.id() != self.view.places[top] {
             return Err(Errno::NOENT);

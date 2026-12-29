@@ -546,6 +546,12 @@ impl Failure {
                 .any(|error| error.raw_os_error() == self.os_code)
     }
 
+    /// Whether something that was missing is there now. Much time can pass between looking for a file and
+    /// telling that it was not found, and the disk may have come back meanwhile.
+    pub(super) fn is_over(&self) -> bool {
+        self.os_code == Errno::NOENT.raw_os_error() && std::fs::symlink_metadata(&self.path).is_ok()
+    }
+
     /// Whether a connection to a server broke, even if the server answers again by now.
     pub(super) fn is_broken_connection(&self) -> bool {
         [

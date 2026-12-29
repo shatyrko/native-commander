@@ -40,7 +40,9 @@ fn make_way(
     may_exist: bool,
 ) -> Result<(), Failure> {
     let mut path = parent.to_owned();
-    let mut folder = sys::open_folder(parent).map_err(|error| Failure::system(parent, error))?;
+    let mut folder = worker
+        .open_folder(parent)
+        .map_err(|error| Failure::system(parent, error))?;
     let mut names = inside.iter().peekable();
     while let Some(name) = names.next() {
         path.push(name);
@@ -213,7 +215,7 @@ pub fn trash(worker: &mut Worker, sources: &[PathBuf], known: &[Option<Item>]) -
         job.set_current(Some(source.clone()));
         // Usually everything is in one folder.
         if open.as_ref().is_none_or(|(known, _)| *known != path) {
-            open = Some((path, sys::open_folder(path)));
+            open = Some((path, worker.open_folder(path)));
             if let Some((_, Ok(folder))) = &open {
                 let volume = worker.shared.volumes.of(folder.as_fd(), path);
                 worker.needs(std::iter::once(&volume));

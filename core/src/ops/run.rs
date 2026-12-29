@@ -553,7 +553,9 @@ fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) -> Opti
         record.parts.clear();
     }
     recover::settle(&mut worker, &mut record);
-    let result = if go_on {
+    let result = if let Some(halt) = job.halt() {
+        Err(halt)
+    } else if go_on {
         rest(&mut worker, &record)
     } else {
         if matches!(
@@ -593,12 +595,12 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
             result
         }
         (JobKind::Trash, _) => {
-            let (paths, items) = pairs(recover::rest_of_selection(record));
+            let (paths, items) = pairs(recover::rest_of_selection(worker, record));
             job.set_counted();
             make::trash(worker, &paths, &items)
         }
         (JobKind::Delete, _) => {
-            let (paths, items) = pairs(recover::rest_of_selection(record));
+            let (paths, items) = pairs(recover::rest_of_selection(worker, record));
             delete::delete(worker, paths, &items)
         }
         (JobKind::Rename, _) => {

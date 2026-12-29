@@ -15,7 +15,7 @@ use rustix::io::Errno;
 use super::compare::{Goal, Order};
 use super::copy::copy_details;
 use super::delete::remove_tree;
-use super::job::Worker;
+use super::job::{Halt, Worker};
 use super::journal::{Fact, Part, Record, Selected};
 use super::names::{free_names, is_aside, is_unfinished_of};
 use super::sys::{self, Info, Item};
@@ -48,7 +48,7 @@ impl<'a> Look<'a> {
     fn on_disk(&mut self, path: &Path) -> Option<(Info, bool)> {
         let (folder, name) = split(path)?;
         if self.last.as_ref().is_none_or(|(known, ..)| known != folder) {
-            let open = sys::open_folder(folder).ok();
+            let open = self.worker.open_folder(folder).ok();
             let volumes = &self.worker.shared.volumes;
             let stable = open
                 .as_ref()
@@ -168,9 +168,13 @@ impl<'a> Look<'a> {
 
 /// Finds out which facts are true, and removes or brings back everything that is half done.
 ///
-/// Afterwards every file has a proper name, no unfinished one is left, and the journal is right.
+/// Afterwards every file has a proper name, no unfinished one is left, and the journal is right. If a disk
+/// goes away meanwhile, the journal stays as it was, and the next try begins again.
 pub fn settle(worker: &mut Worker, record: &mut Record) {
     check_facts(worker, record);
+    if worker.job.halt() == Some(Halt::Away) {
+        return;
+    }
     if record.unfinished_whole.is_none() {
         find_new(worker, record);
     }
@@ -252,7 +256,7 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
                     };
                     let is_back = is_transfer
                         && look.on_disk(from).is_none()
-                        && matches!(bring_back(from, &place), Some(Ok(())));
+                        && matches!(bring_back(look.worker, from, &place), Some(Ok(())));
                     if !is_back {
                         moved_further.push(with_place(&fact, found));
                     }
@@ -261,7 +265,7 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
                 clean_trash(&mut look, record, from, &place);
             } else if is_transfer && look.on_disk(from).is_none() {
                 // It made room for something that then did not come.
-                is_true = !matches!(bring_back(from, &place), Some(Ok(())));
+                is_true = !matches!(bring_back(look.worker, from, &place), Some(Ok(())));
             }
         }
         if is_true {
@@ -270,6 +274,10 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
             record.facts[index] = None;
             wrong.push(index);
         }
+    }
+    // What cannot be seen must not be taken for something that did not happen.
+    if worker.has_lost_a_disk() {
+        return;
     }
     for index in wrong {
         worker.void(index);
@@ -280,9 +288,10 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
     }
 }
 
-fn bring_back(from: &Path, place: &Place) -> Option<sys::Result<()>> {
+fn bring_back(worker: &Worker, from: &Path, place: &Place) -> Option<sys::Result<()>> {
     let (folder, name) = split(from)?;
-    Some(sys::open_folder(folder).and_then(|folder| super::undo::restore(place, &folder, name)))
+    let folder = worker.open_folder(folder);
+    Some(folder.and_then(|folder| super::undo::restore(worker, place, &folder, name)))
 }
 
 /// Something went to the trash of the system, but the program died before it could write down the name
@@ -590,7 +599,7 @@ pub fn rest_of_transfer(record: &Record, boot: &str) -> (Order, Options) {
 }
 
 /// Selected items that are still there. The others are deleted or in the trash already.
-pub fn rest_of_selection(record: &Record) -> Vec<Selected> {
+pub fn rest_of_selection(worker: &Worker, record: &Record) -> Vec<Selected> {
     let in_trash: HashSet<&Path> = record
         .facts
         .iter()
@@ -603,7 +612,8 @@ pub fn rest_of_selection(record: &Record) -> Vec<Selected> {
     let is_left = |selected: &&Selected| {
         !in_trash.contains(selected.path.as_path())
             && split(&selected.path).is_some_and(|(folder, name)| {
-                let found = sys::open_folder(folder).and_then(|open| sys::info_at(open, name));
+                let folder = worker.open_folder(folder);
+                let found = folder.and_then(|open| sys::info_at(open, name));
                 !matches!(found, Err(Errno::NOENT))
             })
     };

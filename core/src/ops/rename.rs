@@ -87,7 +87,7 @@ struct InFolder<'a> {
 
 impl InFolder<'_> {
     fn run(&mut self, changes: Vec<Change>) -> std::result::Result<(), Halt> {
-        let folder = match sys::open_folder(self.path) {
+        let folder = match self.worker.open_folder(self.path) {
             Ok(folder) => folder,
             Err(error) => {
                 for change in changes {

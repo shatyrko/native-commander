@@ -380,9 +380,10 @@ impl Job {
         self.set_flag(AWAY, true);
     }
 
-    /// Whether a file deserves another try, because only the connection to its server broke.
+    /// Whether a file deserves another try, because only the connection to its server broke, or because it
+    /// is there again after it was missing.
     fn may_try_again(&self, failure: &Failure) -> bool {
-        if !failure.is_broken_connection() {
+        if !failure.is_broken_connection() && !failure.is_over() {
             return false;
         }
         let mut inner = lock(&self.inner);
@@ -696,10 +697,12 @@ impl Worker {
         let volumes = &self.shared.volumes;
         let lost = self.volumes.iter().find(|it| !volumes.is_there(it));
         let lost = lost.or_else(|| {
-            // The server is back already, but what was open is lost.
+            // It is back already, but what was open is lost, or what was looked for was not found.
             let around = |it: &&Attached| failure.path.starts_with(&it.root);
             let volume = self.volumes.iter().find(around);
-            let volume = volume.or(self.volumes.first())?;
+            // What is on no known disk cannot have come back with one.
+            let any = || self.volumes.first().filter(|_| !failure.is_over());
+            let volume = volume.or_else(any)?;
             self.job.may_try_again(failure).then_some(volume)
         });
         let Some(lost) = lost else {
@@ -707,6 +710,32 @@ impl Worker {
         };
         self.job.goes_away(&lost.name);
         true
+    }
+
+    /// Opens a folder that the job needs, by its path. If it is not found, the disk is asked at once and not
+    /// when somebody tells about the failure, because it may be back by then.
+    pub fn open_folder(&self, path: &Path) -> super::sys::Result<OwnedFd> {
+        let opened = super::sys::open_folder(path);
+        if !matches!(opened, Err(Errno::NOENT)) || self.journal.is_none() {
+            return opened;
+        }
+        if self.has_lost_a_disk() {
+            return opened;
+        }
+        super::sys::open_folder(path)
+    }
+
+    /// Asks whether everything the job needs is there. If not, the job stops until it is back.
+    pub fn has_lost_a_disk(&self) -> bool {
+        if self.job.halt() == Some(Halt::Away) {
+            return true;
+        }
+        let volumes = &self.shared.volumes;
+        let lost = self.volumes.iter().find(|it| !volumes.is_there(it));
+        if let Some(lost) = lost {
+            self.job.goes_away(&lost.name);
+        }
+        lost.is_some()
     }
 
     /// The same as [`Worker::check`] between two parts of a file.
