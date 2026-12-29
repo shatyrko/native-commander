@@ -1,0 +1,85 @@
+# Architecture
+
+## Parts
+
+| Folder | What | Language |
+| --- | --- | --- |
+| `core/` | Reads a folder, sorts, filters. Knows nothing about windows or C. | Rust |
+| `ffi/` | The C interface of the core, a static library and one header. | Rust, C |
+| `linux/` | The Linux window. | C++, Qt 6 Widgets |
+| `macos/` | The macOS window. | Swift, AppKit |
+| `bench/` | `nc-bench`: makes a test folder and measures the core. | Rust |
+
+Whatever both systems need belongs in the core. Whatever a person sees or touches belongs in the window,
+so that it can follow the habits of its system.
+
+## The listing
+
+A listing is one folder as it was when it was read, plus the order and the filter in which it is shown.
+
+- Entries are stored once, in name order, folders first. The place in this order is the **id** of an
+  entry. It never changes while the listing lives.
+- A **row** is what is shown now. Every sort and every filter changes the rows.
+- A window keeps its cursor and its selection as ids and asks for the new row after a change.
+
+Because an id is also the rank by name, all other orders sort plain numbers and use the id for equal
+values. So equal rows always come in name order, in both directions.
+
+Names are compared and searched in a folded form: small letters, and accents always stored the same
+way, because `é` can be one character or two. Numbers count by their value: `file2` comes before
+`file10`. This order does not depend on the language of the system yet: some languages sort letters
+like `ä` or `ґ` in another place.
+
+Linux file names are bytes and need not be valid text. Each row has the exact bytes for file operations
+and a readable form for people. The path of the folder itself comes from the command line as text, so a
+folder whose own name is not valid text cannot be opened yet.
+
+## The C interface
+
+`ffi/include/native_commander.h` is the contract. In short:
+
+- **Ownership.** `nc_listing_open` gives a listing, `nc_listing_free` ends it. Texts in a row belong to
+  the listing and stay valid until it is freed, also after a sort or a filter. A window copies the
+  texts it draws.
+- **Bad input.** Null pointers, rows past the end and unknown numbers do nothing and return an empty
+  result. Only a freed listing and a wrong length cannot be recognised.
+- **Panics.** No Rust panic crosses the border. The call returns an empty result or
+  `NC_ERROR_INTERNAL`.
+- **Layout.** The header and the Rust code check the same sizes and offsets while they are compiled.
+
+### Why the window asks for rows instead of getting a list
+
+A list of 100,000 rows would have to be copied and turned into the strings of Qt or Swift after every
+sort and every letter in the filter. A window shows about 30 rows, so it asks for those. Asking for one
+row takes well below a microsecond, and a sort sends nothing across the border at all.
+
+## Apple silicon and Intel
+
+The macOS version runs on both. The code has no part that is written for one processor, so there is one
+app to give to people, not two: `macos/build.sh --universal` builds the core and the window for each
+processor and joins the halves with `lipo`. A Mac runs only its own half, so the app is as fast as one
+built for that processor alone; it is only larger. For daily work the scripts build one half.
+
+`x86_64-apple-darwin` is no longer in the first support tier of Rust. It is still built and offered for
+download, but not tested with every change. So the tests also run on an Intel Mac.
+
+## Threads
+
+- Reading a folder can take long, on a network folder even minutes. It runs on a background thread.
+- The finished listing moves to the thread of the window. From then on only that thread uses it.
+- Sorting and filtering run on the thread of the window. They take a few milliseconds for 100,000
+  files. If they ever become slow, they can move to the background too.
+- An answer that arrives after another folder was opened is thrown away.
+- Inside the core several threads ask for sizes and dates. `nc-bench` measures how many are useful;
+  the default of four comes from Linux and has to be checked on macOS.
+
+Two threads may read a listing at the same time. While one changes or frees it, nobody else may use it.
+The core does not lock; the windows keep this rule.
+
+## What to look at next
+
+- **Reading on macOS.** `getattrlistbulk` returns names, sizes and dates of many files in one call. The
+  Rust standard library asks for each file. If reading is slow on macOS, this is the first thing to try.
+- **Changes on the disk.** A listing does not follow them yet.
+- **Links into a dead network folder** can hold up reading, because the core looks where a link leads.
+- **Stopping.** A read that has started cannot be stopped, only ignored.

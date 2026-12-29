@@ -1,0 +1,220 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    name: Core (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Measure
+        run: cargo run --release --locked --package nc-bench
+
+  linux:
+    name: Linux window (Debian 13, Qt 6.8)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    env:
+      LANG: C.UTF-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Packages
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            g++ cmake ninja-build cargo git ca-certificates shellcheck valgrind \
+            qt6-base-dev qt6-svg-plugins shared-mime-info adwaita-icon-theme fonts-noto-core
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the scripts
+        run: shellcheck linux/*.sh linux/packaging/*.sh macos/*.sh scripts/*.sh
+      - name: Build, test and measure
+        run: linux/test.sh
+      - name: Picture of the window
+        run: linux/build/native-commander --screenshot window-linux.png "$PWD"
+      - name: C interface with valgrind
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: >-
+            valgrind -q --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite
+        run: cargo test --locked --package nc-ffi --test interface
+      - name: Tests with the address sanitizer
+        run: |
+          cmake -S linux -B build-sanitize -G Ninja -DNC_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build-sanitize
+          # Valgrind has looked for leaks in the core; Qt and fontconfig keep some memory on purpose.
+          ASAN_OPTIONS=detect_leaks=0 build-sanitize/window-test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-linux
+          path: |
+            results/
+            window-linux.png
+
+  macos:
+    name: macOS window (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon and Intel, each with the newest and the oldest system that GitHub offers. The
+        # older ones also have an older Swift.
+        system: [macos-26, macos-15, macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build
+        run: macos/build.sh
+      - name: Picture of the window
+        # The runner may refuse to open windows. That says nothing about the app, so it is no failure.
+        continue-on-error: true
+        run: |
+          macos/build/NativeCommander.app/Contents/MacOS/NativeCommander \
+            --screenshot window-macos.png "$PWD"
+      - name: Measure
+        continue-on-error: true
+        run: macos/test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-${{ matrix.system }}
+          if-no-files-found: ignore
+          path: |
+            results/
+            window-macos.png
+
+  macos-universal:
+    name: macOS app for Apple silicon and Intel
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust for both processors
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build
+        run: macos/build.sh --universal
+      - name: Pack
+        # ditto keeps the signature and the permissions, which zip may lose.
+        run: ditto -c -k --keepParent macos/build/NativeCommander.app NativeCommander-macos-universal.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: NativeCommander-macos-universal.zip
+          # The file as it is, not in another zip.
+          archive: false
+          if-no-files-found: error
+
+  macos-universal-runs:
+    name: Universal app runs on ${{ matrix.system }}
+    needs: macos-universal
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: NativeCommander-macos-universal.zip
+          skip-decompress: true
+      - name: Unpack and check
+        run: |
+          ditto -x -k NativeCommander-macos-universal.zip .
+          codesign --verify --strict NativeCommander.app
+          lipo -archs NativeCommander.app/Contents/MacOS/NativeCommander
+      - name: Run it
+        run: NativeCommander.app/Contents/MacOS/NativeCommander --help
+
+  appimage:
+    name: AppImage (built on Ubuntu 22.04)
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    steps:
+      - name: Tools for the checkout
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and bundle
+        run: linux/packaging/build-appimage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: NativeCommander-x86_64.AppImage
+          archive: false
+          if-no-files-found: error
+
+  appimage-runs:
+    name: AppImage runs on ${{ matrix.system }}
+    needs: appimage
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:22.04", "ubuntu:24.04", "debian:trixie", "fedora:latest"]
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.system }}
+    timeout-minutes: 15
+    steps:
+      - name: Tools for the checkout
+        run: |
+          if command -v apt-get; then
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates
+          else
+            dnf install -y -q --setopt=install_weak_deps=False git
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: NativeCommander-x86_64.AppImage
+          skip-decompress: true
+      - name: Run it
+        run: |
+          # An artifact does not keep the permission to execute.
+          chmod +x NativeCommander-x86_64.AppImage
+          linux/packaging/check-appimage.sh
