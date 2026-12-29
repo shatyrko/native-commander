@@ -69,6 +69,8 @@ add_library(window STATIC
     src/picture_view.cpp
     src/places.cpp
     src/preview.cpp
+    src/file_panel.cpp
+    src/file_view.cpp
     src/quick_view.cpp
     src/search.cpp
     src/search_bar.cpp

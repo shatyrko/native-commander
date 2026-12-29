@@ -2,6 +2,7 @@
 #include "main_window.h"
 #include "stopwatch.h"
 #include "store.h"
+#include "thumbnails.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -62,6 +63,7 @@ int main(int argc, char *argv[]) {
     }
     Store store;
     store.applyLooks();
+    Thumbnails::the().setFolder(Store::folder() + QStringLiteral("/pictures"));
     MainWindow window(store);
     window.show();
 
