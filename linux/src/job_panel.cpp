@@ -146,7 +146,8 @@ bool canPause(const Operations::Job &job) {
 
 bool isSmall(const Operations::Job &job) {
     using Kind = Operations::JobKind;
-    return job.kind == Kind::Rename || job.kind == Kind::MakeFolder || job.kind == Kind::MakeFile;
+    return job.kind == Kind::Rename || job.kind == Kind::MakeFolder || job.kind == Kind::MakeFile ||
+           job.kind == Kind::WriteFile;
 }
 
 } // namespace

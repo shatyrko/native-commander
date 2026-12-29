@@ -400,6 +400,13 @@ fn helper() {
     match SCENARIOS.iter().find(|scenario| scenario.name == task) {
         Some(scenario) => (scenario.act)(&world),
         None if task == "pack" => pack(&world, "x.tar.gz", PackFormat::TarGz),
+        None if task == "write" => {
+            let (folder, text) = (world.path("a"), "written ".repeat(300_000));
+            let made = world
+                .engine()
+                .write_file(&folder, "new.txt".into(), text.into());
+            world.done(made.unwrap());
+        }
         None => go_on(&world),
     }
     std::process::exit(0);
@@ -833,6 +840,34 @@ fn there_is_never_half_an_archive() {
         if is_over {
             assert!(is_new);
             assert!(last > 8, "only {last} changes");
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_file_from_the_memory_is_there_or_not() {
+    for last in 1.. {
+        let at = format!("write, dead before change {last}");
+        let mut world = World::new();
+        fs::create_dir_all(world.path("a")).unwrap();
+        let is_over = run_until(&world, "write", last);
+        world.restart();
+        for job in world.engine().interrupted() {
+            assert_eq!(job.kind, JobKind::WriteFile);
+            world.engine().resume(job.id);
+            let job = world.wait(job.id);
+            assert!(job.state.is_finished(), "{at}: {job:#?}");
+        }
+        world.assert_tidy();
+        let new = world.path("a/new.txt");
+        if exists(&new) {
+            assert_eq!(fs::metadata(new).unwrap().len(), 2_400_000, "{at}");
+            world.done(world.engine().undo().unwrap());
+        }
+        assert!(names_in(&world.path("a")).is_empty(), "{at}");
+        if is_over {
+            assert!(last > 5, "only {last} changes");
             return;
         }
     }

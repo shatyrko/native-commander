@@ -295,6 +295,65 @@ private slots:
         QVERIFY(exists(u"from/two words.txt"_s));
     }
 
+    void aTextBecomesAFile() {
+        openTwo();
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(u"Straße\nand more"_s);
+        QVERIFY(m_window->commands().find(u"edit.paste"_s)->possible());
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(read(u"from/Pasted text.txt"_s), "Straße\nand more");
+        QTRY_COMPARE(current(), u"Pasted text.txt"_s);
+        clipboard->setText(u"{\"a\": [1, 2]}"_s);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(current(), u"Pasted text.json"_s);
+        clipboard->setText(u"again"_s);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(current(), u"Pasted text (2).txt"_s);
+        QCOMPARE(read(u"from/Pasted text (2).txt"_s), "again");
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"Pasted text.json"_s, u"Pasted text.txt"_s}));
+        QCOMPARE(trashed(), QStringList({u"Pasted text (2).txt"_s}));
+    }
+
+    void aPictureBecomesAFile() {
+        openTwo();
+        QImage picture(40, 30, QImage::Format_RGB32);
+        picture.fill(Qt::darkCyan);
+        QGuiApplication::clipboard()->setImage(picture);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(current(), u"Pasted picture.png"_s);
+        const QImage pasted(at(u"from/Pasted picture.png"_s));
+        QCOMPARE(pasted.size(), picture.size());
+        QCOMPARE(pasted.pixelColor(5, 5), QColor(Qt::darkCyan));
+
+        // What is a file already stays as it is.
+        auto *data = new QMimeData;
+        data->setData(u"image/jpeg"_s, "the bytes of the camera");
+        QGuiApplication::clipboard()->setMimeData(data);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(read(u"from/Pasted picture.jpg"_s), "the bytes of the camera");
+
+        // A table has a text and a picture of it.
+        data = new QMimeData;
+        data->setImageData(picture);
+        data->setText(u"1\t2"_s);
+        QGuiApplication::clipboard()->setMimeData(data);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(read(u"from/Pasted text.txt"_s), "1\t2");
+    }
+
+    void aPasswordDoesNotBecomeAFile() {
+        openTwo();
+        auto *data = new QMimeData;
+        data->setText(u"correct horse"_s);
+        data->setData(u"x-kde-passwordManagerHint"_s, "secret");
+        QGuiApplication::clipboard()->setMimeData(data);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTest::qWait(150);
+        QCOMPARE(names(), QStringList());
+        QGuiApplication::clipboard()->clear();
+    }
+
     void droppedFilesGoIntoTheFolder() {
         fill(u"from/a.txt"_s, "a");
         QDir(m_files->path()).mkpath(u"to/inner"_s);

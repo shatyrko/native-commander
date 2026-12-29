@@ -545,6 +545,34 @@ pub unsafe extern "C" fn nc_engine_make_file(
     unsafe { command(engine, 0, error, begin) }
 }
 
+/// Makes a file with these contents.
+///
+/// # Safety
+/// `engine` is null or a living engine. The texts and `contents` are null or point to that many readable
+/// bytes. `error` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_engine_write_file(
+    engine: *mut NcEngine,
+    parent: *const u8,
+    parent_length: usize,
+    name: *const u8,
+    name_length: usize,
+    contents: *const u8,
+    contents_length: usize,
+    error: *mut NcError,
+) -> u64 {
+    // SAFETY: the caller promises that the bytes are readable.
+    let (parent, name) = unsafe { (path(parent, parent_length), self::name(name, name_length)) };
+    // SAFETY: the same promise.
+    let contents = unsafe { bytes(contents, contents_length) }.to_vec();
+    let begin = |engine: &Engine| {
+        let job = engine.write_file(parent, name.to_owned(), contents);
+        Ok(job?.0)
+    };
+    // SAFETY: the same promises.
+    unsafe { command(engine, 0, error, begin) }
+}
+
 /// Turns back the last job.
 ///
 /// # Safety

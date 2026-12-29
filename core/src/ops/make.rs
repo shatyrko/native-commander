@@ -1,7 +1,7 @@
 //! Making folders and empty files, and moving things to the trash.
 
 use std::ffi::OsStr;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -9,8 +9,10 @@ use rustix::io::Errno;
 
 use super::compare::{Order, open_or_above};
 use super::job::{Again, Halt, Worker};
+use super::journal::Fact;
+use super::names::free_names;
 use super::sys::{self, Item};
-use super::types::{Failure, FailureKind};
+use super::types::{Failure, FailureKind, JobState};
 
 /// Makes a folder in a folder, and all folders on the way: `a/b/c`.
 pub fn make_folder(worker: &mut Worker, parent: &Path, inside: &Path) {
@@ -92,6 +94,104 @@ pub fn make_file(worker: &mut Worker, parent: &Path, name: &OsStr) {
             job.fail(Failure::system(path, error), 0);
         }
     }
+}
+
+/// Makes a file with contents that are in the memory. Nobody ever finds half of it under its name.
+pub fn write_file(
+    worker: &mut Worker,
+    parent: &Path,
+    name: &OsStr,
+    contents: &[u8],
+) -> Result<(), Halt> {
+    let job = worker.job.clone();
+    job.files.total.store(1, Relaxed);
+    job.bytes.total.store(contents.len() as u64, Relaxed);
+    let failed = |error| Failure::system(parent.join(name), error);
+    let written = match sys::open_folder(parent) {
+        Ok(folder) => {
+            if let Some(journal) = &mut worker.journal {
+                journal.works_in(parent);
+            }
+            let unfinished = worker.unfinished_name();
+            let written = write_whole(worker, &folder, &unfinished, contents).map(|written| {
+                let item = written.map_err(failed)?;
+                place_new(worker, (&folder, parent), &unfinished, name, item)
+            });
+            if !matches!(written, Ok(Ok(()))) {
+                let _ = sys::remove_file(&folder, &unfinished);
+            }
+            written?
+        }
+        Err(error) => Err(Failure::system(parent, error)),
+    };
+    match written {
+        Ok(()) => {
+            job.files.done.store(1, Relaxed);
+        }
+        Err(failure) => {
+            job.files.failed.store(1, Relaxed);
+            job.fail(failure, 0);
+        }
+    }
+    Ok(())
+}
+
+fn write_whole(
+    worker: &mut Worker,
+    folder: &OwnedFd,
+    name: &OsStr,
+    contents: &[u8],
+) -> Result<sys::Result<Item>, Halt> {
+    let job = worker.job.clone();
+    // The system takes away the permissions that new files do not get.
+    let file = match sys::create_file(folder, name, 0o666) {
+        Ok(file) => file,
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut rest = contents;
+    while !rest.is_empty() {
+        match rustix::io::write(&file, &rest[..rest.len().min(1 << 20)]) {
+            Ok(length) => {
+                rest = &rest[length..];
+                job.bytes.done.fetch_add(length as u64, Relaxed);
+                job.moved_on();
+            }
+            Err(Errno::INTR) => {}
+            Err(error) => return Ok(Err(error)),
+        }
+        worker.check_part()?;
+    }
+    job.set_state(JobState::Finishing);
+    Ok(sys::make_durable(&file)
+        .and_then(|()| sys::info_of(&file))
+        .map(|info| info.item))
+}
+
+/// Gives a complete file its name, or the first free one after it.
+pub fn place_new(
+    worker: &mut Worker,
+    (folder, path): (&OwnedFd, &Path),
+    unfinished: &OsStr,
+    wanted: &OsStr,
+    item: Item,
+) -> Result<(), Failure> {
+    for name in std::iter::once(wanted.to_owned()).chain(free_names(wanted, false)) {
+        let path = path.join(&name);
+        let fact = Fact::Placed {
+            path: path.clone(),
+            item,
+        };
+        match worker.rename_new(&fact, (folder, unfinished), (folder, &name)) {
+            Ok(_) => {
+                let _ = sys::make_durable(folder);
+                worker.job.add_created(path);
+                return Ok(());
+            }
+            Err(Errno::EXIST) => {}
+            Err(error) => return Err(Failure::system(path, error)),
+        }
+    }
+    Err(Failure::system(path.join(wanted), Errno::EXIST))
 }
 
 /// Moves everything that was selected to the trash. `known` is what the items were when the person

@@ -435,6 +435,25 @@ impl Engine {
         .ok_or(Refused::Stopping)
     }
 
+    /// Makes a file with these contents, all of it or nothing. If the name is taken, it gets a free one.
+    pub fn write_file(
+        &self,
+        parent: &Path,
+        name: OsString,
+        contents: Vec<u8>,
+    ) -> Result<JobId, Refused> {
+        check_folder(parent)?;
+        refuse_archive(parent)?;
+        check_name(&name)?;
+        self.begin(
+            JobKind::WriteFile,
+            parent.to_owned(),
+            vec![parent.join(&name)],
+            Task::WriteFile(parent.to_owned(), name, contents),
+        )
+        .ok_or(Refused::Stopping)
+    }
+
     /// Makes an archive.
     pub fn pack(&self, request: PackRequest) -> Result<JobId, Refused> {
         check_paths(&request.sources)?;
@@ -499,6 +518,7 @@ impl Engine {
                 JobKind::Rename
                     | JobKind::MakeFolder
                     | JobKind::MakeFile
+                    | JobKind::WriteFile
                     | JobKind::Undo
                     | JobKind::Redo
             )

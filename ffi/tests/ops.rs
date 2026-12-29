@@ -411,6 +411,10 @@ fn small_commands_do_what_they_say() {
         world.done(made);
         assert_eq!(error.code, 0);
         assert!(world.path("a/file").is_file());
+        let (name, text) = (b"file".as_ptr(), b"text".as_ptr());
+        let made = nc_engine_write_file(engine, start, length, name, 4, text, 4, &mut error);
+        world.done(made);
+        assert_eq!(fs::read(world.path("a/file (2)")).unwrap(), b"text");
 
         let gone = list(&[&world.path("a/x")]);
         let id = nc_engine_delete_for_good(engine, gone.as_ptr(), gone.len(), &mut error);
@@ -513,6 +517,8 @@ fn null_and_unknown_numbers_are_harmless() {
             assert_eq!(nc_engine_rename(engine, null(), 0, null(), 0, e), 0);
             assert_eq!(nc_engine_make_folder(engine, null(), 0, null(), 0, e), 0);
             assert_eq!(nc_engine_make_file(engine, null(), 0, null(), 0, e), 0);
+            let none = nc_engine_write_file(engine, null(), 0, null(), 0, null(), 9, e);
+            assert_eq!(none, 0);
             assert_eq!(nc_engine_undo(engine), 0);
             assert_eq!(nc_engine_redo(engine), 0);
             assert_eq!(nc_engine_undo_step(engine, 77), 0);

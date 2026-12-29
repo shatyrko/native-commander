@@ -276,7 +276,7 @@ const _: () = {
     assert!(JobKind::Rename as u8 == 4 && JobKind::MakeFolder as u8 == 5);
     assert!(JobKind::MakeFile as u8 == 6 && JobKind::Undo as u8 == 7);
     assert!(JobKind::Redo as u8 == 8 && JobKind::Unpack as u8 == 9);
-    assert!(JobKind::Pack as u8 == 10);
+    assert!(JobKind::Pack as u8 == 10 && JobKind::WriteFile as u8 == 11);
     assert!(FailureKind::System as u8 == 0 && FailureKind::NoTrash as u8 == 1);
     assert!(FailureKind::Changed as u8 == 2 && FailureKind::Taken as u8 == 3);
     assert!(FailureKind::NotPossible as u8 == 4 && FailureKind::Missing as u8 == 5);

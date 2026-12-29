@@ -18,6 +18,9 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QFuture>
+#include <QPromise>
+#include <QThreadPool>
 
 using namespace Qt::StringLiterals;
 using Transfer = Operations::Transfer;
@@ -124,7 +127,7 @@ void MainWindow::addOperationCommands() {
     m_commands
         .add(u"edit.paste"_s, edit, tr("Paste"), Icon::Paste, u"Ctrl+V Shift+Ins"_s,
              [this] { paste(); })
-        .possible = [] { return hasFilesOnClipboard(); };
+        .possible = [] { return hasFilesOnClipboard() || hasContentsOnClipboard(); };
 
     addArchiveCommands();
     // Nothing can be changed in an archive.
@@ -237,9 +240,11 @@ void MainWindow::putOnClipboard(const QList<QByteArray> &paths, bool cut, bool p
 
 void MainWindow::paste() {
     const FilesOnClipboard files = filesOnClipboard();
-    if (files.paths.isEmpty())
-        return;
     const QByteArray folder = active()->folder();
+    if (files.paths.isEmpty()) {
+        pasteContents(folder);
+        return;
+    }
     if (files.cut) {
         // They are used up, and pasting them once more would only fail.
         QGuiApplication::clipboard()->clear();
@@ -248,6 +253,35 @@ void MainWindow::paste() {
             return;
     }
     startQuietly(files.cut ? Transfer::Move : Transfer::Copy, files.paths, folder);
+}
+
+/// A text or a picture becomes a file.
+void MainWindow::pasteContents(const QByteArray &folder) {
+    const ContentsOnClipboard contents = contentsOnClipboard();
+    if (contents.isSecret) {
+        m_notice->show(tr("The clipboard holds a password, which does not belong into a file"));
+        return;
+    }
+    if (contents.isEmpty()) {
+        m_notice->show(tr("There is nothing on the clipboard that could be a file"));
+        return;
+    }
+    const auto write = [this, folder, name = contents.name](const QByteArray &bytes) {
+        QString problem;
+        if (m_operations.writeFile(folder, name, bytes, &problem) == 0)
+            showProblem(this, tr("Could not create the file"), problem);
+    };
+    if (contents.picture.isNull()) {
+        write(contents.bytes);
+        return;
+    }
+    auto promise = std::make_shared<QPromise<QByteArray>>();
+    promise->future().then(this, write);
+    QThreadPool::globalInstance()->start([promise, picture = contents.picture] {
+        promise->start();
+        promise->addResult(pictureFile(picture));
+        promise->finish();
+    });
 }
 
 // ---- Names and new things ----
@@ -433,6 +467,17 @@ void MainWindow::jobFinished(const Operations::Job &job) {
     if (job.kind == Kind::Pack)
         archiveMade(job);
     switch (job.kind) {
+    case Kind::WriteFile:
+        if (!job.created.isEmpty()) {
+            const QByteArray &file = job.created.constFirst();
+            if (active()->folder() == parentOf(file) && !active()->showsFound())
+                active()->expectCursor(file);
+            m_notice->show(
+                tr("Pasted as “%1”. F2 gives it another name.").arg(readable(nameOf(file))),
+                tr("Undo"), [this] { m_operations.undo(); });
+            return;
+        }
+        [[fallthrough]];
     case Kind::Rename:
     case Kind::MakeFolder:
     case Kind::MakeFile:

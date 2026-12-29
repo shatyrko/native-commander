@@ -233,7 +233,7 @@ void Operations::forgetOldJobs() {
         if (job.state != JobState::Done)
             continue;
         const bool small = job.kind == JobKind::Rename || job.kind == JobKind::MakeFolder ||
-                           job.kind == JobKind::MakeFile;
+                           job.kind == JobKind::MakeFile || job.kind == JobKind::WriteFile;
         small ? dismiss(job.id) : over.append(job.id);
     }
     for (const JobId job : over.first(qMax<qsizetype>(0, over.size() - finishedMost)))
@@ -431,6 +431,17 @@ Operations::JobId Operations::makeFile(const QByteArray &parent, const QByteArra
     return job;
 }
 
+Operations::JobId Operations::writeFile(const QByteArray &parent, const QByteArray &name,
+                                        const QByteArray &contents, QString *problem) {
+    NcError error;
+    const JobId job =
+        nc_engine_write_file(m_engine->handle, bytesOf(parent), lengthOf(parent), bytesOf(name),
+                             lengthOf(name), bytesOf(contents), lengthOf(contents), &error);
+    if (job == 0 && problem)
+        *problem = QString::fromUtf8(error.message);
+    return job;
+}
+
 Operations::JobId Operations::pack(const PackOrder &order, QString *problem) {
     const QByteArray list = order.sources.join('\0');
     const QByteArray password = order.password.toUtf8();
@@ -615,6 +626,7 @@ QString describe(const Operations::Job &job) {
     case Kind::MakeFolder:
         return (over ? tr("Created folder %1") : tr("Creating folder %1")).arg(what);
     case Kind::MakeFile:
+    case Kind::WriteFile:
         return (over ? tr("Created file %1") : tr("Creating file %1")).arg(what);
     case Kind::Unpack:
         return (over ? tr("Extracted %1") : tr("Extracting %1")).arg(what);

@@ -205,6 +205,42 @@ fn folders_and_files_are_made_and_taken_back() {
 }
 
 #[test]
+fn a_file_is_written_from_the_memory() {
+    let world = World::new();
+    let a = world.path("a");
+    let write = |name: &str, contents: &str| {
+        let made = world.engine().write_file(&a, name.into(), contents.into());
+        world.done(made.unwrap())
+    };
+    let job = write("text.txt", "from the clipboard");
+    assert_eq!(job.created, [world.path("a/text.txt")]);
+    assert_eq!((job.files.done, job.bytes.done), (1, 18));
+    assert_eq!(read(world.path("a/text.txt")), "from the clipboard");
+    // The next one takes nothing away from the first.
+    let job = write("text.txt", "again");
+    assert_eq!(job.created, [world.path("a/text (2).txt")]);
+    assert_eq!(read(world.path("a/text.txt")), "from the clipboard");
+
+    // It has contents, so an undo puts it into the trash, and a redo brings it back.
+    world.done(world.engine().undo().unwrap());
+    assert_eq!(names_in(&a), ["text.txt"]);
+    assert_eq!(world.trash(), ["text (2).txt"]);
+    world.done(world.engine().redo().unwrap());
+    assert_eq!(read(world.path("a/text (2).txt")), "again");
+    // Somebody has worked on it since.
+    world.write("a/text (2).txt", "more than that");
+    let job = world.wait(world.engine().undo().unwrap());
+    assert_eq!(job.failures[0].kind, FailureKind::Changed);
+    assert_eq!(read(world.path("a/text (2).txt")), "more than that");
+    world.assert_tidy();
+
+    for bad in ["", "..", "x/y"] {
+        let refused = world.engine().write_file(&a, bad.into(), Vec::new());
+        assert!(refused.is_err(), "{bad:?}");
+    }
+}
+
+#[test]
 fn a_part_of_a_new_folder_may_exist() {
     let world = World::new();
     world.write("a/x/there", "1");

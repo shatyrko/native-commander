@@ -175,6 +175,7 @@ private:
                       Qt::DropAction action);
     void putOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed = false);
     void paste();
+    void pasteContents(const QByteArray &folder);
     void rename(Pane *pane, const QByteArray &path, const QString &newName);
     void askForNewFolder(Pane *pane);
     void askForNewFile();

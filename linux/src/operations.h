@@ -141,6 +141,7 @@ public:
         Redo = 8,
         Unpack = 9,
         Pack = 10,
+        WriteFile = 11, ///< A file with contents from the memory.
     };
     enum class JobState {
         Waiting = 0,
@@ -284,6 +285,9 @@ public:
     JobId makeFolder(const QByteArray &parent, const QByteArray &inside,
                      QString *problem = nullptr);
     JobId makeFile(const QByteArray &parent, const QByteArray &name, QString *problem = nullptr);
+    /// If the name is taken, the file gets a free one.
+    JobId writeFile(const QByteArray &parent, const QByteArray &name, const QByteArray &contents,
+                    QString *problem = nullptr);
     JobId pack(const PackOrder &order, QString *problem = nullptr);
     /// A name for a new archive, without an ending. Asks the disk.
     static QByteArray proposedName(const QList<QByteArray> &sources);

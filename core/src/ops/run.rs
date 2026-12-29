@@ -37,6 +37,7 @@ pub enum Task {
     Rename(Vec<(PathBuf, OsString)>),
     MakeFolder(PathBuf, PathBuf),
     MakeFile(PathBuf, OsString),
+    WriteFile(PathBuf, OsString, Vec<u8>),
     Pack(Box<PackRequest>),
     TurnBack(Way, Entry),
     /// An interrupted job, by the number of its journal.
@@ -215,7 +216,7 @@ fn selected_by(task: &Task, job: &Job) -> Vec<Selected> {
             goal: Some((parent.clone(), inside.clone().into_os_string())),
             item: None,
         }],
-        Task::MakeFile(parent, name) => vec![Selected {
+        Task::MakeFile(parent, name) | Task::WriteFile(parent, name, _) => vec![Selected {
             path: parent.join(name),
             goal: Some((parent.clone(), name.clone())),
             item: None,
@@ -279,6 +280,10 @@ fn work(worker: &mut Worker, task: Task) -> Result<(), Halt> {
             worker.job.set_counted();
             make::make_file(worker, &parent, &name);
             Ok(())
+        }
+        Task::WriteFile(parent, name, contents) => {
+            worker.job.set_counted();
+            make::write_file(worker, &parent, &name, &contents)
         }
         Task::Pack(request) => pack::pack(worker, &request),
         Task::TurnBack(_, entry) => turn_back(worker, &entry, &[]),
@@ -632,13 +637,18 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
                 }
             }
         }
-        (JobKind::Pack, _) => {
-            // The end of an archive is written last, and the password was never stored.
-            let failure = Failure::because(
-                &job.folder,
-                FailureKind::NotPossible,
-                "an archive cannot be continued, please make it again",
-            );
+        (kind @ (JobKind::Pack | JobKind::WriteFile), _) => {
+            let mut facts = record.facts.iter().flatten();
+            if facts.any(|fact| matches!(fact, Fact::Placed { .. })) {
+                return Ok(());
+            }
+            let reason = if kind == JobKind::Pack {
+                // Its end is written last, and the password was never stored.
+                "an archive cannot be continued, please make it again"
+            } else {
+                "its contents were only in the memory of the program"
+            };
+            let failure = Failure::because(&job.folder, FailureKind::NotPossible, reason);
             job.fail(failure, 0);
             Ok(())
         }

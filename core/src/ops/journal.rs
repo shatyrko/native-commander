@@ -746,6 +746,7 @@ impl Header {
                 8 => JobKind::Redo,
                 9 => JobKind::Unpack,
                 10 => JobKind::Pack,
+                11 => JobKind::WriteFile,
                 _ => return None,
             },
             token: String::from_utf8(fields.bytes()?).ok()?,

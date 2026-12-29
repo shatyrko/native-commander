@@ -14,7 +14,7 @@ use rustix::fs::readlinkat;
 use rustix::io::{Errno, pread};
 
 use super::job::{Halt, Worker};
-use super::journal::Fact;
+use super::make::place_new;
 use super::names::free_names;
 use super::sys;
 use super::tree::{Depth, OUTSIDE, OpenFolders, SourceWay, Tree, parent_of, split};
@@ -375,35 +375,16 @@ fn give_name(
     file: &OwnedFd,
 ) -> Result<(), Failure> {
     let job = worker.job.clone();
-    let target = |name: &OsStr| request.folder.join(name);
-    let failed = |name: &OsStr, error| Failure::system(target(name), error);
-    let item = sys::info_of(file)
-        .map_err(|error| failed(&request.name, error))?
-        .item;
+    let failed = |error| Failure::system(request.folder.join(&request.name), error);
+    let item = sys::info_of(file).map_err(failed)?.item;
     if request.replace && sys::info_at(folder, &request.name).is_ok() {
         // If the old one cannot go to the trash, it stays, and the new one gets another name.
         if let Err(failure) = worker.put_in_trash(folder, &request.folder, &request.name) {
             job.fail(failure, 0);
         }
     }
-    let names = std::iter::once(request.name.clone()).chain(free_names(&request.name, false));
-    for name in names {
-        let path = target(&name);
-        let fact = Fact::Placed {
-            path: path.clone(),
-            item,
-        };
-        match worker.rename_new(&fact, (folder, unfinished), (folder, &name)) {
-            Ok(_) => {
-                let _ = sys::make_durable(folder);
-                job.add_created(path);
-                return Ok(());
-            }
-            Err(Errno::EXIST) => {}
-            Err(error) => return Err(failed(&name, error)),
-        }
-    }
-    Err(failed(&request.name, Errno::EXIST))
+    let place = (folder, request.folder.as_path());
+    place_new(worker, place, unfinished, &request.name, item)
 }
 
 /// The name of a new archive, as a proposal: after the only source, or after the folder they are in.

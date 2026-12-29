@@ -393,6 +393,8 @@ pub enum JobKind {
     Redo = 8,
     Unpack = 9,
     Pack = 10,
+    /// A file with contents that the program had in its memory, such as a text from the clipboard.
+    WriteFile = 11,
 }
 
 /// Where a job is.

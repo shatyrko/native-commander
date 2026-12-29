@@ -123,7 +123,8 @@ typedef enum NcJobKind {
     NC_JOB_UNDO = 7,
     NC_JOB_REDO = 8,
     NC_JOB_UNPACK = 9,
-    NC_JOB_PACK = 10
+    NC_JOB_PACK = 10,
+    NC_JOB_WRITE_FILE = 11
 } NcJobKind;
 
 /* NcJob.state */
@@ -457,6 +458,13 @@ uint64_t nc_engine_make_folder(NcEngine *engine, const uint8_t *parent, size_t p
                                const uint8_t *inside, size_t inside_length, NcError *error);
 uint64_t nc_engine_make_file(NcEngine *engine, const uint8_t *parent, size_t parent_length,
                              const uint8_t *name, size_t name_length, NcError *error);
+/*
+ * Makes a file with contents that the caller has in its memory, which are copied. If the name is taken, the
+ * file gets a free one; the job says which in what it has created.
+ */
+uint64_t nc_engine_write_file(NcEngine *engine, const uint8_t *parent, size_t parent_length,
+                              const uint8_t *name, size_t name_length, const uint8_t *contents,
+                              size_t contents_length, NcError *error);
 
 /* The kinds of archives that can be made. */
 typedef enum NcPackFormat {
