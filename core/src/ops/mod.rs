@@ -1,0 +1,35 @@
+//! Copying, moving, renaming, deleting and creating, without losing anything.
+//!
+//! A program has one [`Engine`]. Commands go in, snapshots come out, and nothing is shared between the
+//! two: `docs/operations.md` has the rules that everything here follows.
+
+mod compare;
+mod copy;
+mod delete;
+mod engine;
+mod history;
+mod job;
+mod journal;
+mod make;
+mod meter;
+mod names;
+mod plan;
+mod queue;
+mod recover;
+mod rename;
+mod run;
+mod sys;
+mod transfer;
+mod trash;
+mod tree;
+mod types;
+mod undo;
+mod volume;
+
+pub use engine::{Config, Engine};
+pub use types::{
+    Amount, Answer, Conflict, ConflictState, Contents, Expected, Failure, FailureKind, JobId,
+    JobKind, JobSnapshot, JobState, Label, Note, NoteKind, PlanId, PlanSnapshot, PlanState,
+    Problem, ProblemKind, Question, Refused, Relation, Request, Side, TransferKind,
+};
+pub use volume::{Disk, NameRules, SystemVolumes, Volume, Volumes};

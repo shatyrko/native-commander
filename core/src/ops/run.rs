@@ -1,0 +1,495 @@
+//! What the thread of a job does from its first to its last moment.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::compare::{Order, compare, default_answer};
+use super::engine::Shared;
+use super::history::{Entry, Way};
+use super::job::{Halt, Job, Worker, lock};
+use super::journal::{Decided, End, Fact, Header, Record, Selected, boot, token};
+use super::plan::{Outcome, Plan};
+use super::sys::{self, Item};
+use super::transfer::{Options, Transfer};
+use super::tree::{Depth, Found, Tree, split};
+use super::types::{Failure, FailureKind, JobKind, JobState, NoteKind};
+use super::undo::{Handled, undo};
+use super::{delete, make, recover, rename};
+
+/// What a job is about.
+pub enum Task {
+    /// A copy or a move that a person has planned. The plan may still be counting.
+    Planned(Arc<Plan>),
+    /// The same without a plan, for a second try.
+    Transfer(Order, Options),
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    Rename(Vec<(PathBuf, OsString)>),
+    MakeFolder(PathBuf, PathBuf),
+    MakeFile(PathBuf, OsString),
+    TurnBack(Way, Entry),
+    /// An interrupted job, by the number of its journal.
+    Resume(u64),
+    CleanUp(u64),
+}
+
+/// Does the job. Whatever happens, the job has an end afterwards.
+pub fn run(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
+    let done = catch_unwind(AssertUnwindSafe(|| match task {
+        Task::Resume(number) => again(shared, job, number, true),
+        Task::CleanUp(number) => again(shared, job, number, false),
+        task => first_time(shared, job, task),
+    }));
+    if done.is_err() {
+        // The journal has no end, so the next start of the program can clean up.
+        let failure = Failure::because(
+            &job.folder,
+            FailureKind::System,
+            "an error in the program stopped the job",
+        );
+        job.fail(failure, 0);
+        job.finish(JobState::DoneWithFailures);
+    }
+}
+
+fn first_time(shared: &Arc<Shared>, job: &Arc<Job>, task: Task) {
+    let mut worker = Worker::new(shared.clone(), job.clone(), token());
+    let selected = selected_by(&task, job);
+    let undoes = match &task {
+        Task::TurnBack(_, entry) => entry.journals.last().copied(),
+        _ => None,
+    };
+    let header = Header {
+        kind: job.kind,
+        token: worker.token.clone(),
+        started: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |passed| passed.as_secs()),
+        items: job.items,
+        first_name: job.first_name.clone(),
+        undoes,
+        boot: boot(),
+    };
+    worker.journal = shared
+        .library
+        .as_ref()
+        .and_then(|library| library.create(&header, &selected).ok());
+    if worker.journal.is_none() {
+        job.note(NoteKind::NoJournal, &shared.state_dir);
+    }
+    if let Task::TurnBack(way, entry) = &task {
+        // Without a journal there is no number. Zero belongs to no journal.
+        let number = worker.journal.as_ref().map_or(0, |journal| journal.number);
+        lock(&shared.history).begin(number, *way, entry.clone());
+    }
+    let result = work(&mut worker, task);
+    end(worker, &header, result);
+}
+
+/// What the journal has to know to go on after a crash.
+fn selected_by(task: &Task, job: &Job) -> Vec<Selected> {
+    let transfer = |order: Order| {
+        let pairs = order.sources.into_iter().zip(order.goals);
+        pairs
+            .map(|(path, goal)| Selected {
+                path,
+                goal: Some((goal.folder, goal.name)),
+                item: None,
+            })
+            .collect()
+    };
+    match task {
+        Task::Planned(plan) => transfer(plan.order()),
+        Task::Transfer(order, _) => transfer(order.clone()),
+        Task::Trash(paths) | Task::Delete(paths) => {
+            let items = items_of(paths);
+            let pairs = paths.iter().zip(items);
+            pairs
+                .map(|(path, item)| Selected {
+                    path: path.clone(),
+                    goal: None,
+                    item,
+                })
+                .collect()
+        }
+        Task::Rename(changes) => changes
+            .iter()
+            .map(|(path, name)| Selected {
+                goal: path
+                    .parent()
+                    .map(|folder| (folder.to_owned(), name.clone())),
+                path: path.clone(),
+                item: None,
+            })
+            .collect(),
+        Task::MakeFolder(parent, inside) => vec![Selected {
+            path: parent.join(inside),
+            goal: Some((parent.clone(), inside.clone().into_os_string())),
+            item: None,
+        }],
+        Task::MakeFile(parent, name) => vec![Selected {
+            path: parent.join(name),
+            goal: Some((parent.clone(), name.clone())),
+            item: None,
+        }],
+        Task::TurnBack(..) | Task::Resume(_) | Task::CleanUp(_) => job
+            .selected
+            .iter()
+            .map(|path| Selected {
+                path: path.clone(),
+                goal: None,
+                item: None,
+            })
+            .collect(),
+    }
+}
+
+/// What the selected things are now, so that nothing else is deleted in their place after a crash.
+fn items_of(paths: &[PathBuf]) -> Vec<Option<Item>> {
+    let mut last = None;
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        let item = split(path).and_then(|(folder, name)| {
+            if last.as_ref().is_none_or(|(known, _)| *known != folder) {
+                last = Some((folder, sys::open_folder(folder).ok()));
+            }
+            let (_, open) = last.as_ref()?;
+            Some(sys::info_at(open.as_ref()?, name).ok()?.item)
+        });
+        items.push(item);
+    }
+    items
+}
+
+fn work(worker: &mut Worker, task: Task) -> Result<(), Halt> {
+    match task {
+        Task::Planned(plan) => {
+            let result = planned(worker, &plan);
+            plan.stop();
+            plan.join();
+            result
+        }
+        Task::Transfer(order, options) => transfer(worker, order, options, &[]),
+        Task::Trash(paths) => {
+            worker.job.set_counted();
+            make::trash(worker, &paths, &[])
+        }
+        Task::Delete(paths) => delete::delete(worker, paths, &[]),
+        Task::Rename(changes) => {
+            worker.job.set_counted();
+            rename::rename(worker, changes)
+        }
+        Task::MakeFolder(parent, inside) => {
+            worker.job.set_counted();
+            make::make_folder(worker, &parent, &inside);
+            Ok(())
+        }
+        Task::MakeFile(parent, name) => {
+            worker.job.set_counted();
+            make::make_file(worker, &parent, &name);
+            Ok(())
+        }
+        Task::TurnBack(_, entry) => turn_back(worker, &entry, &[]),
+        Task::Resume(_) | Task::CleanUp(_) => Ok(()),
+    }
+}
+
+// ---- Copy and move -----------------------------------------------------------------------------
+
+fn planned(worker: &mut Worker, plan: &Plan) -> Result<(), Halt> {
+    let job = worker.job.clone();
+    let (ready, answers, replace_for_good) = loop {
+        match plan.outcome(Duration::from_millis(50)) {
+            Outcome::Ready {
+                ready,
+                answers,
+                replace_for_good,
+            } => break (ready, answers, replace_for_good),
+            Outcome::Failed(failure) => {
+                job.fail(failure, 0);
+                return Ok(());
+            }
+            Outcome::Counting(found) => {
+                job.set_totals(found, true);
+                worker.check()?;
+            }
+        }
+    };
+    plan.stop();
+    let options = Options {
+        replace_for_good,
+        is_shallow: ready.is_shallow,
+        ..Options::default()
+    };
+    let answers = if ready.is_shallow {
+        Vec::new()
+    } else {
+        answers
+    };
+    let transfer_of_plan = Transfer::new(
+        worker,
+        ready.order.clone(),
+        ready.tree.clone(),
+        ready.comparison.clone(),
+        &answers,
+        options.clone(),
+    );
+    let left = transfer_of_plan.run(&answers)?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    // Some folders met something at their destination in the last moment. Now their contents matter.
+    let rest = Order {
+        kind: ready.order.kind,
+        sources: left
+            .iter()
+            .map(|&top| ready.order.sources[top].clone())
+            .collect(),
+        goals: left
+            .iter()
+            .map(|&top| ready.order.goals[top].clone())
+            .collect(),
+    };
+    let all = ready.tree.total();
+    let options = Options {
+        is_shallow: false,
+        before: Found {
+            files: all.files - left.len() as u64,
+            ..all
+        },
+        ..options
+    };
+    transfer(worker, rest, options, &[])
+}
+
+/// A copy or a move without a plan. What a person has `decided` before still counts; new questions
+/// come up while it works.
+fn transfer(
+    worker: &mut Worker,
+    order: Order,
+    options: Options,
+    decided: &[Decided],
+) -> Result<(), Halt> {
+    let job = worker.job.clone();
+    let before = options.before;
+    let tree = Tree::read(&order.sources, Depth::All, &mut |found| {
+        let sum = Found {
+            files: before.files + found.files,
+            folders: before.folders + found.folders,
+            bytes: before.bytes + found.bytes,
+        };
+        job.set_totals(sum, true);
+        job.halt().is_none()
+    });
+    let halted = || job.halt().unwrap_or(Halt::Cancelled);
+    let Some(tree) = tree else {
+        return Err(halted());
+    };
+    let shared = worker.shared.clone();
+    let compared = compare(
+        &tree,
+        &order,
+        &*shared.volumes,
+        &shared.trash_home,
+        &mut || job.halt().is_none(),
+    );
+    let comparison = match compared {
+        Ok(Some(comparison)) => comparison,
+        Ok(None) => return Err(halted()),
+        Err(failure) => {
+            job.fail(failure, 0);
+            return Ok(());
+        }
+    };
+    let answers: Vec<_> = comparison
+        .taken
+        .iter()
+        .map(|taken| {
+            let earlier = decided.iter().rev().find(|decided| {
+                decided.target == taken.conflict.target && decided.item == taken.item
+            });
+            earlier
+                .map(|decided| decided.answer)
+                .filter(|&answer| taken.conflict.allows(answer))
+                .or_else(|| default_answer(taken.conflict.relation, order.kind))
+        })
+        .collect();
+    let (tree, comparison) = (Arc::new(tree), Arc::new(comparison));
+    Transfer::new(worker, order, tree, comparison, &answers, options)
+        .run(&answers)
+        .map(|_| ())
+}
+
+// ---- Undo and redo -----------------------------------------------------------------------------
+
+/// `own` are facts that an interrupted run of this very job has written.
+fn turn_back(worker: &mut Worker, entry: &Entry, own: &[Option<Fact>]) -> Result<(), Halt> {
+    let shared = worker.shared.clone();
+    let read = |numbers: &[u64]| {
+        let library = shared.library.as_ref()?;
+        let mut facts = Vec::new();
+        for &number in numbers {
+            facts.extend(library.read(number).ok()?.facts);
+        }
+        Some(facts)
+    };
+    let (Some(facts), Some(mut done)) = (read(&entry.journals), read(&entry.tried)) else {
+        let failure = Failure::because(
+            &shared.state_dir,
+            FailureKind::Missing,
+            "the journal of this job cannot be read",
+        );
+        worker.job.fail(failure, 0);
+        return Ok(());
+    };
+    done.extend_from_slice(own);
+    undo(worker, facts, Handled::of(&done))
+}
+
+// ---- After a crash -----------------------------------------------------------------------------
+
+fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) {
+    let Some((lock, mut record)) = open_again(shared, number) else {
+        // Another window of the program works on it.
+        job.give_back_interrupted(number);
+        return;
+    };
+    let mut worker = Worker::new(shared.clone(), job.clone(), record.header.token.clone());
+    let journal = shared
+        .library
+        .as_ref()
+        .and_then(|library| library.go_on(number, lock, &record).ok());
+    if journal.is_none() {
+        job.note(NoteKind::NoJournal, &shared.state_dir);
+    }
+    worker.journal = journal;
+    recover::settle(&mut worker, &mut record);
+    let result = if go_on {
+        rest(&mut worker, &record)
+    } else {
+        if matches!(record.header.kind, JobKind::Copy | JobKind::Move) {
+            recover::finish_folders(&record);
+        }
+        Err(Halt::Cancelled)
+    };
+    end(worker, &record.header, result);
+}
+
+fn open_again(shared: &Shared, number: u64) -> Option<(File, Record)> {
+    let library = shared.library.as_ref()?;
+    let lock = library.lock(number).ok()??;
+    Some((lock, library.read(number).ok()?))
+}
+
+fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
+    let job = worker.job.clone();
+    let first = record.selected.first();
+    let goal = first.and_then(|selected| selected.goal.clone());
+    match (record.header.kind, goal) {
+        (JobKind::Copy | JobKind::Move, _) => {
+            let (order, options) = recover::rest_of_transfer(record);
+            if order.sources.is_empty() {
+                return Ok(());
+            }
+            transfer(worker, order, options, &record.decided)
+        }
+        (JobKind::Trash, _) => {
+            let (paths, items) = pairs(recover::rest_of_selection(record));
+            job.set_counted();
+            make::trash(worker, &paths, &items)
+        }
+        (JobKind::Delete, _) => {
+            let (paths, items) = pairs(recover::rest_of_selection(record));
+            delete::delete(worker, paths, &items)
+        }
+        (JobKind::Rename, _) => {
+            job.set_counted();
+            rename::rename(worker, recover::rest_of_renames(record))
+        }
+        (JobKind::MakeFolder, Some((parent, inside))) => {
+            job.set_counted();
+            if parent.join(&inside).is_dir() {
+                job.files.done.store(1, Relaxed);
+            } else {
+                make::make_folder(worker, &parent, &PathBuf::from(inside));
+            }
+            Ok(())
+        }
+        (JobKind::MakeFile, Some((parent, name))) => {
+            job.set_counted();
+            if record.facts.iter().flatten().next().is_none() {
+                make::make_file(worker, &parent, &name);
+            }
+            Ok(())
+        }
+        (JobKind::Undo | JobKind::Redo, _) => {
+            let number = worker.journal.as_ref().map_or(0, |journal| journal.number);
+            let busy = lock(&worker.shared.history).busy_with(number);
+            match busy {
+                Some((_, entry)) => turn_back(worker, &entry, &record.facts),
+                None => {
+                    let failure = Failure::because(
+                        &worker.shared.state_dir,
+                        FailureKind::Missing,
+                        "the journal of this job cannot be read",
+                    );
+                    job.fail(failure, 0);
+                    Ok(())
+                }
+            }
+        }
+        (JobKind::MakeFolder | JobKind::MakeFile, None) => Ok(()),
+    }
+}
+
+fn pairs(selected: Vec<Selected>) -> (Vec<PathBuf>, Vec<Option<Item>>) {
+    selected
+        .into_iter()
+        .map(|selected| (selected.path, selected.item))
+        .unzip()
+}
+
+// ---- The end -----------------------------------------------------------------------------------
+
+fn end(mut worker: Worker, header: &Header, result: Result<(), Halt>) {
+    let (shared, job) = (worker.shared.clone(), worker.job.clone());
+    worker.leave_queue();
+    let (end, state) = match result {
+        Err(Halt::Quitting) => {
+            // The journal has no end, so the next start of the program finds the job.
+            if let Some(journal) = &mut worker.journal {
+                journal.save();
+            }
+            job.finish(JobState::Interrupted);
+            return;
+        }
+        Err(Halt::Cancelled) => (End::Cancelled, JobState::Cancelled),
+        Ok(()) if job.has_failures() => (End::Failed, JobState::DoneWithFailures),
+        Ok(()) => (End::Done, JobState::Done),
+    };
+    let journal = worker.journal.take();
+    let is_broken = journal.as_ref().is_some_and(|journal| journal.is_broken());
+    let number = journal.as_ref().map_or(0, |journal| journal.number);
+    let can_undo = journal.is_some_and(|journal| journal.end(end));
+    if is_broken {
+        job.note(NoteKind::NoJournal, &shared.state_dir);
+    }
+    {
+        let mut history = lock(&shared.history);
+        match header.kind {
+            JobKind::Undo | JobKind::Redo => history.end(number, can_undo, end),
+            _ => history.add(number, header, can_undo),
+        }
+        if let Some(library) = &shared.library {
+            let gone = library.tidy(&history.in_use());
+            history.forget(&gone);
+        }
+    }
+    // Last, because whoever sees the end may ask for an undo at once.
+    job.finish(state);
+}

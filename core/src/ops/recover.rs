@@ -1,0 +1,377 @@
+//! Bringing order into what a crash has left behind.
+//!
+//! A fact is written before it is made true, so after a crash the newest ones may not have happened.
+//! One look at the disk tells: something with the right number has the right name, or it has not.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::{Path, PathBuf};
+
+use super::compare::{Goal, Order};
+use super::copy::copy_details;
+use super::delete::remove_tree;
+use super::job::Worker;
+use super::journal::{Fact, Record, Selected, boot};
+use super::names::{free_names, is_aside, is_unfinished_of};
+use super::sys::{self, Info, Item};
+use super::transfer::{Options, Ours, is_same};
+use super::trash::Place;
+use super::tree::{names_in, split};
+use super::types::{JobKind, TransferKind};
+
+/// Looks at many paths, usually in the same few folders.
+struct Look<'a> {
+    worker: &'a Worker,
+    last: Option<(PathBuf, Option<OwnedFd>, bool)>,
+}
+
+impl Look<'_> {
+    /// What has this name now, with whether files keep their numbers there.
+    fn at(&mut self, path: &Path) -> Option<(Info, bool)> {
+        let (folder, name) = split(path)?;
+        if self.last.as_ref().is_none_or(|(known, ..)| known != folder) {
+            let open = sys::open_folder(folder).ok();
+            let volumes = &self.worker.shared.volumes;
+            let stable = open
+                .as_ref()
+                .is_some_and(|open| volumes.of(open.as_fd(), folder).stable_ids);
+            self.last = Some((folder.to_owned(), open, stable));
+        }
+        let (_, open, stable) = self.last.as_ref()?;
+        let info = sys::info_at(open.as_ref()?, name).ok()?;
+        Some((info, *stable))
+    }
+
+    fn is_file(&mut self, path: &Path, item: &Item) -> bool {
+        self.at(path)
+            .is_some_and(|(info, stable)| match (stable, info.is_folder()) {
+                // Size and date may have changed since, but it is the same file.
+                (true, _) => info.item.inode == item.inode,
+                (false, true) => true,
+                (false, false) => is_same(&info.item, item, false),
+            })
+    }
+
+    fn is_folder(&mut self, path: &Path, inode: u64) -> bool {
+        self.at(path)
+            .is_some_and(|(info, stable)| info.is_folder() && (info.item.inode == inode || !stable))
+    }
+
+    fn has_happened(&mut self, fact: &Fact) -> bool {
+        match fact {
+            Fact::Placed { path, item } | Fact::MadeFile { path, item } => self.is_file(path, item),
+            Fact::Moved { to, item, .. } => self.is_file(to, item),
+            Fact::Trashed { file, item, .. } => self.is_file(file, item),
+            Fact::MadeFolder { path, inode } => self.is_folder(path, *inode),
+            Fact::Swapped {
+                a,
+                b,
+                inode_a,
+                inode_b,
+            } => {
+                let mut has = |path, inode| {
+                    self.at(path)
+                        .is_some_and(|(info, stable)| info.item.inode == inode || !stable)
+                };
+                has(a, *inode_a) && has(b, *inode_b)
+            }
+            Fact::SourceGone { from: path, .. }
+            | Fact::RemovedFolder { path, .. }
+            | Fact::RemovedFile { path, .. } => self.at(path).is_none(),
+        }
+    }
+}
+
+/// Finds out which facts are true, and removes or brings back everything that is half done.
+///
+/// Afterwards every file has a proper name, no unfinished one is left, and the journal is right.
+pub fn settle(worker: &mut Worker, record: &mut Record) {
+    check_facts(worker, record);
+    if let Some(first) = record.unfinished_whole.take() {
+        // The first of these facts is the folder itself. If it is not true, the folder never got its
+        // name, and everything in it is removed below.
+        if matches!(record.facts.get(first), Some(None)) {
+            for fact in &mut record.facts[first..] {
+                *fact = None;
+            }
+            if let Some(journal) = &mut worker.journal {
+                journal.void_all(first..record.facts.len());
+            }
+        }
+        if let Some(journal) = &mut worker.journal {
+            journal.whole_ends();
+        }
+    }
+    let mut seen = HashSet::new();
+    for path in &record.folders {
+        if seen.insert(path) {
+            remove_unfinished(path, &record.header.token);
+        }
+    }
+    bring_back_asides(worker, record);
+}
+
+fn check_facts(worker: &mut Worker, record: &mut Record) {
+    let is_transfer = matches!(record.header.kind, JobKind::Copy | JobKind::Move);
+    for index in record.durable..record.facts.len() {
+        let Some(fact) = record.facts[index].clone() else {
+            continue;
+        };
+        let mut look = Look { worker, last: None };
+        let mut is_true = look.has_happened(&fact);
+        if let Fact::Trashed {
+            from, file, info, ..
+        } = &fact
+        {
+            let place = Place {
+                file: file.clone(),
+                info: info.clone(),
+            };
+            if !is_true {
+                clean_trash(&mut look, record, from, &place);
+            } else if is_transfer && look.at(from).is_none() {
+                // It made room for something that then did not come.
+                let back = split(from).map(|(folder, name)| {
+                    super::undo::restore(&place, &sys::open_folder(folder)?, name)
+                });
+                is_true = !matches!(back, Some(Ok(())));
+            }
+        }
+        if !is_true {
+            record.facts[index] = None;
+            worker.void(index);
+        }
+    }
+}
+
+/// Something did not get into the trash. Its description may be there already, and perhaps the new file
+/// that was to change places with it.
+fn clean_trash(look: &mut Look<'_>, record: &Record, from: &Path, place: &Place) {
+    if let Some((found, _)) = look.at(&place.file) {
+        let is_ours = record.facts.iter().flatten().any(|fact| match fact {
+            Fact::Placed { path, item } => path == from && item.inode == found.item.inode,
+            Fact::MadeFolder { path, inode } => path == from && *inode == found.item.inode,
+            _ => false,
+        });
+        if !is_ours {
+            return;
+        }
+        let removed =
+            split(&place.file).map(|(folder, name)| remove_tree(&sys::open_folder(folder)?, name));
+        if !matches!(removed, Some(Ok(()))) {
+            return;
+        }
+    }
+    if let Some((folder, name)) = split(&place.info) {
+        let _ = sys::open_folder(folder).and_then(|folder| sys::remove_file(folder, name));
+    }
+}
+
+fn remove_unfinished(path: &Path, token: &str) {
+    let Ok(folder) = sys::open_folder(path) else {
+        return;
+    };
+    for name in names_in(&folder).unwrap_or_default() {
+        if is_unfinished_of(&name, token) {
+            let _ = remove_tree(&folder, &name);
+        }
+    }
+}
+
+/// Things that had to make room for a moment get their old name again, or one that is close to it.
+fn bring_back_asides(worker: &mut Worker, record: &mut Record) {
+    for index in (0..record.facts.len()).rev() {
+        let Some(Fact::Moved { from, to, item }) = record.facts[index].clone() else {
+            continue;
+        };
+        let (Some((path, aside)), Some(old)) = (split(&to), from.file_name()) else {
+            continue;
+        };
+        if !is_aside(aside) {
+            continue;
+        }
+        let Ok(folder) = sys::open_folder(path) else {
+            continue;
+        };
+        let Ok(info) = sys::info_at(&folder, aside) else {
+            continue;
+        };
+        if sys::rename_new(&folder, aside, &folder, old).is_ok() {
+            record.facts[index] = None;
+            worker.void(index);
+            continue;
+        }
+        for name in free_names(old, info.is_folder()) {
+            let fact = Fact::Moved {
+                from: to.clone(),
+                to: path.join(&name),
+                item,
+            };
+            let number = worker.fact(&fact);
+            match sys::rename_new(&folder, aside, &folder, &name) {
+                Ok(()) => {
+                    record.facts.push(Some(fact));
+                    break;
+                }
+                Err(error) => {
+                    record.facts.push(None);
+                    worker.void(number);
+                    if error != rustix::io::Errno::EXIST {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Folders are private while they are being filled. Those that stay get the details of their sources.
+pub fn finish_folders(record: &Record) {
+    let goals: HashMap<PathBuf, &Path> = record
+        .selected
+        .iter()
+        .filter_map(|selected| {
+            let (folder, name) = selected.goal.as_ref()?;
+            Some((folder.join(name), selected.path.as_path()))
+        })
+        .chain(
+            record
+                .aliases
+                .iter()
+                .map(|(source, target)| (target.clone(), source.as_path())),
+        )
+        .collect();
+    for fact in record.facts.iter().flatten().rev() {
+        let Fact::MadeFolder { path, inode } = fact else {
+            continue;
+        };
+        let source = path.ancestors().find_map(|above| {
+            let inside = path.strip_prefix(above).ok()?;
+            Some(goals.get(above)?.join(inside))
+        });
+        let (Some(source), Ok(to)) = (source, sys::open_folder(path)) else {
+            continue;
+        };
+        let (Ok(from), Ok(now)) = (sys::open_folder(&source), sys::info_of(&to)) else {
+            continue;
+        };
+        if now.item.inode == *inode && now.mode == 0o700 {
+            if let Ok(info) = sys::info_of(&from) {
+                let _ = copy_details(&from, &to, &info);
+            }
+        }
+    }
+}
+
+/// What is left of a copy or a move, with everything that the first run has found out.
+pub fn rest_of_transfer(record: &Record) -> (Order, Options) {
+    let kind = if record.header.kind == JobKind::Move {
+        TransferKind::Move
+    } else {
+        TransferKind::Copy
+    };
+    let mut options = Options {
+        aliases: record.aliases.iter().cloned().collect(),
+        replace_for_good: record.replace_for_good,
+        ..Options::default()
+    };
+    let was_restarted = record.header.boot.is_empty() || record.header.boot != boot();
+    let mut gone: HashSet<&Path> = HashSet::new();
+    for (index, fact) in record.facts.iter().enumerate() {
+        match fact {
+            Some(Fact::Placed { path, item }) => {
+                options.ours.insert(path.clone(), Ours::File(*item));
+                if was_restarted && index >= record.durable {
+                    options.doubtful.insert(path.clone());
+                }
+            }
+            Some(Fact::MadeFolder { path, inode }) => {
+                options.ours.insert(path.clone(), Ours::Folder(*inode));
+            }
+            Some(Fact::Moved { from, .. } | Fact::SourceGone { from, .. }) => {
+                gone.insert(from);
+            }
+            Some(Fact::RemovedFolder { path, .. }) => {
+                gone.insert(path);
+            }
+            _ => {}
+        }
+    }
+    let mut order = Order {
+        kind,
+        sources: Vec::new(),
+        goals: Vec::new(),
+    };
+    for selected in &record.selected {
+        if let (Some((folder, name)), false) =
+            (&selected.goal, gone.contains(selected.path.as_path()))
+        {
+            order.sources.push(selected.path.clone());
+            order.goals.push(Goal {
+                folder: folder.clone(),
+                name: name.clone(),
+            });
+        }
+    }
+    (order, options)
+}
+
+/// Selected items that are still there. The others are deleted or in the trash already.
+pub fn rest_of_selection(record: &Record) -> Vec<Selected> {
+    let in_trash: HashSet<&Path> = record
+        .facts
+        .iter()
+        .flatten()
+        .filter_map(|fact| match fact {
+            Fact::Trashed { from, .. } => Some(from.as_path()),
+            _ => None,
+        })
+        .collect();
+    let is_left = |selected: &&Selected| {
+        !in_trash.contains(selected.path.as_path())
+            && split(&selected.path).is_some_and(|(folder, name)| {
+                let found = sys::open_folder(folder).and_then(|open| sys::info_at(open, name));
+                !matches!(found, Err(rustix::io::Errno::NOENT))
+            })
+    };
+    record.selected.iter().filter(is_left).cloned().collect()
+}
+
+/// New names that are still to be given: the present path of each item and its new name.
+pub fn rest_of_renames(record: &Record) -> Vec<(PathBuf, OsString)> {
+    // Who is where now.
+    let mut now: HashMap<PathBuf, usize> = record
+        .selected
+        .iter()
+        .enumerate()
+        .map(|(index, selected)| (selected.path.clone(), index))
+        .collect();
+    for fact in record.facts.iter().flatten() {
+        match fact {
+            Fact::Moved { from, to, .. } => {
+                if let Some(index) = now.remove(from) {
+                    now.insert(to.clone(), index);
+                }
+            }
+            Fact::Swapped { a, b, .. } => {
+                let (at_a, at_b) = (now.remove(a), now.remove(b));
+                now.extend(at_a.map(|index| (b.clone(), index)));
+                now.extend(at_b.map(|index| (a.clone(), index)));
+            }
+            _ => {}
+        }
+    }
+    let mut rest: Vec<(usize, PathBuf, OsString)> = now
+        .into_iter()
+        .filter_map(|(path, index)| {
+            let (_, name) = record.selected[index].goal.as_ref()?;
+            let is_done = path.file_name() == Some(OsStr::new(name));
+            (!is_done).then(|| (index, path, name.clone()))
+        })
+        .collect();
+    rest.sort_unstable_by_key(|(index, ..)| *index);
+    rest.into_iter()
+        .map(|(_, path, name)| (path, name))
+        .collect()
+}

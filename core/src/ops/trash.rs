@@ -1,0 +1,587 @@
+//! The trash as freedesktop.org describes it, so that every other program finds what we put there.
+//!
+//! <https://specifications.freedesktop.org/trash-spec/latest/>
+//!
+//! Nothing is ever copied into a trash: a file goes to a trash on its own file system or to none. The
+//! caller then has to ask the person. Nothing here deletes instead.
+
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use rustix::fs::{Access, AtFlags, accessat};
+use rustix::io::Errno;
+
+use super::names::{free_names, shortened};
+use super::sys::{self, Info, Result};
+use super::volume::Volume;
+
+const INFO_ENDING: &str = ".trashinfo";
+/// So that the name with its ending and a number still fits.
+const LONGEST_NAME: usize = 255 - INFO_ENDING.len();
+
+/// All trash folders that were needed so far.
+pub struct Trash {
+    /// The folder in which the trash of the person is: `XDG_DATA_HOME`.
+    home: PathBuf,
+    cans: HashMap<u64, Option<Rc<Can>>>,
+    /// The last folder something was taken from, and its path without links.
+    last: Option<(PathBuf, PathBuf)>,
+}
+
+/// One trash folder.
+#[derive(Debug)]
+pub struct Can {
+    files: OwnedFd,
+    info: OwnedFd,
+    path: PathBuf,
+    /// Where its file system is attached. `None` for the trash of the person, which stores full paths.
+    top: Option<PathBuf>,
+}
+
+/// Where something is in the trash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub file: PathBuf,
+    pub info: PathBuf,
+}
+
+/// Hears where something will be before it goes there, and that it did not go there after all.
+pub trait Witness {
+    fn before(&mut self, place: &Place);
+    fn not_after_all(&mut self);
+}
+
+impl Trash {
+    pub fn new(home: PathBuf) -> Self {
+        Self {
+            home,
+            cans: HashMap::new(),
+            last: None,
+        }
+    }
+
+    /// The trash for the things in this folder. Made if it can be made.
+    pub fn for_folder(&mut self, device: u64, volume: impl FnOnce() -> Volume) -> Option<Rc<Can>> {
+        let home = &self.home;
+        self.cans
+            .entry(device)
+            .or_insert_with(|| {
+                let can = if device_near(home) == Some(device) {
+                    open_home(home).ok()
+                } else {
+                    open_top(&volume().root, device)
+                };
+                can.map(Rc::new)
+            })
+            .clone()
+    }
+
+    /// Whether there would be a trash. Makes nothing.
+    pub fn is_possible(home: &Path, volume: &Volume) -> bool {
+        if !cfg!(target_os = "linux") {
+            return false;
+        }
+        if device_near(home) == Some(volume.device) {
+            return true;
+        }
+        let Ok(top) = sys::open_folder(&volume.root) else {
+            return false;
+        };
+        if !sys::info_of(&top).is_ok_and(|info| info.device == volume.device) {
+            return false;
+        }
+        if shared_folder(&top).is_some() {
+            return true;
+        }
+        match sys::info_at(&top, &own_name()) {
+            Ok(info) => is_mine(&info),
+            Err(_) => accessat(
+                &top,
+                ".",
+                Access::WRITE_OK | Access::EXEC_OK,
+                AtFlags::EACCESS,
+            )
+            .is_ok(),
+        }
+    }
+
+    /// The path without links of something in a folder.
+    pub fn real_path(&mut self, folder: &Path, name: &OsStr) -> PathBuf {
+        if self.last.as_ref().is_none_or(|(known, _)| known != folder) {
+            let real = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+            self.last = Some((folder.to_owned(), real));
+        }
+        match &self.last {
+            Some((_, real)) => real.join(name),
+            None => folder.join(name),
+        }
+    }
+}
+
+/// The file system of a folder, or of the closest one above it that exists.
+fn device_near(path: &Path) -> Option<u64> {
+    path.ancestors()
+        .find_map(|folder| sys::open_folder(folder).ok())
+        .and_then(|folder| sys::info_of(folder).ok())
+        .map(|info| info.device)
+}
+
+fn user() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+
+fn own_name() -> OsString {
+    OsString::from(format!(".Trash-{}", user()))
+}
+
+fn is_mine(info: &Info) -> bool {
+    info.is_folder() && info.owner == user()
+}
+
+#[cfg(target_os = "linux")]
+fn open_home(home: &Path) -> Result<Can> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)
+        .map_err(|error| Errno::from_io_error(&error).unwrap_or(Errno::IO))?;
+    let folder = sys::open_folder(home)?;
+    let name = OsStr::new("Trash");
+    make_if_missing(&folder, name)?;
+    // The person may have made this one a link to another place, as long as it is the same disk.
+    let path = home.join(name);
+    let trash = sys::open_folder(&path)?;
+    if sys::info_of(&trash)?.device != sys::info_of(&folder)?.device {
+        return Err(Errno::XDEV);
+    }
+    Can::open(&trash, path, None)
+}
+
+/// macOS keeps its trash in its own way. The window asks the system for that.
+#[cfg(not(target_os = "linux"))]
+fn open_home(_: &Path) -> Result<Can> {
+    Err(Errno::OPNOTSUPP)
+}
+
+/// The trash of a file system that is not the one of the home folder.
+fn open_top(root: &Path, device: u64) -> Option<Can> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let top = sys::open_folder(root).ok()?;
+    // Part of a file system that is attached somewhere else has no top folder of its own.
+    if sys::info_of(&top).ok()?.device != device {
+        return None;
+    }
+    if let Some(shared) = shared_folder(&top) {
+        let name = OsString::from(user().to_string());
+        let path = root.join(".Trash").join(&name);
+        if let Some(can) = open_own(&shared, &name, path, root) {
+            return Some(can);
+        }
+    }
+    let name = own_name();
+    let path = root.join(&name);
+    open_own(&top, &name, path, root)
+}
+
+/// The `.Trash` that an administrator made for everybody. It must be a real folder with the sticky bit,
+/// otherwise somebody could have put it there to collect the files of others.
+fn shared_folder(top: &OwnedFd) -> Option<OwnedFd> {
+    let shared = sys::open_folder_at(top, OsStr::new(".Trash")).ok()?;
+    let info = sys::info_of(&shared).ok()?;
+    (info.mode & 0o1000 != 0).then_some(shared)
+}
+
+fn open_own(folder: &OwnedFd, name: &OsStr, path: PathBuf, root: &Path) -> Option<Can> {
+    make_if_missing(folder, name).ok()?;
+    let own = sys::open_folder_at(folder, name).ok()?;
+    if !sys::info_of(&own).is_ok_and(|info| is_mine(&info)) {
+        return None;
+    }
+    Can::open(&own, path, Some(root.to_owned())).ok()
+}
+
+fn make_if_missing(folder: &OwnedFd, name: &OsStr) -> Result<()> {
+    match sys::create_folder(folder, name, 0o700) {
+        Err(Errno::EXIST) => Ok(()),
+        other => other,
+    }
+}
+
+impl Can {
+    fn open(trash: &OwnedFd, path: PathBuf, top: Option<PathBuf>) -> Result<Self> {
+        let part = |name: &str| {
+            make_if_missing(trash, OsStr::new(name))?;
+            sys::open_folder_at(trash, OsStr::new(name))
+        };
+        Ok(Self {
+            files: part("files")?,
+            info: part("info")?,
+            path,
+            top,
+        })
+    }
+
+    /// Whether a path is in this trash already, or has this trash inside.
+    pub fn touches(&self, path: &Path) -> bool {
+        let trash = self
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| self.path.clone());
+        path.starts_with(&trash) || trash.starts_with(path)
+    }
+
+    /// Moves something to the trash. `path` is its full path without links.
+    pub fn put(
+        &self,
+        folder: &OwnedFd,
+        name: &OsStr,
+        path: &Path,
+        witness: &mut dyn Witness,
+    ) -> Result<Place> {
+        let is_folder = sys::info_at(folder, name)?.is_folder();
+        self.with_a_free_name(name, is_folder, path, witness, |place| {
+            sys::rename_new(folder, name, &self.files, place)
+        })
+    }
+
+    /// Puts a finished new file, which has the name `new`, in the place of an old one and the old one
+    /// into the trash.
+    ///
+    /// The new one waits in the trash under the name that the old one will have there. Then the two
+    /// change places in one step. So at every moment there is a whole file under `name`, and the old
+    /// file is never under a name that looks like something to clean up.
+    ///
+    /// `Ok(None)` if the file system cannot do that. Then nothing has changed.
+    pub fn exchange(
+        &self,
+        folder: &OwnedFd,
+        new: &OsStr,
+        name: &OsStr,
+        path: &Path,
+        witness: &mut dyn Witness,
+    ) -> Result<Option<Place>> {
+        let is_folder = sys::info_at(folder, name)?.is_folder();
+        let mut back = Ok(());
+        let done = self.with_a_free_name(name, is_folder, path, witness, |place| {
+            sys::rename_new(folder, new, &self.files, place)?;
+            let failure = match sys::exchange(&self.files, place, folder, name) {
+                Ok(true) => return Ok(()),
+                Ok(false) => Errno::NOSYS,
+                Err(error) => error,
+            };
+            back = sys::rename_new(&self.files, place, folder, new);
+            Err(failure)
+        });
+        back?;
+        match done {
+            Ok(place) => Ok(Some(place)),
+            Err(Errno::NOSYS) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Claims a name by writing the description first, as the specification demands, then moves.
+    fn with_a_free_name(
+        &self,
+        name: &OsStr,
+        is_folder: bool,
+        path: &Path,
+        witness: &mut dyn Witness,
+        mut fill: impl FnMut(&OsStr) -> Result<()>,
+    ) -> Result<Place> {
+        let short = OsStr::from_bytes(shortened(name.as_bytes(), LONGEST_NAME - 16));
+        let first = std::iter::once(short.to_owned());
+        for candidate in first.chain(free_names(short, is_folder)) {
+            let mut info_name = candidate.clone();
+            info_name.push(INFO_ENDING);
+            let description = match sys::create_file(&self.info, &info_name, 0o600) {
+                Err(Errno::EXIST) => continue,
+                other => other?,
+            };
+            let place = Place {
+                file: self.path.join("files").join(&candidate),
+                info: self.path.join("info").join(&info_name),
+            };
+            witness.before(&place);
+            let result =
+                write_all(&description, &self.describe(path)).and_then(|()| fill(&candidate));
+            match result {
+                Ok(()) => return Ok(place),
+                Err(error) => {
+                    witness.not_after_all();
+                    let _ = sys::remove_file(&self.info, &info_name);
+                    // A file without a description, left behind by some other program.
+                    if error != Errno::EXIST {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Err(Errno::EXIST)
+    }
+
+    fn describe(&self, path: &Path) -> Vec<u8> {
+        let path = match &self.top {
+            Some(top) => {
+                let top = top.canonicalize().unwrap_or_else(|_| top.clone());
+                path.strip_prefix(&top).unwrap_or(path)
+            }
+            None => path,
+        };
+        let mut text = b"[Trash Info]\nPath=".to_vec();
+        text.extend_from_slice(encoded(path).as_bytes());
+        text.extend_from_slice(format!("\nDeletionDate={}\n", now_here()).as_bytes());
+        text
+    }
+}
+
+fn write_all(file: &OwnedFd, mut text: &[u8]) -> Result<()> {
+    while !text.is_empty() {
+        let written = rustix::io::write(file, text)?;
+        text = &text[written..];
+    }
+    Ok(())
+}
+
+/// The path as it stands in a web address.
+fn encoded(path: &Path) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~!$&'()*+,;=:@".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// The time on the wall here, as the specification wants it: `2004-08-31T22:32:08`.
+fn now_here() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |passed| passed.as_secs());
+    let mut parts = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let now = libc::time_t::try_from(now).unwrap_or(0);
+    // SAFETY: both pointers are valid for the call. The function fills `parts` or returns null.
+    let parts = unsafe {
+        if libc::localtime_r(&now, parts.as_mut_ptr()).is_null() {
+            return "1970-01-01T00:00:00".to_owned();
+        }
+        parts.assume_init()
+    };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        parts.tm_year + 1900,
+        parts.tm_mon + 1,
+        parts.tm_mday,
+        parts.tm_hour,
+        parts.tm_min,
+        parts.tm_sec
+    )
+}
+
+/// Reads the path back from a description. Only the tests need it: the journal knows more.
+#[cfg(test)]
+pub fn decoded(text: &str) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let digits = [bytes.next().unwrap(), bytes.next().unwrap()];
+            let digits = std::str::from_utf8(&digits).unwrap().to_owned();
+            out.push(u8::from_str_radix(&digits, 16).unwrap());
+        } else {
+            out.push(byte);
+        }
+    }
+    PathBuf::from(OsString::from_vec(out))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::ops::volume::{SystemVolumes, Volumes};
+    use std::fs;
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use tempfile::{TempDir, tempdir};
+
+    struct Nobody;
+    impl Witness for Nobody {
+        fn before(&mut self, _: &Place) {}
+        fn not_after_all(&mut self) {}
+    }
+
+    /// A folder that plays the top folder of a disk.
+    struct Fixture {
+        temp: TempDir,
+        device: u64,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let temp = tempdir().unwrap();
+            let folder = sys::open_folder(temp.path()).unwrap();
+            let device = sys::info_of(&folder).unwrap().device;
+            Self { temp, device }
+        }
+
+        fn top(&self) -> Option<Can> {
+            open_top(self.temp.path(), self.device)
+        }
+
+        fn own(&self) -> PathBuf {
+            self.temp.path().join(own_name())
+        }
+
+        fn put(&self, can: &Can, name: &OsStr) -> Place {
+            let folder = sys::open_folder(self.temp.path()).unwrap();
+            let path = self.temp.path().canonicalize().unwrap().join(name);
+            can.put(&folder, name, &path, &mut Nobody).unwrap()
+        }
+    }
+
+    fn path_in(info: &Path) -> PathBuf {
+        let text = fs::read_to_string(info).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("[Trash Info]"));
+        let path = decoded(lines.next().unwrap().strip_prefix("Path=").unwrap());
+        let date = lines.next().unwrap().strip_prefix("DeletionDate=").unwrap();
+        assert_eq!(date.len(), 19);
+        assert_eq!(&date[10..11], "T");
+        assert_eq!(lines.next(), None);
+        path
+    }
+
+    #[test]
+    fn a_trash_at_the_top_of_a_disk_stores_relative_paths() {
+        let fixture = Fixture::new();
+        let can = fixture.top().unwrap();
+        assert_eq!(can.path, fixture.own());
+        let mode = fs::metadata(fixture.own()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+
+        let name = OsStr::from_bytes(b"100% \xff\nnew");
+        fs::write(fixture.temp.path().join(name), "text").unwrap();
+        let place = fixture.put(&can, name);
+        assert_eq!(fs::read_to_string(&place.file).unwrap(), "text");
+        assert_eq!(path_in(&place.info), Path::new(name));
+        assert!(!fixture.temp.path().join(name).exists());
+    }
+
+    #[test]
+    fn the_shared_folder_counts_only_if_it_is_sticky_and_no_link() {
+        let fixture = Fixture::new();
+        let shared = fixture.temp.path().join(".Trash");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(fixture.top().unwrap().path, fixture.own());
+
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert_eq!(fixture.top().unwrap().path, shared.join(user().to_string()));
+
+        let elsewhere = fixture.temp.path().join("elsewhere");
+        fs::rename(&shared, &elsewhere).unwrap();
+        symlink(&elsewhere, &shared).unwrap();
+        assert_eq!(fixture.top().unwrap().path, fixture.own());
+    }
+
+    #[test]
+    fn a_link_in_the_place_of_the_own_trash_is_refused() {
+        let fixture = Fixture::new();
+        let elsewhere = fixture.temp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        symlink(&elsewhere, fixture.own()).unwrap();
+        assert!(fixture.top().is_none());
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn two_things_of_the_same_name_both_fit() {
+        let fixture = Fixture::new();
+        let can = fixture.top().unwrap();
+        let path = fixture.temp.path().join("a.txt");
+        let mut places = Vec::new();
+        for text in ["1", "2", "3"] {
+            fs::write(&path, text).unwrap();
+            places.push(fixture.put(&can, OsStr::new("a.txt")));
+        }
+        assert!(places[1].file.ends_with("files/a (2).txt"));
+        assert!(places[2].info.ends_with("info/a (3).txt.trashinfo"));
+        for (place, text) in places.iter().zip(["1", "2", "3"]) {
+            assert_eq!(fs::read_to_string(&place.file).unwrap(), text);
+            assert_eq!(path_in(&place.info), Path::new("a.txt"));
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_description_is_not_replaced() {
+        let fixture = Fixture::new();
+        let can = fixture.top().unwrap();
+        let orphan = fixture.own().join("files/a");
+        fs::write(&orphan, "old").unwrap();
+        fs::write(fixture.temp.path().join("a"), "new").unwrap();
+        let place = fixture.put(&can, OsStr::new("a"));
+        assert!(place.file.ends_with("a (2)"));
+        assert_eq!(fs::read_to_string(orphan).unwrap(), "old");
+        assert!(!fixture.own().join("info/a.trashinfo").exists());
+    }
+
+    #[test]
+    fn a_very_long_name_is_shortened_only_in_the_trash() {
+        let fixture = Fixture::new();
+        let can = fixture.top().unwrap();
+        let name = "x".repeat(255);
+        fs::write(fixture.temp.path().join(&name), "").unwrap();
+        let place = fixture.put(&can, OsStr::new(&name));
+        assert!(place.file.exists());
+        assert_eq!(path_in(&place.info), Path::new(&name));
+    }
+
+    #[test]
+    fn the_new_file_and_the_old_one_change_places() {
+        let fixture = Fixture::new();
+        let can = fixture.top().unwrap();
+        let root = fixture.temp.path();
+        fs::write(root.join("a"), "old").unwrap();
+        fs::write(root.join("unfinished"), "new").unwrap();
+        let folder = sys::open_folder(root).unwrap();
+        let (new, name) = (OsStr::new("unfinished"), OsStr::new("a"));
+        let place = can
+            .exchange(&folder, new, name, &root.join("a"), &mut Nobody)
+            .unwrap()
+            .expect("tmpfs, btrfs, ext4 and xfs can exchange");
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&place.file).unwrap(), "old");
+        assert!(!root.join("unfinished").exists());
+    }
+
+    #[test]
+    fn the_home_trash_is_used_on_its_own_disk_and_stores_full_paths() {
+        let fixture = Fixture::new();
+        let home = fixture.temp.path().join("data");
+        let mut trash = Trash::new(home.clone());
+        let folder = sys::open_folder(fixture.temp.path()).unwrap();
+        let volume = || SystemVolumes.of(folder.as_fd(), fixture.temp.path());
+        assert!(Trash::is_possible(&home, &volume()));
+        assert!(!home.exists());
+        let can = trash.for_folder(fixture.device, volume).unwrap();
+        fs::write(fixture.temp.path().join("a b"), "").unwrap();
+        let place = fixture.put(&can, OsStr::new("a b"));
+        assert_eq!(place.file, home.join("Trash/files/a b"));
+        let real = fixture.temp.path().canonicalize().unwrap();
+        assert_eq!(path_in(&place.info), real.join("a b"));
+        assert!(can.touches(&home.canonicalize().unwrap()));
+        assert!(!can.touches(&real.join("other")));
+    }
+}
