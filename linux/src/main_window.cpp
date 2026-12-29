@@ -2,7 +2,9 @@
 
 #include "dialog.h"
 #include "format.h"
+#include "job_panel.h"
 #include "menu.h"
+#include "notice.h"
 #include "palette.h"
 #include "quick_view.h"
 #include "theme.h"
@@ -55,12 +57,19 @@ QByteArray visitsFile() {
     return QFile::encodeName(Store::folder() + "/visits"_L1);
 }
 
+/// The journal of the operations: what was done, for undoing it, and what a crash interrupted.
+QByteArray operationsFolder() {
+    return QFile::encodeName(Store::folder() + "/operations"_L1);
+}
+
 } // namespace
 
 MainWindow::MainWindow(Store &store, QWidget *parent)
-    : QWidget(parent), m_store(store), m_commands(this), m_visits(visitsFile()),
-      m_placesCard(new SideCard(this)), m_places(new Places(store, m_placesCard)),
-      m_toolbar(nullptr), m_panes{new Pane(this), new Pane(this)} {
+    : QWidget(parent), m_store(store), m_operations(operationsFolder()), m_commands(this),
+      m_visits(visitsFile()), m_placesCard(new SideCard(this)),
+      m_places(new Places(store, m_placesCard)), m_toolbar(nullptr),
+      m_panes{new Pane(this), new Pane(this)}, m_jobBar(new JobBar(m_operations, this)),
+      m_notice(new Notice(this)) {
     setWindowTitle(u"Native Commander"_s);
     setWindowFlag(Qt::FramelessWindowHint);
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -86,6 +95,7 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
 
     connectPane(0);
     connectPane(1);
+    connectOperations();
     connect(&Theme::the(), &Theme::changed, this, [this] {
         place();
         update();
@@ -102,6 +112,7 @@ void MainWindow::connectPane(int index) {
     connect(pane, &Pane::opened, this, [this, pane](const QString &error) {
         if (error.isEmpty())
             rememberFolder(pane->folder());
+        updateExpected();
         updateFilterCount();
         m_toolbar->updateStates();
     });
@@ -123,6 +134,10 @@ void MainWindow::connectPane(int index) {
     connect(pane, &Pane::marksMenuWanted, this, &MainWindow::showMarksMenu);
     connect(pane->list(), &FileList::marksChanged, this, &MainWindow::updateFilterCount);
     connect(pane->list(), &FileList::escaped, this, [this] { m_toolbar->filter()->clear(); });
+    connect(pane->list(), &FileList::dropped, this, &MainWindow::filesDropped);
+    connect(
+        pane->list(), &FileList::renameWanted, this,
+        [this, pane](const QByteArray &path, const QString &name) { rename(pane, path, name); });
 }
 
 void MainWindow::start(const QByteArray &left, const QByteArray &right) {
@@ -158,6 +173,7 @@ void MainWindow::start(const QByteArray &left, const QByteArray &right) {
 
 void MainWindow::addCommands() {
     addFileCommands();
+    addOperationCommands();
     addNavigationCommands();
     addMarkCommands();
     addViewCommands();
@@ -216,6 +232,11 @@ void MainWindow::addNavigationCommands() {
                            m_commands.run(u"view.places"_s);
                        m_places->takeKeys();
                    });
+
+    m_commands
+        .add(u"go.placesMenu"_s, go, tr("Places as a Menu"), Icon::Star, u"Ctrl+Shift+L"_s,
+             [this] { showPlacesMenu(); })
+        .possible = [this] { return !m_store.settings.placesShown; };
 
     const QString tabs = tr("Tabs");
     m_commands.add(u"tab.new"_s, tabs, tr("New Tab"), Icon::Plus, u"Ctrl+T"_s,
@@ -502,6 +523,10 @@ void MainWindow::saveState() {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (!mayQuit()) {
+        event->ignore();
+        return;
+    }
     saveState();
     m_visits.save();
     m_store.saveNow();
@@ -568,7 +593,14 @@ void MainWindow::place() {
 
     const int top = bar;
     const int room = width() - left - edge;
-    const int bottom = height() - edge;
+    int bottom = height() - edge;
+    m_jobBar->setVisible(m_jobBar->isUseful());
+    if (m_jobBar->isUseful()) {
+        const int tall = m_jobBar->sizeHint().height();
+        m_jobBar->setGeometry(left, bottom - tall, room, tall);
+        bottom -= tall + space;
+    }
+    m_notice->setBottom(height() - bottom);
     pane(m_active)->show();
     pane(1 - m_active)->setVisible(!m_onePane);
     if (m_onePane) {
@@ -618,8 +650,9 @@ MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges) co
         if (position.x() > right && position.x() <= right + px(gap) + 1)
             return Grip::PlacesWidth;
     }
-    if (!m_onePane && position.y() >= pane(0)->y() && position.x() > pane(0)->geometry().right() &&
-        position.x() < pane(1)->x())
+    if (!m_onePane && position.y() >= pane(0)->y() &&
+        position.y() <= pane(0)->geometry().bottom() &&
+        position.x() > pane(0)->geometry().right() && position.x() < pane(1)->x())
         return Grip::Split;
     return Grip::None;
 }
@@ -739,7 +772,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         if (marks.count <= 1)
             add({"go.open", "file.view", "file.edit", "tab.newFromFolder", "go.inOther"});
         add({"edit.copy", "edit.cut", "edit.paste"});
-        add({"file.copy", "file.move"});
+        add({"file.copy", "file.move", "file.copyHere"});
         if (marks.count > 1)
             add({"edit.copyName", "edit.copyPath"});
         else

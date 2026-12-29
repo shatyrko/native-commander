@@ -27,7 +27,7 @@ struct ColumnSetup {
 
 /// Files that a running job is going to create here, drawn pale until they are there.
 struct ExpectedFile {
-    QString name;
+    QByteArray name;
     bool folder = false;
     double done = 0; ///< From 0 to 1.
 };
@@ -95,7 +95,8 @@ public:
     bool isHeldStill() const { return m_held > 0 || m_rename; }
     void holdStill(bool hold);
 
-    void setExpected(QList<ExpectedFile> files);
+    /// Those that have a row by now are drawn there.
+    void setExpected(const QList<ExpectedFile> &files);
     /// Files that were cut, by full path: drawn pale until they are pasted.
     void setCut(const QSet<QByteArray> &paths);
 
@@ -192,7 +193,7 @@ private:
     void markToAnchor(int line);
     void startDrag();
     QByteArray dropFolderAt(const QPoint &position, int *line) const;
-    Qt::DropAction dropActionFor(const QDropEvent *event) const;
+    Qt::DropAction dropActionFor(const QDropEvent *event, const QByteArray &target) const;
     void finishRename(bool accept, int go = 0, bool leaving = false);
     void placeRename();
 
@@ -240,6 +241,8 @@ private:
     int m_dropScrollStep = 0;
 
     QList<ExpectedFile> m_expected;
+    /// Entries that are there already and still grow, such as a folder that files are copied into.
+    QHash<QByteArray, double> m_growing;
     QSet<QByteArray> m_cut;
 
     QLineEdit *m_rename = nullptr;

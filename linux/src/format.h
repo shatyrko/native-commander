@@ -26,3 +26,6 @@ QString readableShort(const QByteArray &path);
 QByteArray homeFolder();
 /// What a person typed: ~, ./x, a file:// address, or a path relative to `from`.
 QByteArray typedPath(const QString &text, const QByteArray &from);
+/// Whether two paths are on the same disk, so that moving between them is only a new name. Asks the
+/// disk, but remembers the last answer.
+bool onSameDisk(const QByteArray &one, const QByteArray &other);

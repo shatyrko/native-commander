@@ -4,7 +4,7 @@
 
 | Folder | What | Language |
 | --- | --- | --- |
-| `core/` | Reads a folder, sorts, filters. Knows nothing about windows or C. | Rust |
+| `core/` | Folders, sorting, marks, copying, the trash, undo. Knows nothing about windows or C. | Rust |
 | `ffi/` | The C interface of the core, a static library and one header. | Rust, C |
 | `linux/` | The Linux window. | C++, Qt 6 Widgets |
 | `macos/` | The macOS window. | Swift, AppKit |
@@ -20,15 +20,18 @@ A listing is one folder as it was when it was read, plus the order and the filte
 - Entries are stored once, in name order, folders first. The place in this order is the **id** of an
   entry. It never changes while the listing lives.
 - A **row** is what is shown now. Every sort and every filter changes the rows.
-- A window keeps its cursor and its selection as ids and asks for the new row after a change.
+- A window keeps its cursor as an id and asks for the new row after a change. The marks are in the core.
+- A folder can be **opened in its place**. Its entries then follow its own row, one step deeper.
+- After a change on the disk the folder is read again, and the new listing **takes over** the marks and the
+  opened folders of the old one by name.
 
 Because an id is also the rank by name, all other orders sort plain numbers and use the id for equal
 values. So equal rows always come in name order, in both directions.
 
 Names are compared and searched in a folded form: small letters, and accents always stored the same
 way, because `é` can be one character or two. Numbers count by their value: `file2` comes before
-`file10`. This order does not depend on the language of the system yet: some languages sort letters
-like `ä` or `ґ` in another place.
+`file10`. The order does not depend on the language of the system. Letters that some Cyrillic alphabets add,
+such as `і` or `ґ`, stand where their readers look for them, not behind `я`.
 
 Linux file names are bytes and need not be valid text. Each row has the exact bytes for file operations
 and a readable form for people. The path of the folder itself comes from the command line as text, so a
@@ -52,6 +55,19 @@ folder whose own name is not valid text cannot be opened yet.
 A list of 100,000 rows would have to be copied and turned into the strings of Qt or Swift after every
 sort and every letter in the filter. A window shows about 30 rows, so it asks for those. Asking for one
 row takes well below a microsecond, and a sort sends nothing across the border at all.
+
+## The Linux window
+
+- **The list draws itself** (`FileList`) and asks the core only for the rows that can be seen. A table of Qt
+  took six times as long for each frame of scrolling.
+- **One list of commands** (`Commands`). The menus, the buttons, the palette and the page of the keys all come
+  from it, so nothing can be reached in only one way.
+- **Windows inside of the window.** Questions, Quick View and the palette are drawn over the panes and take
+  the keys until they are closed.
+- **The list holds still** while a menu is open, files are dragged or a name is changed. Changes of the
+  folder wait until then.
+- **Operations** (`Operations`) sends commands to the engine of the core and asks it for a picture of all jobs a
+  few times a second while something is going on. No thread of the engine calls the window.
 
 ## Apple silicon and Intel
 
@@ -93,6 +109,6 @@ The core does not lock; the windows keep this rule.
 
 - **Reading on macOS.** `getattrlistbulk` returns names, sizes and dates of many files in one call. The
   Rust standard library asks for each file. If reading is slow on macOS, this is the first thing to try.
-- **Changes on the disk.** A listing does not follow them yet.
+- **Changes on the disk.** The Linux window follows them with inotify. macOS does not yet.
 - **Links into a dead network folder** can hold up reading, because the core looks where a link leads.
 - **Stopping.** A read that has started cannot be stopped, only ignored.

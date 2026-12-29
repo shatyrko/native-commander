@@ -31,6 +31,7 @@ Toolbar::Toolbar(Commands &commands, QWidget *parent)
     const auto line = [&] { m_items.append(Item()); };
 
     button("view.places", 90);
+    button("go.placesMenu", 88);
     line();
     button("go.back", 80);
     button("go.forward", 60);
@@ -91,6 +92,13 @@ void Toolbar::updateStates() {
     for (const Item &item : std::as_const(m_items))
         if (item.command)
             static_cast<IconButton *>(item.widget)->updateState();
+    if (m_placesMenuShown != placesMenuUseful())
+        place();
+}
+
+bool Toolbar::placesMenuUseful() const {
+    const Command *command = m_commands.find(u"go.placesMenu"_s);
+    return command && command->isPossible();
 }
 
 int Toolbar::widthOf(const Item &item) const {
@@ -110,9 +118,13 @@ void Toolbar::place() {
     QList<bool> shown;
     for (Item &item : m_items) {
         item.width = widthOf(item);
-        needed += item.width + gap;
-        shown.append(true);
+        // This one stands for the panel of the places, so it is there only without the panel.
+        const bool useful =
+            !item.command || item.command->id != "go.placesMenu"_L1 || item.command->isPossible();
+        needed += useful ? item.width + gap : 0;
+        shown.append(useful);
     }
+    m_placesMenuShown = placesMenuUseful();
     while (needed > right - px(38)) {
         qsizetype least = -1;
         for (qsizetype i = 0; i < m_items.size(); ++i)
@@ -133,7 +145,8 @@ void Toolbar::place() {
         const Item &item = m_items.at(i);
         if (!shown.at(i)) {
             item.widget->hide();
-            m_left.append(item.command);
+            if (item.command->id != "go.placesMenu"_L1 || item.command->isPossible())
+                m_left.append(item.command);
             continue;
         }
         if (!item.widget) {

@@ -369,6 +369,8 @@ QWidget *SettingsWindow::questionsPage() {
               &Settings::askBeforeCopy);
     addSwitch(all, tr("Ask before moving to the trash"), tr("Ctrl+Z brings files back from there."),
               &Settings::askBeforeTrash);
+    addSwitch(all, tr("Say when something is done"),
+              tr("A short message at the bottom, with a button to undo it."), &Settings::showDone);
     all->addStretch(1);
     return page;
 }

@@ -2,9 +2,25 @@
 
 A file manager for macOS and Linux with a native window on each system.
 
-This is an **early prototype**. It answers one question: can one shared core and two native windows
-show a folder with 100,000 files without any delay? It lists, sorts and filters one folder. It does not
-open, copy, move or delete anything yet.
+Work on the first version for Linux is under way. The macOS window is still the first prototype: it
+shows, sorts and filters one folder.
+
+## What the Linux version does
+
+- **Two panes or one**, tabs, a path that can be typed, and Places with the disks.
+- **Folders open in their place** in the list, below their own row.
+- **Everything has a key**: `F5` copies, `F6` moves, `F7` makes a folder, `Tab` goes to the other pane.
+  `Ctrl+Shift+P` finds every command, `F1` lists all keys and changes them.
+- **Copying shows its plan first**: where to, how much, how much room is left. Names that are taken are
+  asked about all at once and before the start. `F5` again starts.
+- **The progress is honest**: it counts what has reached the disk. Jobs can be paused, wait for a busy disk,
+  and try again only what did not work.
+- **Undo** for copying, moving, renaming and the trash.
+- **Quick View** with the space bar: pictures, text, code, Markdown and PDF.
+- **Go to a folder by two or three letters** with `Ctrl+P`.
+- Nine themes, light and dark.
+
+Settings, tabs and the journal of the operations are in `~/.native-commander`.
 
 ## How the parts connect
 
@@ -15,13 +31,14 @@ open, copy, move or delete anything yet.
                \                        /
              C interface: ffi/include/native_commander.h
                           |
-             core/   the core (Rust): read, sort, filter
+             core/   the core (Rust): folders, sorting, marks, copying, the trash, undo
                           |
              bench/  nc-bench: test folder and measurements
 ```
 
 The windows hold no list of files. They ask the core for each row they draw.
-[docs/architecture.md](docs/architecture.md) explains the rules of the interface.
+[docs/architecture.md](docs/architecture.md) explains the rules of the interface,
+[docs/operations.md](docs/operations.md) how files are copied, moved and thrown away.
 
 ## macOS
 
@@ -43,11 +60,12 @@ access to folders like Documents after every build.
 
 ## Linux
 
-Needs Qt 6.8, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all of them.
+Needs Qt 6.8, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all of them. With the
+PDF module of Qt, Quick View also shows PDF files.
 
 ```
 linux/test.sh                                      # build, test, measure, print the results, clean up
-linux/build/native-commander [folder]              # open the window after that
+linux/build/native-commander [left [right]]        # open the window after that
 QT_QPA_PLATFORM=offscreen linux/test.sh            # without opening a window
 ```
 

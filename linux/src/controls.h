@@ -59,6 +59,7 @@ public:
     explicit Button(const QString &text, Kind kind = Kind::Usual, QWidget *parent = nullptr);
 
     void setText(const QString &text);
+    const QString &text() const { return m_text; }
     void setIcon(Icon icon);
     QSize sizeHint() const override;
 

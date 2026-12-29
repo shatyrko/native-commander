@@ -9,6 +9,10 @@
 
 #include <array>
 
+#include <array>
+#include <optional>
+#include <sys/stat.h>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -122,4 +126,20 @@ QByteArray typedPath(const QString &text, const QByteArray &from) {
             parts.removeLast();
     }
     return '/' + parts.join('/');
+}
+
+bool onSameDisk(const QByteArray &one, const QByteArray &other) {
+    static std::array<std::pair<QByteArray, std::optional<dev_t>>, 2> known;
+    const auto disk = [](size_t place, const QByteArray &path) {
+        auto &[knownPath, number] = known.at(place);
+        if (knownPath != path) {
+            struct stat info{};
+            knownPath = path;
+            number =
+                ::lstat(path.constData(), &info) == 0 ? std::optional(info.st_dev) : std::nullopt;
+        }
+        return number;
+    };
+    const auto first = disk(0, one);
+    return first && first == disk(1, other);
 }

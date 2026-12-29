@@ -267,10 +267,22 @@ void FileList::holdStill(bool hold) {
         emit released();
 }
 
-void FileList::setExpected(QList<ExpectedFile> files) {
-    if (files.isEmpty() && m_expected.isEmpty())
+void FileList::setExpected(const QList<ExpectedFile> &files) {
+    QList<ExpectedFile> expected;
+    QHash<QByteArray, double> growing;
+    for (const ExpectedFile &file : files) {
+        if (m_listing && m_listing->find(file.name))
+            growing.insert(file.name, file.done);
+        else if (!m_filter.isEmpty() &&
+                 !readable(file.name).contains(m_filter, Qt::CaseInsensitive))
+            continue;
+        else
+            expected.append(file);
+    }
+    if (expected.isEmpty() && growing.isEmpty() && m_expected.isEmpty() && m_growing.isEmpty())
         return;
-    m_expected = std::move(files);
+    m_expected = std::move(expected);
+    m_growing = std::move(growing);
     updateScrollBar();
     viewport()->update();
 }
@@ -619,6 +631,20 @@ void FileList::drawLine(QPainter &painter, int line, const QList<Place> &places)
         painter.setBrush(fill.isValid() ? QBrush(fill) : QBrush(Qt::NoBrush));
         painter.drawRoundedRect(plate, px(plateRadius), px(plateRadius));
     }
+    if (row && !m_growing.isEmpty() && row->depth == 0) {
+        // Files are still coming into this one: it fills up like the pale ones below.
+        const auto growing = m_growing.constFind(m_listing->path(row->id));
+        if (growing != m_growing.cend()) {
+            QPainterPath shape;
+            shape.addRoundedRect(plate, px(plateRadius), px(plateRadius));
+            QRectF filled = plate;
+            filled.setWidth(plate.width() * qBound(0.0, *growing, 1.0));
+            painter.save();
+            painter.setClipRect(filled);
+            painter.fillPath(shape, withAlpha(strong ? colors.onAccent : colors.accent, 0.18));
+            painter.restore();
+        }
+    }
 
     const QColor text = strong ? colors.onAccent : colors.text;
     const QColor second = strong ? withAlpha(colors.onAccent, 0.85) : colors.second;
@@ -701,14 +727,14 @@ void FileList::drawExpected(QPainter &painter, int index, const QRect &rect,
     }
     painter.setOpacity(0.5);
     drawIcon(painter, QRectF(px(plateMargin + 18), rect.top(), px(28), rect.height()),
-             file.folder ? Icon::Folder : iconForName(file.name), pxf(18),
+             file.folder ? Icon::Folder : iconForName(readable(file.name)), pxf(18),
              file.folder ? colors.accent : colors.second);
     painter.setFont(file.folder ? m_folderFont : m_font);
     painter.setPen(colors.text);
     const Place &name = places.constFirst();
-    painter.drawText(
-        QRect(name.left, rect.top(), name.width, rect.height()), Qt::AlignVCenter,
-        painter.fontMetrics().elidedText(file.name, Qt::ElideMiddle, name.width - px(10)));
+    painter.drawText(QRect(name.left, rect.top(), name.width, rect.height()), Qt::AlignVCenter,
+                     painter.fontMetrics().elidedText(readable(file.name), Qt::ElideMiddle,
+                                                      name.width - px(10)));
     painter.setOpacity(1);
 }
 
@@ -1039,19 +1065,23 @@ QByteArray FileList::dropFolderAt(const QPoint &position, int *line) const {
     return m_folder;
 }
 
-/// Ctrl and Alt copy, Shift moves. Without a key our own files are moved, and files of another
-/// program are copied, because it may still need them. The operation itself finds out about disks.
-Qt::DropAction FileList::dropActionFor(const QDropEvent *event) const {
+/// Ctrl and Alt copy, Shift moves. Without a key files are moved on the same disk and copied to
+/// another one. Files of another program are copied, because it may still need them.
+Qt::DropAction FileList::dropActionFor(const QDropEvent *event, const QByteArray &target) const {
     if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))
         return Qt::CopyAction;
     if (event->modifiers() & Qt::ShiftModifier)
         return Qt::MoveAction;
-    return event->mimeData()->hasFormat(pathsMimeType) ? Qt::MoveAction : Qt::CopyAction;
+    if (!event->mimeData()->hasFormat(pathsMimeType))
+        return Qt::CopyAction;
+    const QList<QByteArray> paths = pathsIn(event->mimeData());
+    return !paths.isEmpty() && onSameDisk(paths.constFirst(), target) ? Qt::MoveAction
+                                                                      : Qt::CopyAction;
 }
 
 void FileList::dragEnterEvent(QDragEnterEvent *event) {
     if (event->mimeData()->hasUrls() || event->mimeData()->hasFormat(pathsMimeType)) {
-        event->setDropAction(dropActionFor(event));
+        event->setDropAction(dropActionFor(event, m_folder));
         event->accept();
     }
 }
@@ -1062,9 +1092,10 @@ void FileList::dragMoveEvent(QDragMoveEvent *event) {
     const QByteArray target = dropFolderAt(position, &line);
     const QList<QByteArray> paths = pathsIn(event->mimeData());
     bool useful = !paths.isEmpty() && m_listing;
+    const Qt::DropAction action = dropActionFor(event, target);
     for (const QByteArray &path : paths)
         if (target == path || target.startsWith(path + '/') ||
-            (parentOf(path) == target && dropActionFor(event) == Qt::MoveAction))
+            (parentOf(path) == target && action == Qt::MoveAction))
             useful = false;
 
     if (line != m_dropLine)
@@ -1081,7 +1112,7 @@ void FileList::dragMoveEvent(QDragMoveEvent *event) {
         m_dropScroll.stop();
     viewport()->update();
     if (useful) {
-        event->setDropAction(dropActionFor(event));
+        event->setDropAction(action);
         event->accept();
     } else {
         event->ignore();
@@ -1100,7 +1131,7 @@ void FileList::dropEvent(QDropEvent *event) {
     int line = -1;
     const QByteArray target = dropFolderAt(event->position().toPoint(), &line);
     const QList<QByteArray> paths = pathsIn(event->mimeData());
-    const Qt::DropAction action = dropActionFor(event);
+    const Qt::DropAction action = dropActionFor(event, target);
     dragLeaveEvent(nullptr);
     if (paths.isEmpty())
         return;

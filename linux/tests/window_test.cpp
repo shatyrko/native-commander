@@ -1,106 +1,21 @@
+#include "window_fixture.h"
+
 #include "dialog.h"
-#include "format.h"
 #include "keys_list.h"
-#include "main_window.h"
 #include "palette.h"
 #include "quick_view.h"
-#include "theme.h"
 
 #include <QClipboard>
-#include <QDir>
-#include <QFile>
-#include <QScrollBar>
 #include <QSignalSpy>
-#include <QTemporaryDir>
-#include <QTest>
 
 #include <sys/stat.h>
 
-using namespace Qt::StringLiterals;
-
-/// The window with small folders, used by keys and by the mouse as a person does it.
-class WindowTest : public QObject {
+class WindowTest : public WindowFixture {
     Q_OBJECT
 
-private:
-    std::unique_ptr<QTemporaryDir> m_home;
-    std::unique_ptr<QTemporaryDir> m_files;
-    std::unique_ptr<Store> m_store;
-    std::unique_ptr<MainWindow> m_window;
-
-    QString at(const QString &name) const { return m_files->filePath(name); }
-
-    void write(const QString &name, int size = 1) const {
-        QFile file(at(name));
-        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.errorString()));
-        QCOMPARE(file.write(QByteArray(size, 'x')), size);
-    }
-
-    void open(const QString &left = {}, const QString &right = {}) {
-        m_window = std::make_unique<MainWindow>(*m_store);
-        m_window->resize(1200, 700);
-        m_window->show();
-        QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
-        m_window->start(QFile::encodeName(left.isEmpty() ? m_files->path() : left),
-                        QFile::encodeName(right.isEmpty() ? m_files->path() : right));
-        ready();
-    }
-
-    void ready() const {
-        QTRY_VERIFY(!m_window->pane(0)->isReading() && !m_window->pane(1)->isReading());
-    }
-
-    FileList *list() const { return m_window->list(); }
-
-    QStringList names(const FileList *list) const {
-        QStringList names;
-        for (size_t row = 0; row < list->listing()->count(); ++row)
-            names << displayName(*list->listing()->row(row));
-        return names;
-    }
-    QStringList names() const { return names(list()); }
-
-    QString current() const { return QFile::decodeName(list()->cursorPath()); }
-
-    QStringList chosen() const {
-        QStringList chosen;
-        for (const QByteArray &path : list()->chosenPaths())
-            chosen << QFile::decodeName(path).sliced(m_files->path().size() + 1);
-        chosen.sort();
-        return chosen;
-    }
-
-    qulonglong marked() const { return list()->listing()->marks().count; }
-
-    void key(int key, Qt::KeyboardModifiers modifiers = {}) const {
-        QTest::keyClick(m_window->focusWidget() ? m_window->focusWidget() : m_window.get(),
-                        static_cast<Qt::Key>(key), modifiers);
-    }
-    void type(const QString &text) const {
-        for (const QChar letter : text)
-            QTest::sendKeyEvent(QTest::Click, m_window->focusWidget(), Qt::Key_unknown, letter, {});
-    }
-
-    /// The middle of the name in the line of this entry.
-    QPoint pointOf(const QString &name) const {
-        const int line = static_cast<int>(names().indexOf(name)) + 1;
-        const int height = px(34);
-        return {px(120), px(6) + line * height + height / 2 - list()->verticalScrollBar()->value()};
-    }
-
 private slots:
-    void init() {
-        m_home = std::make_unique<QTemporaryDir>();
-        m_files = std::make_unique<QTemporaryDir>();
-        qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(m_home->path()));
-        m_store = std::make_unique<Store>();
-        m_store->applyLooks();
-    }
-
-    void cleanup() {
-        m_window.reset();
-        m_store.reset();
-    }
+    void init() { begin(); }
+    void cleanup() { end(); }
 
     void theCursorGoesWithTheKeysAndIntoFolders() {
         QVERIFY(QDir(m_files->path()).mkdir(u"inner"_s));

@@ -1,4 +1,5 @@
 #include "dialog.h"
+#include "job_panel.h"
 #include "main_window.h"
 #include "menu.h"
 #include "quick_view.h"
@@ -22,6 +23,7 @@ using namespace Qt::StringLiterals;
 int main(int argc, char *argv[]) {
     QTemporaryDir home;
     qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(home.path()));
+    qputenv("XDG_DATA_HOME", QFile::encodeName(home.filePath(u"data"_s)));
     const QApplication app(argc, argv);
     const QStringList arguments = QApplication::arguments();
     if (arguments.size() < 3) {
@@ -112,10 +114,77 @@ int main(int argc, char *argv[]) {
         wait();
         window.active()->newTab("/");
     });
+    // Copying, in folders of its own.
+    const QTemporaryDir own;
+    const auto put = [&own](const QString &name, qint64 size, int age) {
+        QDir(own.path()).mkpath(QFileInfo(name).path());
+        QFile file(own.filePath(name));
+        if (file.open(QIODevice::WriteOnly) && file.resize(size))
+            file.setFileTime(QDateTime::currentDateTime().addSecs(-age),
+                             QFileDevice::FileModificationTime);
+    };
+    for (int i = 1; i <= 9; ++i)
+        put(u"Photos/IMG_000%1.jpg"_s.arg(i), 2'400'000 + i * 81'000, 86400 * i);
+    put(u"Photos/holiday/beach.jpg"_s, 3'100'000, 9000);
+    put(u"Photos/notes.txt"_s, 1800, 60);
+    put(u"Backup/IMG_0002.jpg"_s, 1'900'000, 86400 * 40);
+    put(u"Backup/IMG_0005.jpg"_s, 2'805'000, 3600);
+    put(u"Backup/notes.txt"_s, 900, 86400 * 3);
+    put(u"Backup/holiday/city.jpg"_s, 2'000'000, 9000);
+    {
+        QFile film(own.filePath(u"Photos/film.mkv"_s));
+        if (film.open(QIODevice::WriteOnly))
+            film.write(QByteArray(200 << 20, 'x'));
+    }
+    window.pane(0)->open(QFile::encodeName(own.filePath(u"Photos"_s)));
+    window.pane(1)->open(QFile::encodeName(own.filePath(u"Backup"_s)));
+    window.activate(0);
+    wait();
+    key(Qt::Key_A, Qt::ControlModifier);
+    picture(u"copy"_s, [&] {
+        key(Qt::Key_F5);
+        QTest::qWait(300);
+    });
+    picture(u"taken"_s, [&] {
+        key(Qt::Key_F5);
+        QTest::qWait(300);
+        key(Qt::Key_F5);
+        key(Qt::Key_R);
+    });
+    picture(u"jobs"_s, [&] {
+        store.settings.askBeforeCopy = false;
+        window.list()->changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
+        window.list()->setCursorPath("film.mkv");
+        key(Qt::Key_F5);
+        for (int i = 0; i < 100 && window.operations().jobs().isEmpty(); ++i)
+            QTest::qWait(5);
+        if (window.operations().jobs().isEmpty())
+            return;
+        window.operations().pause(window.operations().jobs().last().id);
+        QTest::qWait(200);
+        window.commands().run(u"view.jobs"_s);
+    });
+    for (const Operations::Job &job : QList(window.operations().jobs()))
+        window.operations().cancel(job.id);
+    QTest::qWait(300);
+    for (auto *panel : window.findChildren<JobPanel *>())
+        panel->done();
+    picture(u"trash"_s, [&] {
+        window.list()->setCursorPath("notes.txt");
+        key(Qt::Key_Delete);
+    });
+    picture(u"notice"_s, [&] {
+        window.list()->setCursorPath("notes.txt");
+        store.settings.askBeforeTrash = false;
+        key(Qt::Key_Delete);
+        QTest::qWait(400);
+    });
+    window.pane(0)->open(QFile::encodeName(folder));
+    window.pane(1)->open(QFile::encodeName(folder));
+    wait();
     picture(u"pending"_s, [&] {
-        window.other()->list()->setExpected({{u"holiday"_s, true, 1},
-                                             {u"IMG_0001.jpg"_s, false, 0.6},
-                                             {u"IMG_0002.jpg"_s, false, 0}});
+        window.other()->list()->setExpected(
+            {{"holiday", true, 1}, {"IMG_0001.jpg", false, 0.6}, {"IMG_0002.jpg", false, 0}});
     });
     window.other()->list()->setExpected({});
     picture(u"painted"_s, [&] { Theme::the().setPaneStyle(Theme::PaneStyle::Painted); });

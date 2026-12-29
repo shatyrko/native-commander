@@ -3,6 +3,7 @@
 #include "file_list.h"
 #include "format.h"
 #include "highlighter.h"
+#include "latin_key.h"
 #include "picture_view.h"
 #include "theme.h"
 #include "thin_scroll_bar.h"
@@ -676,7 +677,7 @@ void QuickView::keyPressEvent(QKeyEvent *event) {
             m_page->selectAll();
         return;
     }
-    switch (event->key()) {
+    switch (latinKey(event)) {
     case Qt::Key_Escape:
     case Qt::Key_Space:
         if (!event->isAutoRepeat())

@@ -1,0 +1,411 @@
+#include "window_fixture.h"
+
+#include "clipboard.h"
+#include "conflicts_dialog.h"
+#include "copy_dialog.h"
+#include "job_panel.h"
+#include "notice.h"
+
+#include <QClipboard>
+#include <QMimeData>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+using Answer = Operations::Answer;
+
+/// What the keys do with files, all the way from the key to the disk and back into the lists.
+class OperationsTest : public WindowFixture {
+    Q_OBJECT
+
+private:
+    QByteArray read(const QString &name) const {
+        QFile file(at(name));
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("(not there)");
+    }
+    void fill(const QString &name, const QByteArray &contents, int age = 0) const {
+        QDir(m_files->path()).mkpath(QFileInfo(name).path());
+        QFile file(at(name));
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.errorString()));
+        QCOMPARE(file.write(contents), contents.size());
+        QVERIFY(file.flush());
+        QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(-age),
+                                 QFileDevice::FileModificationTime));
+    }
+    bool exists(const QString &name) const { return QFileInfo::exists(at(name)); }
+
+    /// Two folders, `from` at the left and `to` at the right.
+    void openTwo() {
+        QDir(m_files->path()).mkpath(u"from"_s);
+        QDir(m_files->path()).mkpath(u"to"_s);
+        open(at(u"from"_s), at(u"to"_s));
+    }
+    template<typename T> T *dialog() const {
+        for (T *one : m_window->findChildren<T *>())
+            if (one->isVisible())
+                return one;
+        return nullptr;
+    }
+    QStringList trashed() const {
+        return QDir(m_home->filePath(u"data/Trash/files"_s))
+            .entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
+    }
+    void put(const QString &name) const {
+        list()->setCursorPath(QFile::encodeName(name));
+        QCOMPARE(current(), name);
+    }
+    bool quiet() const { return !m_window->operations().isAnythingRunning(); }
+
+private slots:
+    void init() { begin(); }
+    void cleanup() { end(); }
+
+    void copyingShowsAPlanAndTheSameKeyStartsIt() {
+        fill(u"from/a.txt"_s, "hello");
+        fill(u"from/b.txt"_s, "more");
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_Insert);
+        key(Qt::Key_Insert);
+        QCOMPARE(marked(), 2U);
+        key(Qt::Key_F5);
+        QVERIFY(dialog<CopyDialog>());
+        QVERIFY(!exists(u"to/a.txt"_s));
+        key(Qt::Key_F5);
+        QTRY_COMPARE(names(m_window->other()->list()), QStringList({u"a.txt"_s, u"b.txt"_s}));
+        QTRY_VERIFY(quiet());
+        QVERIFY(!dialog<CopyDialog>());
+        QCOMPARE(read(u"to/a.txt"_s), "hello");
+        QCOMPARE(read(u"from/a.txt"_s), "hello");
+        QCOMPARE(marked(), 0U);
+        // The marks can come back for the next step.
+        key(Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(marked(), 2U);
+    }
+
+    void thePlanCanGoElsewhereAndUnderAnotherName() {
+        fill(u"from/a.txt"_s, "hello");
+        QDir(m_files->path()).mkpath(u"third"_s);
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F5);
+        const auto fields = dialog<CopyDialog>()->findChildren<TextField *>();
+        QCOMPARE(fields.size(), 2);
+        fields.at(0)->setFocus();
+        fields.at(0)->selectAll();
+        type(u"../third"_s);
+        fields.at(1)->setFocus();
+        fields.at(1)->selectAll();
+        type(u"z.txt"_s);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(read(u"third/z.txt"_s), "hello");
+        QVERIFY(!exists(u"to/a.txt"_s));
+    }
+
+    void withoutThePlanItStartsAtOnce() {
+        fill(u"from/inner/deep.txt"_s, "deep");
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        put(u"inner"_s);
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/inner/deep.txt"_s), "deep");
+        QVERIFY(!dialog<Dialog>());
+    }
+
+    void movingTakesTheSourceAwayAndUndoBringsItBack() {
+        fill(u"from/a.txt"_s, "hello");
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F6);
+        QTRY_COMPARE(names(), QStringList());
+        QTRY_COMPARE(names(m_window->other()->list()), QStringList({u"a.txt"_s}));
+        QTRY_VERIFY(m_window->operations().undoLabel().has_value());
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"a.txt"_s}));
+        QCOMPARE(read(u"from/a.txt"_s), "hello");
+        QTRY_VERIFY(!exists(u"to/a.txt"_s));
+        QTRY_VERIFY(m_window->operations().redoLabel().has_value());
+        key(Qt::Key_Y, Qt::ControlModifier);
+        QTRY_COMPARE(read(u"to/a.txt"_s), "hello");
+        QTRY_VERIFY(!exists(u"from/a.txt"_s));
+    }
+
+    void takenNamesAreAskedAboutTogetherAndBeforeTheStart() {
+        fill(u"from/new.txt"_s, "newer text");
+        fill(u"to/new.txt"_s, "old", 5000);
+        fill(u"from/old.txt"_s, "old", 5000);
+        fill(u"to/old.txt"_s, "newer text");
+        fill(u"from/free.txt"_s, "free");
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        key(Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_F5);
+        QTRY_VERIFY(dialog<ConflictsDialog>());
+        QVERIFY(!exists(u"to/free.txt"_s));
+        auto *names = dialog<ConflictsDialog>()->findChild<ConflictList *>();
+        QCOMPARE(names->conflicts().size(), 2);
+        QCOMPARE(names->openCount(), 2);
+        // In the order of the names: "new.txt" is replaced, both "old.txt" stay.
+        key(Qt::Key_R);
+        key(Qt::Key_B);
+        QCOMPARE(names->openCount(), 0);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(read(u"to/free.txt"_s), "free");
+        QTRY_COMPARE(read(u"to/new.txt"_s), "newer text");
+        QTRY_COMPARE(read(u"to/old (2).txt"_s), "old");
+        QCOMPARE(read(u"to/old.txt"_s), "newer text");
+        QCOMPARE(trashed(), QStringList({u"new.txt"_s}));
+    }
+
+    void identicalFilesAndFoldersNeedNoAnswer() {
+        fill(u"from/inner/same.txt"_s, "same", 100);
+        fill(u"from/inner/new.txt"_s, "new");
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        put(u"inner"_s);
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/inner/new.txt"_s), "new");
+        QTRY_VERIFY(quiet());
+        QVERIFY(QFile::remove(at(u"to/inner/new.txt"_s)));
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/inner/new.txt"_s), "new");
+        QTRY_VERIFY(quiet());
+        QVERIFY(!dialog<Dialog>());
+        QTRY_COMPARE(m_window->operations().jobs().last().files.skipped, 1U);
+        QCOMPARE(trashed(), QStringList());
+    }
+
+    void leavingTheQuestionsStartsNothing() {
+        fill(u"from/a.txt"_s, "newer text");
+        fill(u"to/a.txt"_s, "old", 5000);
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F5);
+        QTRY_VERIFY(dialog<ConflictsDialog>());
+        key(Qt::Key_Escape);
+        QVERIFY(!dialog<ConflictsDialog>());
+        QTest::qWait(60);
+        QCOMPARE(read(u"to/a.txt"_s), "old");
+        QVERIFY(m_window->operations().jobs().isEmpty());
+    }
+
+    void aCopyBesideItselfGetsAnotherName() {
+        fill(u"from/a.txt"_s, "hello");
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F5, Qt::ShiftModifier);
+        QVERIFY(dialog<CopyDialog>());
+        key(Qt::Key_Return);
+        QTRY_COMPARE(names(), QStringList({u"a copy.txt"_s, u"a.txt"_s}));
+        QCOMPARE(read(u"from/a copy.txt"_s), "hello");
+    }
+
+    void aNameIsChangedInItsRow() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        fill(u"from/c.txt"_s, "c");
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F2);
+        type(u"x"_s);
+        // The arrow saves the name and opens the next one.
+        key(Qt::Key_Down);
+        QVERIFY(list()->isRenaming());
+        type(u"y"_s);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(names(), QStringList({u"c.txt"_s, u"x.txt"_s, u"y.txt"_s}));
+        QTRY_COMPARE(current(), u"y.txt"_s);
+        QCOMPARE(read(u"from/x.txt"_s), "a");
+        QTRY_VERIFY(m_window->operations().undoLabel().has_value());
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"b.txt"_s, u"c.txt"_s, u"x.txt"_s}));
+    }
+
+    void aTakenNameIsRefusedInTheRow() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_F2);
+        type(u"b"_s);
+        key(Qt::Key_Return);
+        QVERIFY(list()->isRenaming());
+        key(Qt::Key_Escape);
+        QCOMPARE(read(u"from/b.txt"_s), "b");
+        QCOMPARE(read(u"from/a.txt"_s), "a");
+    }
+
+    void aNewFolderCanHaveFoldersInside() {
+        openTwo();
+        key(Qt::Key_F7);
+        type(u"one/two/three"_s);
+        key(Qt::Key_Return);
+        QTRY_VERIFY(QFileInfo(at(u"from/one/two/three"_s)).isDir());
+        QTRY_COMPARE(current(), u"one"_s);
+        key(Qt::Key_F7, Qt::ShiftModifier);
+        type(u"there"_s);
+        key(Qt::Key_Return);
+        QTRY_VERIFY(QFileInfo(at(u"to/there"_s)).isDir());
+        key(Qt::Key_F4, Qt::ShiftModifier);
+        type(u"note.txt"_s);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(read(u"from/note.txt"_s), "");
+        QTRY_COMPARE(current(), u"note.txt"_s);
+    }
+
+    void theTrashAsksAndUndoBringsBack() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_Delete);
+        QVERIFY(dialog<Dialog>());
+        QVERIFY(exists(u"from/a.txt"_s));
+        key(Qt::Key_Return);
+        QTRY_COMPARE(names(), QStringList({u"b.txt"_s}));
+        QCOMPARE(trashed(), QStringList({u"a.txt"_s}));
+        // The cursor stays where it was, so the next one can go the same way.
+        QTRY_COMPARE(current(), u"b.txt"_s);
+        QTRY_VERIFY(m_window->operations().undoLabel().has_value());
+        QTRY_VERIFY(m_window->notice()->isVisible());
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"a.txt"_s, u"b.txt"_s}));
+        QCOMPARE(read(u"from/a.txt"_s), "a");
+        QTRY_COMPARE(trashed(), QStringList());
+    }
+
+    void deletingForGoodAlwaysAsks() {
+        fill(u"from/a.txt"_s, "a");
+        m_store->settings.askBeforeTrash = false;
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_Delete, Qt::ShiftModifier);
+        QVERIFY(dialog<Dialog>());
+        key(Qt::Key_Escape);
+        QVERIFY(exists(u"from/a.txt"_s));
+        key(Qt::Key_Delete, Qt::ShiftModifier);
+        key(Qt::Key_Return);
+        QTRY_VERIFY(!exists(u"from/a.txt"_s));
+        QCOMPARE(trashed(), QStringList());
+    }
+
+    void theClipboardCopiesAndMoves() {
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/b.txt"_s, "b");
+        openTwo();
+        put(u"a.txt"_s);
+        key(Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(QGuiApplication::clipboard()->text().endsWith(u"/from/a.txt"_s));
+        // In the same folder the copy gets a free name by itself.
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"a (2).txt"_s, u"a.txt"_s, u"b.txt"_s}));
+        put(u"b.txt"_s);
+        key(Qt::Key_X, Qt::ControlModifier);
+        QVERIFY(filesOnClipboard().cut);
+        key(Qt::Key_Tab);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"b.txt"_s}));
+        QTRY_VERIFY(!exists(u"from/b.txt"_s));
+        QVERIFY(!hasFilesOnClipboard());
+    }
+
+    void filesOfOtherProgramsCanBePasted() {
+        fill(u"from/two words.txt"_s, "a");
+        openTwo();
+        auto *data = new QMimeData;
+        data->setData(u"text/uri-list"_s,
+                      "file://" + QFile::encodeName(at(u"from"_s)) + "/two%20words.txt\r\n");
+        QGuiApplication::clipboard()->setMimeData(data);
+        key(Qt::Key_Tab);
+        key(Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(names(), QStringList({u"two words.txt"_s}));
+        QVERIFY(exists(u"from/two words.txt"_s));
+    }
+
+    void droppedFilesGoIntoTheFolder() {
+        fill(u"from/a.txt"_s, "a");
+        QDir(m_files->path()).mkpath(u"to/inner"_s);
+        openTwo();
+        emit m_window->other()->list()->dropped({QFile::encodeName(at(u"from/a.txt"_s))},
+                                                QFile::encodeName(at(u"to/inner"_s)),
+                                                Qt::MoveAction);
+        QTRY_COMPARE(read(u"to/inner/a.txt"_s), "a");
+        QTRY_VERIFY(!exists(u"from/a.txt"_s));
+    }
+
+    void whatDidNotWorkStaysSelected() {
+        if (::geteuid() == 0)
+            QSKIP("root may read everything");
+        fill(u"from/a.txt"_s, "a");
+        fill(u"from/secret.txt"_s, "secret");
+        QCOMPARE(::chmod(QFile::encodeName(at(u"from/secret.txt"_s)).constData(), 0), 0);
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        key(Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/a.txt"_s), "a");
+        QTRY_COMPARE(chosen(), QStringList({u"from/secret.txt"_s}));
+        QCOMPARE(marked(), 1U);
+        QVERIFY(m_window->findChild<JobBar *>()->isVisible());
+        // The same key once more, now that it may be read.
+        QCOMPARE(::chmod(QFile::encodeName(at(u"from/secret.txt"_s)).constData(), 0600), 0);
+        key(Qt::Key_F5);
+        QTRY_COMPARE(read(u"to/secret.txt"_s), "secret");
+        QTRY_COMPARE(marked(), 0U);
+    }
+
+    void theListOfJobsOpensAndCloses() {
+        fill(u"from/a.txt"_s, "a");
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        key(Qt::Key_J, Qt::ControlModifier);
+        QVERIFY(dialog<JobPanel>());
+        key(Qt::Key_Escape);
+        QVERIFY(!dialog<JobPanel>());
+        QVERIFY(list()->hasFocus());
+    }
+
+    void inOnePaneThePlanIsAlwaysShown() {
+        fill(u"from/a.txt"_s, "a");
+        m_store->settings.askBeforeCopy = false;
+        openTwo();
+        m_window->setOnePane(true);
+        put(u"a.txt"_s);
+        key(Qt::Key_F5);
+        QVERIFY(dialog<CopyDialog>());
+        key(Qt::Key_Escape);
+    }
+
+    void aCopyCanBePausedAndStopped() {
+        fill(u"from/large.bin"_s, QByteArray(256 << 20, 'x'));
+        openTwo();
+        Operations &operations = m_window->operations();
+        QString problem;
+        const auto plan = operations.plan(Operations::Transfer::Copy,
+                                          {QFile::encodeName(at(u"from/large.bin"_s))},
+                                          QFile::encodeName(at(u"to"_s)), {}, &problem);
+        QVERIFY2(plan != 0, qPrintable(problem));
+        const Operations::JobId id = operations.start(plan);
+        operations.pause(id);
+        QTRY_VERIFY(operations.job(id) &&
+                    operations.job(id)->state == Operations::JobState::Paused);
+        QVERIFY(m_window->findChild<JobBar *>()->isVisible());
+        // The window does not close over a running job without asking.
+        m_window->close();
+        QVERIFY(m_window->isVisible());
+        QVERIFY(dialog<Dialog>());
+        key(Qt::Key_Escape);
+        operations.cancel(id);
+        QTRY_VERIFY(operations.job(id)->isOver());
+        QTRY_VERIFY(!exists(u"to/large.bin"_s));
+        QCOMPARE(
+            QDir(at(u"to"_s)).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot),
+            QStringList());
+        QVERIFY(exists(u"from/large.bin"_s));
+    }
+};
+
+QTEST_MAIN(OperationsTest)
+#include "operations_test.moc"

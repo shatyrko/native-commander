@@ -36,11 +36,12 @@ packages=(
 apt-get install -y -qq --no-install-recommends "${packages[@]}" >/dev/null
 
 echo "== Qt $qt_version"
+# The archives limit only Qt itself; the module for PDF files comes whole.
 if [ ! -d "$work/qt" ]; then
     python3 -m venv "$work/venv"
     "$work/venv/bin/pip" install --quiet "aqtinstall==$aqt_version"
     (cd "$work" && venv/bin/aqt install-qt linux desktop "$qt_version" linux_gcc_64 \
-        --archives qtbase qtsvg qtwayland icu --outputdir "$work/qt")
+        --archives qtbase qtsvg qtwayland icu --modules qtpdf --outputdir "$work/qt")
 fi
 qt="$work/qt/$qt_version/gcc_64"
 

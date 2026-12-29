@@ -43,9 +43,10 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     bool focusNextPrevChild(bool next) override;
 
-private:
+    /// After something in it was shown or hidden.
     void place();
 
+private:
     QWidget *m_window;
     QPointer<QWidget> m_before; ///< What had the keys.
     QWidget *m_card;

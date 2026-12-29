@@ -43,6 +43,7 @@ private:
 
     void place();
     int widthOf(const Item &item) const;
+    bool placesMenuUseful() const;
     QRect titleRect() const { return m_titleRect; }
 
     Commands &m_commands;
@@ -57,4 +58,5 @@ private:
     QRect m_titleRect;
     QPoint m_pressedAt;
     bool m_pressed = false;
+    bool m_placesMenuShown = false;
 };

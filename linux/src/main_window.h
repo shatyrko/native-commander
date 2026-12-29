@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "listing.h"
+#include "operations.h"
 #include "pane.h"
 #include "places.h"
 #include "settings_window.h"
@@ -9,7 +10,12 @@
 #include "toolbar.h"
 #include "visits.h"
 
+#include <QPointer>
 #include <QWidget>
+
+class JobBar;
+class JobPanel;
+class Notice;
 
 /// The window: places at the left, the toolbar, and two panes. It knows all commands.
 class MainWindow : public QWidget {
@@ -28,6 +34,8 @@ public:
     QLineEdit *filter() const { return m_toolbar->filter(); }
     Commands &commands() { return m_commands; }
     Toolbar *toolbar() const { return m_toolbar; }
+    Operations &operations() { return m_operations; }
+    Notice *notice() const { return m_notice; }
 
     void activate(int index);
     void setOnePane(bool one);
@@ -52,6 +60,7 @@ private:
 
     void addCommands();
     void addFileCommands();
+    void addOperationCommands();
     void addNavigationCommands();
     void addMarkCommands();
     void addViewCommands();
@@ -68,6 +77,29 @@ private:
     void editFile(const QByteArray &path);
     void showQuickView();
 
+    void connectOperations();
+    void transfer(Operations::Transfer kind, const QList<QByteArray> &sources,
+                  const QByteArray &destination, bool ask);
+    void startQuietly(Operations::Transfer kind, const QList<QByteArray> &sources,
+                      const QByteArray &destination);
+    void transferStarted();
+    void filesDropped(const QList<QByteArray> &paths, const QByteArray &folder,
+                      Qt::DropAction action);
+    void putOnClipboard(bool cut);
+    void paste();
+    void rename(Pane *pane, const QByteArray &path, const QString &newName);
+    void askForNewFolder(Pane *pane);
+    void askForNewFile();
+    void trash(const QList<QByteArray> &paths);
+    void askToRemove(const QList<QByteArray> &paths);
+    void showJobs();
+    void answerJob(quint64 job);
+    void operationsChanged();
+    void updateExpected();
+    void jobFinished(const Operations::Job &job);
+    void markFailed(const QList<QByteArray> &paths);
+    bool mayQuit();
+
     void showEntryMenu(const QPoint &at, bool onEntry);
     void showColumnMenu(const QPoint &at);
     void showPathMenu(const QByteArray &path, const QPoint &at);
@@ -75,6 +107,7 @@ private:
     void showMarksMenu(const QPoint &at);
     void showPlaceMenu(const QByteArray &folder, int favorite, const QPoint &at);
     void showTitleMenu(const QPoint &at);
+    void showPlacesMenu();
     void showAppMenu();
     void showSettings(SettingsWindow::Page page);
     void showPalette();
@@ -83,12 +116,16 @@ private:
     void copyText(const QString &text);
 
     Store &m_store;
+    Operations m_operations;
     Commands m_commands;
     Visits m_visits;
     QWidget *m_placesCard;
     Places *m_places;
     Toolbar *m_toolbar;
     std::array<Pane *, 2> m_panes;
+    JobBar *m_jobBar;
+    Notice *m_notice;
+    QPointer<JobPanel> m_jobPanel;
     int m_active = 0;
     bool m_onePane = false;
     double m_split = 0.5;
@@ -96,4 +133,7 @@ private:
     QList<QByteArray> m_recent;
     Grip m_grip = Grip::None;
     bool m_started = false;
+    bool m_canUndo = false;
+    bool m_canRedo = false;
+    bool m_quitAnyway = false;
 };

@@ -58,7 +58,7 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             g++ cmake ninja-build cargo git ca-certificates shellcheck valgrind \
-            qt6-base-dev qt6-svg-plugins shared-mime-info adwaita-icon-theme fonts-noto-core
+            qt6-base-dev qt6-pdf-dev qt6-svg-plugins shared-mime-info adwaita-icon-theme fonts-noto-core
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -78,7 +78,7 @@ jobs:
           cmake -S linux -B build-sanitize -G Ninja -DNC_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build-sanitize
           # Valgrind has looked for leaks in the core; Qt and fontconfig keep some memory on purpose.
-          ASAN_OPTIONS=detect_leaks=0 build-sanitize/window-test
+          ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-sanitize --output-on-failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results-linux
