@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::compare::{Goal, Order};
@@ -69,6 +70,17 @@ impl<'a> Look<'a> {
             })
     }
 
+    /// The same for the old place of something that was thrown away. Another folder can have the name by
+    /// now, so where files do not keep their numbers, a folder has to look the same too.
+    fn never_left(&mut self, path: &Path, item: &Item) -> bool {
+        match self.before.get(path) {
+            Some(before) => *before == Some(item.inode),
+            None => self
+                .on_disk(path)
+                .is_some_and(|(info, stable)| is_it(&info, item, stable)),
+        }
+    }
+
     /// The same if only the number is known.
     fn has(&mut self, path: &Path, inode: u64) -> bool {
         match self.before.get(path) {
@@ -98,8 +110,12 @@ impl<'a> Look<'a> {
                 info,
                 item,
             } => {
-                let is_certain = !info.as_os_str().is_empty();
-                self.is_file(file, item) && (is_certain || !self.is_file(from, item))
+                if !info.as_os_str().is_empty() {
+                    return self.is_file(file, item);
+                }
+                // If the number is another one, `find_in_trash` looks closer.
+                let has_number = |(found, _): (Info, bool)| found.item.inode == item.inode;
+                self.on_disk(file).is_some_and(has_number) && !self.never_left(from, item)
             }
             Fact::MadeFolder { path, inode } => {
                 let is_folder = |(info, _): (Info, bool)| info.is_folder();
@@ -213,14 +229,17 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
                 file: file.clone(),
                 info: info.clone(),
             };
-            if !is_true && info.as_os_str().is_empty() {
+            let is_uncertain = !is_true && info.as_os_str().is_empty();
+            let found = is_uncertain.then(|| find_in_trash(&mut look, &fact));
+            let found = found.flatten();
+            is_true = is_true || found.as_ref() == Some(file);
+            if !is_true && is_uncertain {
                 let is_known = |found: &PathBuf| {
                     let mut known = record.facts.iter().flatten();
                     known.any(|fact| matches!(fact, Fact::Trashed { file, .. } if file == found))
                 };
                 // The right name may have been written down already, but the likely one not yet crossed out.
-                let found = find_in_trash(&mut look, &fact).filter(|found| !is_known(found));
-                if let Some(found) = found {
+                if let Some(found) = found.filter(|found| !is_known(found)) {
                     let place = Place {
                         file: found.clone(),
                         info: PathBuf::new(),
@@ -269,15 +288,41 @@ fn find_in_trash(look: &mut Look<'_>, fact: &Fact) -> Option<PathBuf> {
     else {
         return None;
     };
-    if look.is_file(from, item) {
+    if look.never_left(from, item) {
         return None;
     }
     let folder = file.parent()?;
     let names = names_in(&sys::open_folder(folder).ok()?).ok()?;
-    names.iter().map(|name| folder.join(name)).find(|path| {
-        look.on_disk(path)
-            .is_some_and(|(info, stable)| stable && info.item.inode == item.inode)
-    })
+    let start = from.file_stem()?.as_bytes();
+    let mut alike = Vec::new();
+    for name in &names {
+        let path = folder.join(name);
+        let Some((info, stable)) = look
+            .on_disk(&path)
+            .filter(|(info, stable)| is_it(info, item, *stable))
+        else {
+            continue;
+        };
+        let has_number = info.item.inode == item.inode;
+        if has_number && stable {
+            return Some(path);
+        }
+        // Where numbers may change, it also needs nearly the same name, and nothing else may look like it.
+        // If something does, the number is still a good hint.
+        if name.as_bytes().starts_with(start) {
+            alike.push((has_number, path));
+        }
+    }
+    alike.sort();
+    let is_clear = match &alike[..] {
+        [.., (second, _), (first, _)] => first != second,
+        _ => true,
+    };
+    alike.pop().filter(|_| is_clear).map(|(_, path)| path)
+}
+
+fn is_it(info: &Info, item: &Item, stable: bool) -> bool {
+    info.item.inode == item.inode || (!stable && is_same(&info.item, item, false))
 }
 
 fn with_place(fact: &Fact, place: PathBuf) -> Fact {
