@@ -76,6 +76,8 @@ pub struct Marks {
     pub folders: usize,
     /// The bytes of all that have a known size.
     pub bytes: u64,
+    /// How many of them lie in an archive.
+    pub packed: usize,
 }
 
 impl Branch {
@@ -511,6 +513,7 @@ impl Tree {
             marks.count += 1;
             marks.folders += usize::from(entry.entry.is_folder_like());
             marks.bytes += entry.entry.size.unwrap_or(0);
+            marks.packed += usize::from(entry.entry.packed);
         }
         marks
     }

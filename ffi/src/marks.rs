@@ -198,6 +198,17 @@ pub unsafe extern "C" fn nc_listing_entry(
     found.is_some()
 }
 
+/// Whether an entry lies in an archive.
+///
+/// # Safety
+/// `listing` is null or a living listing that no other thread changes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_listing_is_packed(listing: *const NcListing, id: u32) -> bool {
+    let find = |tree: &Tree| tree.describe(id).is_some_and(|row| row.entry.packed);
+    // SAFETY: the same promise.
+    unsafe { read(listing, false, find) }
+}
+
 /// The opened folder in which an entry lies.
 ///
 /// # Safety
@@ -396,6 +407,7 @@ pub unsafe extern "C" fn nc_listing_marks(listing: *const NcListing) -> NcMarks 
             count: marks.count,
             folders: marks.folders,
             bytes: marks.bytes,
+            packed: marks.packed,
         }
     };
     // SAFETY: the same promise.

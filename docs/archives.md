@@ -36,6 +36,17 @@ Old ZIP programs wrote names in the character set of the computer without saying
 valid UTF-8, the core guesses between the two usual Cyrillic sets and the western one, by which letters come
 out.
 
+## Searching
+
+In a folder of an archive a search works as in any other folder. In an ordinary folder it goes past the archives,
+unless "In Archives Too" is chosen, because reading them can take long. What it finds in them stands in the list
+next to ordinary files, and each command looks at what is chosen: a file in an archive can be opened and
+copied, but not renamed.
+
+For a text, an archive is read once from its start to the last file that could fit, whatever its size, and never
+into memory as a whole. A line of more than 64 MB is not searched. What needs a password that nobody has given is
+counted as unreadable.
+
 ## Taking files out
 
 It is a copy, with the same plan, the same questions, the same journal and the same undo as in
@@ -87,7 +98,6 @@ cannot be read is listed, and the rest is packed.
 
 ## Known limits
 
-- Search does not look inside archives.
 - Dragging and copying files out of an archive works within Native Commander, not yet into other programs.
 - An archive that was cut into pieces is opened by its first piece.
 - libarchive cannot read some rare kinds of RAR and 7z, and no locked ones. The message says so.

@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use super::formats::{Named, named, stem};
 use super::letters::{exact, readable};
 use super::library::{GoOn, Header, Reader};
-use super::{Stamp, Trouble, stamps};
+use super::{Stamp, State, Trouble, stamps};
 use crate::entry::{Entry, Kind, Target, Timestamp};
 
 /// The archive itself, seen as a folder.
@@ -237,6 +237,11 @@ impl Index {
         stamps(&self.path).is_ok_and(|(_, stamps)| stamps == self.stamps)
     }
 
+    /// The state of the files when this was read.
+    pub fn state(&self) -> State {
+        State(self.stamps.clone())
+    }
+
     pub fn node(&self, id: u32) -> &Node {
         &self.nodes[id as usize]
     }
@@ -298,21 +303,25 @@ impl Index {
 
     /// A folder of the archive as a list of files.
     pub fn list(&self, folder: u32) -> Vec<Entry> {
-        let entry = |&id: &u32| {
-            let node = self.node(id);
-            let mut entry = Entry::new(node.name.clone(), node.kind);
-            entry.size = node.size;
-            entry.modified = node.modified;
-            if node.kind == Kind::Symlink {
-                entry.target = match self.follow(id, &mut 0) {
-                    Some(target) if self.node(target).kind == Kind::Folder => Target::Folder,
-                    Some(_) => Target::File,
-                    None => Target::Broken,
-                };
-            }
-            entry
-        };
+        let entry = |&id: &u32| self.describe(id, self.node(id).name.clone());
         self.children(folder).iter().map(entry).collect()
+    }
+
+    /// What a list shows about one entry, under the name that it has there.
+    pub fn describe(&self, id: u32, name: OsString) -> Entry {
+        let node = self.node(id);
+        let mut entry = Entry::new(name, node.kind);
+        entry.packed = true;
+        entry.size = node.size;
+        entry.modified = node.modified;
+        if node.kind == Kind::Symlink {
+            entry.target = match self.follow(id, &mut 0) {
+                Some(target) if self.node(target).kind == Kind::Folder => Target::Folder,
+                Some(_) => Target::File,
+                None => Target::Broken,
+            };
+        }
+        entry
     }
 
     /// The smallest file that needs a password. It is the quickest way to try one.

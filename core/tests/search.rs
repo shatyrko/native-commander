@@ -2,7 +2,8 @@
 
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -359,6 +360,158 @@ fn the_list_follows_what_is_done_with_the_files() {
     search.look_again();
     assert!(paths(&search).contains(&"src/ui/Boat.PNG".to_owned()));
     assert_eq!(paths(&search).len(), 3);
+}
+
+// ---- In archives ----
+
+/// Packs a folder with the program `tar`, which also exists on every Mac.
+fn pack(folder: &Path, archive: &Path) {
+    let done = Command::new("tar")
+        .args(["-czf".as_ref(), archive.as_os_str(), "-C".as_ref()])
+        .args([folder.as_os_str(), ".".as_ref()])
+        .status();
+    assert!(done.unwrap().success());
+}
+
+/// The small project, and next to it the same once more in an archive.
+fn packed_project() -> (TempDir, PathBuf) {
+    let project = project();
+    let whole = tempdir().unwrap();
+    fs::create_dir(whole.path().join("old")).unwrap();
+    let archive = whole.path().join("old/project.tar.gz");
+    pack(project.path(), &archive);
+    for name in ["README.md", "docs"] {
+        fs::rename(project.path().join(name), whole.path().join(name)).unwrap();
+    }
+    (whole, archive)
+}
+
+fn in_archives(query: Query) -> Query {
+    Query {
+        archives: true,
+        ..query
+    }
+}
+
+#[test]
+fn archives_are_looked_into_if_somebody_wants_that() {
+    let (whole, _) = packed_project();
+    assert_eq!(find(whole.path(), &named("boat")), ["docs/boat.txt"]);
+    // `docs/archive.tar.gz` is none, and that is said.
+    let search = Search::start(whole.path(), &in_archives(named("boat"))).unwrap();
+    finish(&search);
+    assert_eq!(search.progress().unreadable, 1);
+    let expected = [
+        "docs/boat.txt",
+        "old/project.tar.gz/docs/boat.txt",
+        "old/project.tar.gz/src/ui/Boat.PNG",
+        "old/project.tar.gz/target/debug/boat",
+    ];
+    assert_eq!(paths(&search), expected);
+    let tree = Tree::new(search.listing());
+    let packed = |path: &str| {
+        let id = tree.find(Path::new(path)).unwrap();
+        tree.describe(id).unwrap().entry.packed
+    };
+    assert!(!packed(expected[0]));
+    assert!(packed(expected[1]));
+
+    // Everything that narrows it down counts there too.
+    let hidden = Query {
+        hidden: true,
+        extensions: vec!["tmp".into()],
+        ..Query::default()
+    };
+    let found = Search::start(whole.path(), &in_archives(hidden)).unwrap();
+    finish(&found);
+    assert_eq!(paths(&found), ["old/project.tar.gz/.cache/boat.tmp"]);
+    let here = Query {
+        deep: false,
+        ..in_archives(Query::default())
+    };
+    assert_eq!(find(&whole.path().join("old"), &here), ["project.tar.gz"]);
+}
+
+#[test]
+fn text_is_found_in_archives() {
+    let (whole, _) = packed_project();
+    let search = Search::start(whole.path(), &in_archives(containing("boat"))).unwrap();
+    finish(&search);
+    let expected = [
+        "README.md",
+        "old/project.tar.gz/README.md",
+        "old/project.tar.gz/src/main.rs",
+        "old/project.tar.gz/target/debug/boat",
+    ];
+    assert_eq!(paths(&search), expected);
+    let tree = Tree::new(search.listing());
+    let id = tree.find(Path::new(expected[2])).unwrap();
+    let line = tree.describe(id).unwrap().entry.line.clone().unwrap();
+    assert_eq!((line.number, line.count), (2, 2));
+    assert_eq!(&*line.text, "let boat = 1;");
+}
+
+#[test]
+fn a_folder_in_an_archive_can_be_searched() {
+    let (_whole, archive) = packed_project();
+    assert_eq!(
+        find(&archive, &named("boat")),
+        ["docs/boat.txt", "src/ui/Boat.PNG", "target/debug/boat"]
+    );
+    assert_eq!(find(&archive.join("src"), &containing("boat")), ["main.rs"]);
+    let here = Query {
+        deep: false,
+        ..Query::default()
+    };
+    assert_eq!(find(&archive.join("src"), &here), ["main.rs", "ui"]);
+    // A folder that is not there.
+    let search = Search::start(&archive.join("none"), &Query::default()).unwrap();
+    finish(&search);
+    assert_eq!(
+        (search.progress().found, search.progress().unreadable),
+        (0, 1)
+    );
+}
+
+#[test]
+fn the_list_follows_what_is_done_with_an_archive() {
+    let (whole, archive) = packed_project();
+    let path = whole.path();
+    let query = in_archives(named("boat.png"));
+    let search = Search::start(path, &query).unwrap();
+    finish(&search);
+    let version = search.progress().version;
+    search.look_again();
+    assert_eq!(search.progress().version, version, "nothing has changed");
+    assert_eq!(paths(&search), ["old/project.tar.gz/src/ui/Boat.PNG"]);
+
+    fs::rename(path.join("old"), path.join("new")).unwrap();
+    search.renamed(Path::new("old"), Path::new("new"));
+    search.look_again();
+    assert_eq!(paths(&search), ["new/project.tar.gz/src/ui/Boat.PNG"]);
+    fs::rename(path.join("new"), path.join("old")).unwrap();
+    search.look_again();
+    assert_eq!(paths(&search), ["old/project.tar.gz/src/ui/Boat.PNG"]);
+
+    // Another archive under the same name, with another picture and then without one.
+    let other = tempdir().unwrap();
+    fs::create_dir_all(other.path().join("src/ui")).unwrap();
+    fs::write(
+        other.path().join("src/ui/Boat.PNG"),
+        "a larger picture of it",
+    )
+    .unwrap();
+    pack(other.path(), &archive);
+    search.look_again();
+    let listing = search.listing();
+    assert_eq!(listing.row(0).unwrap().1.size, Some(22));
+    fs::remove_file(other.path().join("src/ui/Boat.PNG")).unwrap();
+    pack(other.path(), &archive);
+    search.look_again();
+    assert_eq!(search.progress().found, 0);
+    fs::remove_file(&archive).unwrap();
+    search.look_again();
+    assert_eq!(search.progress().found, 0);
 }
 
 #[test]

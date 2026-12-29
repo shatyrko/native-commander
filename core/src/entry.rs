@@ -64,6 +64,8 @@ pub struct Entry {
     pub target: Target,
     /// Whether the name starts with a dot.
     pub hidden: bool,
+    /// Whether it lies in an archive, where it can be read and copied but not changed.
+    pub packed: bool,
     /// Size in bytes; `None` for everything that is not a file, and when it could not be read.
     pub size: Option<u64>,
     /// Last change of the contents; `None` when it could not be read.
@@ -91,6 +93,7 @@ impl Entry {
             kind,
             target: Target::NotALink,
             hidden,
+            packed: false,
             size: None,
             modified: None,
             line: None,
@@ -101,6 +104,7 @@ impl Entry {
     pub fn renamed(&self, name: OsString) -> Self {
         Self {
             target: self.target,
+            packed: self.packed,
             size: self.size,
             modified: self.modified,
             line: self.line.clone(),

@@ -4,6 +4,7 @@ use std::ffi::CStr;
 use std::fs;
 use std::mem::{MaybeUninit, zeroed};
 use std::path::Path;
+use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::slice;
 use std::time::{Duration, Instant};
@@ -74,6 +75,54 @@ fn finds_a_line_and_follows_a_new_name() {
         fs::remove_file(temp.path().join(old)).unwrap();
         nc_search_look_again(search);
         assert_eq!(nc_search_progress(search).found, 0);
+        nc_search_free(search);
+        nc_listing_free(listing);
+    }
+}
+
+#[test]
+fn what_is_in_an_archive_says_so() {
+    let temp = tempdir().unwrap();
+    fs::write(temp.path().join("sea.txt"), "sea").unwrap();
+    let packed = Command::new("tar")
+        .current_dir(temp.path())
+        .args(["-cf", "all.tar", "sea.txt"])
+        .status();
+    assert!(packed.unwrap().success());
+    let name = "sea";
+    let query = NcQuery {
+        name: name.as_ptr(),
+        name_length: name.len(),
+        archives: true,
+        ..query()
+    };
+    let (search, _) = start(temp.path(), &query);
+    let begin = Instant::now();
+    // SAFETY: search and listing are living until they are freed at the end.
+    unsafe {
+        while nc_search_progress(search).running {
+            assert!(begin.elapsed() < Duration::from_secs(20));
+        }
+        let listing = nc_search_listing(search);
+        assert_eq!(nc_listing_count(listing), 2);
+        let mut ids = Vec::new();
+        for path in ["sea.txt", "all.tar/sea.txt"] {
+            let mut id = 0;
+            assert!(nc_listing_find(
+                listing,
+                path.as_ptr(),
+                path.len(),
+                &raw mut id
+            ));
+            assert!(nc_listing_mark(listing, id, true));
+            ids.push(id);
+        }
+        assert!(!nc_listing_is_packed(listing, ids[0]));
+        assert!(nc_listing_is_packed(listing, ids[1]));
+        assert!(!nc_listing_is_packed(listing, 99));
+        assert!(!nc_listing_is_packed(null(), 0));
+        let marks = nc_listing_marks(listing);
+        assert_eq!((marks.count, marks.packed), (2, 1));
         nc_search_free(search);
         nc_listing_free(listing);
     }

@@ -122,6 +122,7 @@ typedef struct NcMarks {
     size_t count;   /* all marked entries */
     size_t folders; /* how many of them are folders */
     uint64_t bytes; /* of all that have a known size */
+    size_t packed;  /* how many of them lie in an archive */
 } NcMarks;
 
 typedef enum NcMarkAll {
@@ -178,6 +179,10 @@ bool nc_listing_row_of_id(const NcListing *listing, uint32_t id, size_t *out_row
 
 /* Describes an entry, shown or not; false, with an empty NcRow, if there is no such entry. */
 bool nc_listing_entry(const NcListing *listing, uint32_t id, NcRow *out);
+
+/* Whether the entry lies in an archive, where it can be read and copied but not changed. A search finds
+ * such entries next to ordinary ones. */
+bool nc_listing_is_packed(const NcListing *listing, uint32_t id);
 
 /* ---- Folders opened inside of the listing ---- */
 
@@ -294,6 +299,7 @@ typedef struct NcQuery {
     bool only_here;            /* do not look into the folders below */
     bool hidden;               /* also hidden files */
     bool skip_ignored;         /* leave out what git is told to ignore */
+    bool archives;             /* look into archives too; in a folder of an archive this is no question */
 } NcQuery;
 
 typedef struct NcSearchProgress {
@@ -545,7 +551,7 @@ NC_CHECK(offsetof(NcRow, kind) == 56);
 NC_CHECK(offsetof(NcRow, has_modified) == 60);
 NC_CHECK(offsetof(NcRow, depth) == 63);
 NC_CHECK(sizeof(NcBytes) == 16);
-NC_CHECK(sizeof(NcMarks) == 24);
+NC_CHECK(sizeof(NcMarks) == 32);
 #endif
 #undef NC_CHECK
 

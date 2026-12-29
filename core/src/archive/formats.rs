@@ -98,6 +98,16 @@ fn part_number(ending: &[u8]) -> Option<u32> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
+/// Whether this is `backup.part2.rar`, which means nothing without the files before it.
+pub fn is_later_part(name: &OsStr) -> bool {
+    let name = small(name.as_bytes());
+    let part = split_ending(&name)
+        .filter(|(_, ending)| ending == b"rar")
+        .and_then(|(stem, _)| split_ending(stem))
+        .and_then(|(_, part)| part_number(part));
+    part.is_some_and(|number| number > 1)
+}
+
 /// All files of an archive that was cut into several, in their order. Only the first one can be opened.
 pub fn parts(path: &Path) -> Vec<PathBuf> {
     let mut parts = vec![path.to_owned()];
@@ -156,6 +166,16 @@ pub fn parts(path: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_part_can_be_read() {
+        let is_later = |name: &str| is_later_part(OsStr::new(name));
+        assert!(is_later("backup.part2.rar"));
+        assert!(is_later("Backup.Part03.RAR"));
+        assert!(!is_later("backup.part01.rar"));
+        assert!(!is_later("part2.rar"));
+        assert!(!is_later("backup.rar"));
+    }
 
     #[test]
     fn archives_are_known_by_their_endings() {

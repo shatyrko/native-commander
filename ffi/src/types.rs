@@ -34,6 +34,7 @@ pub struct NcMarks {
     pub count: usize,
     pub folders: usize,
     pub bytes: u64,
+    pub packed: usize,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -44,7 +45,7 @@ const _: () = {
     assert!(offset_of!(NcRow, kind) == 56);
     assert!(offset_of!(NcRow, has_modified) == 60);
     assert!(offset_of!(NcRow, depth) == 63);
-    assert!(size_of::<NcMarks>() == 24);
+    assert!(size_of::<NcMarks>() == 32);
 };
 
 // The numbers of `NcKind` and `NcTarget` in the header.

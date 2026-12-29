@@ -52,6 +52,8 @@ pub struct NcQuery {
     pub hidden: bool,
     /// Leave out what git is told to ignore.
     pub skip_ignored: bool,
+    /// Look into archives too.
+    pub archives: bool,
 }
 
 /// How far a search is.
@@ -135,6 +137,7 @@ unsafe fn query_from(query: &NcQuery) -> Option<Query> {
         deep: !query.only_here,
         hidden: query.hidden,
         ignored: !query.skip_ignored,
+        archives: query.archives,
         min_size: some(query.min_size),
         max_size: some(query.max_size),
         changed_after: time(query.changed_after),

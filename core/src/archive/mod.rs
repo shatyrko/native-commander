@@ -10,6 +10,7 @@ mod index;
 mod letters;
 mod library;
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions, Permissions};
@@ -25,7 +26,7 @@ use std::{fmt, thread};
 
 use rustix::io::Errno;
 
-pub(crate) use formats::stem;
+pub(crate) use formats::{is_later_part, stem};
 pub(crate) use index::{Index, ROOT, stays_inside};
 pub(crate) use library::{GoOn, Reader, Writer, Written};
 
@@ -182,6 +183,15 @@ fn stamps(path: &Path) -> io::Result<(Vec<PathBuf>, Vec<Stamp>)> {
     Ok((parts, stamps))
 }
 
+/// The state of an archive at some moment, to see later whether it is still the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct State(Vec<Stamp>);
+
+/// `None` if the archive is not there.
+pub(crate) fn state(path: &Path) -> Option<State> {
+    stamps(path).ok().map(|(_, stamps)| State(stamps))
+}
+
 /// One archive in one state.
 struct Known {
     path: PathBuf,
@@ -266,6 +276,17 @@ pub(crate) fn index(path: &Path, go_on: &mut GoOn<'_>) -> Result<Arc<Index>, Tro
         *index = Some(read.clone());
     }
     read
+}
+
+/// The same for somebody who goes through many archives: it is not remembered, so that what the panes show
+/// stays in memory.
+pub(crate) fn index_once(path: &Path, go_on: &mut GoOn<'_>) -> Result<Arc<Index>, Trouble> {
+    let (_, stamps) = stamps(path)?;
+    let is_known = |known: &Arc<Known>| known.path == path && known.stamps == stamps;
+    if lock(&KNOWN).iter().any(is_known) {
+        return index(path, go_on);
+    }
+    Index::read(path, go_on).map(Arc::new)
 }
 
 /// The entries of a folder in an archive, or of the archive itself. `None` if the path has nothing to do with
@@ -401,6 +422,82 @@ fn reader_at<'a>(
         }
     }
     Ok(reader)
+}
+
+/// The contents of the entry at which a reader stands.
+struct Contents<'r, 'a> {
+    reader: &'r mut Reader<'a>,
+    /// What was read and not yet given away.
+    piece: Vec<u8>,
+    used: usize,
+    /// How many zero bytes come before it.
+    zeros: u64,
+    /// The end of the piece in the file.
+    end: u64,
+}
+
+impl io::Read for Contents<'_, '_> {
+    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if self.zeros > 0 {
+                let count =
+                    usize::try_from(self.zeros).map_or(to.len(), |zeros| zeros.min(to.len()));
+                to[..count].fill(0);
+                self.zeros -= count as u64;
+                return Ok(count);
+            }
+            let left = &self.piece[self.used..];
+            if !left.is_empty() || to.is_empty() {
+                let count = left.len().min(to.len());
+                to[..count].copy_from_slice(&left[..count]);
+                self.used += count;
+                return Ok(count);
+            }
+            // Not "interrupted": whoever reads would only try again.
+            let Some((offset, bytes)) = self.reader.block().map_err(io::Error::other)? else {
+                return Ok(0);
+            };
+            self.zeros = offset.saturating_sub(self.end);
+            self.end = offset + bytes.len() as u64;
+            self.piece.clear();
+            self.piece.extend_from_slice(bytes);
+            self.used = 0;
+        }
+    }
+}
+
+/// Reads several files of an archive on one way from its start to its end. `each` gets the number of the entry
+/// and what is in it. Files that cannot be read are left out, and the result says how many.
+pub(crate) fn read_files(
+    index: &Index,
+    wanted: &BTreeSet<u32>,
+    go_on: &mut GoOn<'_>,
+    each: &mut dyn FnMut(u32, &mut dyn io::Read) -> io::Result<()>,
+) -> Result<u64, Trouble> {
+    let password = password(&index.path);
+    let mut reader = Reader::open(&index.parts, index.is_one_file, password.as_deref(), go_on)?;
+    let mut failed = 0;
+    let mut number = 0;
+    let Some(&last) = wanted.last() else {
+        return Ok(0);
+    };
+    while number <= last {
+        if reader.next()?.is_none() {
+            return Err(Trouble::Changed);
+        }
+        if wanted.contains(&number) {
+            let mut contents = Contents {
+                reader: &mut reader,
+                piece: Vec::new(),
+                used: 0,
+                zeros: 0,
+                end: 0,
+            };
+            failed += u64::from(each(number, &mut contents).is_err());
+        }
+        number += 1;
+    }
+    Ok(failed)
 }
 
 /// Whether a file on the disk has the same bytes as one in an archive.

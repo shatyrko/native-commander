@@ -2,8 +2,8 @@
 //! them. What is found becomes a [`Listing`] whose names are paths below the folder, so a pane shows it
 //! and works with it like with any folder.
 
-use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,6 +14,7 @@ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder, Sink, SinkMatch};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
+use crate::archive::{self, Index, State};
 use crate::entry::{Entry, Kind, LineFound};
 use crate::listing::Listing;
 use crate::names::fold;
@@ -25,6 +26,8 @@ use crate::read::{describe, kind_of};
 const MOST_FOUND: usize = 500_000;
 /// Lines that are counted in one file.
 const MOST_LINES: u64 = 1_000;
+/// Bytes of one line in an archive. A small archive can hold a file that would fill the memory.
+const LONGEST_LINE: usize = 64 << 20;
 /// Letters that are kept of the first line, and how many of them stand before the match.
 const LINE_LENGTH: usize = 240;
 const LINE_BEFORE: usize = 60;
@@ -49,6 +52,8 @@ pub struct Query {
     pub hidden: bool,
     /// Also what git is told to ignore.
     pub ignored: bool,
+    /// Also what is in archives. In a folder of an archive this makes no difference.
+    pub archives: bool,
     /// Smallest and largest size in bytes. A folder has no size and is not found with either of them.
     pub min_size: Option<u64>,
     /// See `min_size`.
@@ -85,6 +90,7 @@ impl Default for Query {
             deep: true,
             hidden: false,
             ignored: true,
+            archives: false,
             min_size: None,
             max_size: None,
             changed_after: None,
@@ -103,7 +109,7 @@ pub struct Progress {
     pub looked_at: u64,
     /// How many have been found.
     pub found: u64,
-    /// Folders and files that could not be read, so something may be missing.
+    /// Folders, files and archives that could not be read, so something may be missing.
     pub unreadable: u64,
     /// There was more than is kept.
     pub cut_off: bool,
@@ -135,6 +141,16 @@ struct Found {
     entry: Entry,
     /// `false` after it was moved or deleted. It is kept, because an undo may bring it back.
     there: bool,
+    /// The archive in which it lies.
+    packed: Option<Arc<Packed>>,
+}
+
+/// An archive in which something was found.
+#[derive(Debug)]
+struct Packed {
+    path: PathBuf,
+    /// How it was then. As long as it is the same, so is everything in it.
+    state: State,
 }
 
 impl Shared {
@@ -143,10 +159,22 @@ impl Shared {
         self.found.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn add(&self, entry: Entry) {
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    fn miss(&self, count: u64) {
+        self.unreadable.fetch_add(count, Ordering::Relaxed);
+    }
+
+    fn add(&self, entry: Entry, packed: Option<Arc<Packed>>) {
         let mut found = self.found();
         if found.len() < MOST_FOUND {
-            found.push(Found { entry, there: true });
+            found.push(Found {
+                entry,
+                there: true,
+                packed,
+            });
             self.version.fetch_add(1, Ordering::Release);
         } else {
             self.cut_off.store(true, Ordering::Relaxed);
@@ -182,7 +210,20 @@ impl Search {
                     }
                 }
                 let at_end = AtEnd(of_worker);
-                look(&walk, &tests, &at_end.0);
+                let shared = &at_end.0;
+                match archive::split(&shared.folder) {
+                    // The folder itself is in an archive.
+                    Some((archive, inside)) => {
+                        let below = Path::new("");
+                        let place = Place {
+                            archive,
+                            inside,
+                            below,
+                        };
+                        look_into(&place, &tests, tests.contents.as_ref(), shared);
+                    }
+                    None => look(&walk, &tests, shared),
+                }
             })?;
         Ok(Self {
             shared,
@@ -228,19 +269,28 @@ impl Search {
     /// Looks at everything that was found once more, after something was done with files: what is gone
     /// leaves the list, and what an undo has brought back returns. It reads the disk.
     pub fn look_again(&self) {
-        let paths: Vec<_> = (self.shared.found().iter())
-            .map(|found| found.entry.name().to_owned())
+        let known: Vec<_> = (self.shared.found().iter())
+            .map(|found| (found.entry.name().to_owned(), found.packed.clone()))
             .collect();
-        let now: Vec<Option<Entry>> = (paths.iter())
-            .map(|path| describe(&self.shared.folder, path.clone(), || Kind::Other))
+        let folder = &self.shared.folder;
+        let mut archives = HashMap::new();
+        let now: Vec<Now> = (known.into_iter())
+            .map(|(name, packed)| match packed {
+                None => describe(folder, name, || Kind::Other)
+                    .map_or(Now::Gone, |entry| Now::There(entry, None)),
+                Some(packed) => (archives.entry(Arc::as_ptr(&packed)))
+                    .or_insert_with(|| Again::look(&packed))
+                    .describe(folder, name),
+            })
             .collect();
         let mut changed = false;
         for (found, now) in self.shared.found().iter_mut().zip(now) {
             let line = found.entry.line.take();
             let before = (found.there, found.entry.size, found.entry.modified);
-            found.there = now.is_some();
-            if let Some(now) = now {
-                found.entry = now;
+            found.there = !matches!(now, Now::Gone);
+            if let Now::There(entry, packed) = now {
+                found.entry = entry;
+                found.packed = packed;
             }
             found.entry.line = line;
             changed |= before != (found.there, found.entry.size, found.entry.modified);
@@ -253,21 +303,31 @@ impl Search {
     /// Something that was found has another name now. Both are paths below the folder. The old one is
     /// kept like something that is gone, so an undo brings it back.
     pub fn renamed(&self, old: &Path, new: &Path) {
+        let folder = &self.shared.folder;
+        let (old_path, new_path) = (folder.join(old), folder.join(new));
+        let mut archives: HashMap<*const Packed, Arc<Packed>> = HashMap::new();
         let mut found = self.shared.found();
         let mut added = Vec::new();
         for one in found.iter_mut().filter(|one| one.there) {
             // Also what lies in a folder that was renamed.
-            let Ok(rest) = Path::new(one.entry.name()).strip_prefix(old) else {
+            let Some(path) = with_other_start(Path::new(one.entry.name()), old, new) else {
                 continue;
             };
-            let path = match rest.as_os_str().is_empty() {
-                true => new.to_owned(),
-                false => new.join(rest),
-            };
+            let packed = one.packed.as_ref().map(|packed| {
+                let path = with_other_start(&packed.path, &old_path, &new_path);
+                let moved = || {
+                    Arc::new(Packed {
+                        path: path.unwrap_or_else(|| packed.path.clone()),
+                        state: packed.state.clone(),
+                    })
+                };
+                Arc::clone(archives.entry(Arc::as_ptr(packed)).or_insert_with(moved))
+            });
             one.there = false;
             added.push(Found {
                 entry: one.entry.renamed(path.into_os_string()),
                 there: true,
+                packed,
             });
         }
         if added.is_empty() {
@@ -287,6 +347,64 @@ impl Drop for Search {
         self.stop();
         // Not waited for: a dead network folder could hold it for minutes. It ends by itself.
         drop(self.worker.take());
+    }
+}
+
+/// The path after `old`, which it begins with, has become `new`.
+fn with_other_start(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(old).ok()?;
+    Some(match rest.as_os_str().is_empty() {
+        true => new.to_owned(),
+        false => new.join(rest),
+    })
+}
+
+/// What has become of something that was found.
+enum Now {
+    Gone,
+    /// It lies in an archive that nobody has changed.
+    Same,
+    There(Entry, Option<Arc<Packed>>),
+}
+
+/// What has become of an archive.
+enum Again {
+    Gone,
+    Same,
+    Changed(Arc<Index>, Arc<Packed>),
+}
+
+impl Again {
+    fn look(packed: &Packed) -> Self {
+        match archive::state(&packed.path) {
+            None => Self::Gone,
+            Some(state) if state == packed.state => Self::Same,
+            Some(_) => match archive::index_once(&packed.path, &mut |_| true) {
+                Err(_) => Self::Gone,
+                Ok(index) => {
+                    let packed = Packed {
+                        path: packed.path.clone(),
+                        state: index.state(),
+                    };
+                    Self::Changed(index, Arc::new(packed))
+                }
+            },
+        }
+    }
+
+    fn describe(&self, folder: &Path, name: OsString) -> Now {
+        match self {
+            Self::Gone => Now::Gone,
+            Self::Same => Now::Same,
+            Self::Changed(index, packed) => {
+                let path = folder.join(&name);
+                let inside = path.strip_prefix(&packed.path).ok();
+                match inside.and_then(|inside| index.find(inside)) {
+                    Some(id) => Now::There(index.describe(id, name), Some(Arc::clone(packed))),
+                    None => Now::Gone,
+                }
+            }
+        }
     }
 }
 
@@ -324,10 +442,10 @@ fn walk_for(folder: &Path, query: &Query) -> WalkBuilder {
 
 fn look(walk: &WalkBuilder, tests: &Arc<Tests>, shared: &Arc<Shared>) {
     walk.build_parallel().run(|| {
-        let mut searcher = searcher();
+        let mut searcher = searcher(None);
         let matcher = tests.contents.clone();
         Box::new(move |item| {
-            if shared.stop.load(Ordering::Relaxed) {
+            if shared.is_stopped() {
                 return WalkState::Quit;
             }
             match item {
@@ -336,20 +454,115 @@ fn look(walk: &WalkBuilder, tests: &Arc<Tests>, shared: &Arc<Shared>) {
                     shared.looked_at.fetch_add(1, Ordering::Relaxed);
                     if let Some(entry) = test(&item, tests, matcher.as_ref(), &mut searcher, shared)
                     {
-                        shared.add(entry);
+                        shared.add(entry, None);
+                    }
+                    if tests.archives && is_archive(&item) {
+                        if let Ok(below) = item.path().strip_prefix(&shared.folder) {
+                            let archive = item.path().to_owned();
+                            let inside = PathBuf::new();
+                            let place = Place {
+                                archive,
+                                inside,
+                                below,
+                            };
+                            look_into(&place, tests, matcher.as_ref(), shared);
+                        }
                     }
                 }
-                Err(_) => {
-                    shared.unreadable.fetch_add(1, Ordering::Relaxed);
-                }
+                Err(_) => shared.miss(1),
             }
             WalkState::Continue
         })
     });
 }
 
-fn searcher() -> Searcher {
+/// Whether to look into it too.
+fn is_archive(item: &DirEntry) -> bool {
+    let name = item.file_name();
+    item.file_type().is_some_and(|kind| kind.is_file())
+        && archive::is_archive_name(name)
+        && !archive::is_later_part(name)
+        && !is_in_the_cloud(item)
+}
+
+/// A folder in an archive, or the archive itself.
+struct Place<'a> {
+    archive: PathBuf,
+    /// Its path in the archive.
+    inside: PathBuf,
+    /// Its path as the names in the list begin.
+    below: &'a Path,
+}
+
+/// Does with an archive what [`look`] does with a folder.
+fn look_into(place: &Place<'_>, tests: &Tests, contents: Option<&RegexMatcher>, shared: &Shared) {
+    let go_on: &mut archive::GoOn<'_> = &mut |_| !shared.is_stopped();
+    let index = archive::index_once(&place.archive, go_on);
+    let Some((index, start)) = index.ok().and_then(|index| {
+        let start = index.folder(&place.inside)?;
+        Some((index, start))
+    }) else {
+        shared.miss(u64::from(!shared.is_stopped()));
+        return;
+    };
+    let packed = Arc::new(Packed {
+        path: place.archive.clone(),
+        state: index.state(),
+    });
+    // By the number of the entry that has the contents. Several names can stand for the same.
+    let mut to_read: HashMap<u32, Vec<Entry>> = HashMap::new();
+    let mut open = vec![(start, place.below.to_owned())];
+    while let Some((folder, way)) = open.pop() {
+        for &id in index.children(folder) {
+            if shared.is_stopped() {
+                return;
+            }
+            let node = index.node(id);
+            if !tests.hidden && node.name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            shared.looked_at.fetch_add(1, Ordering::Relaxed);
+            let path = way.join(&node.name);
+            if tests.fits_kind(node.kind) && tests.fits_name(&path) {
+                let entry = index.describe(id, path.clone().into_os_string());
+                if tests.fits_details(&entry) {
+                    match (contents, node.entry) {
+                        (None, _) => shared.add(entry, Some(Arc::clone(&packed))),
+                        (Some(_), Some(number)) => to_read.entry(number).or_default().push(entry),
+                        (Some(_), None) => {}
+                    }
+                }
+            }
+            if node.kind == Kind::Folder && tests.deep {
+                open.push((id, path));
+            }
+        }
+    }
+    let (Some(matcher), false) = (contents, to_read.is_empty()) else {
+        return;
+    };
+    let mut searcher = searcher(Some(LONGEST_LINE));
+    let wanted: BTreeSet<u32> = to_read.keys().copied().collect();
+    let read = archive::read_files(&index, &wanted, go_on, &mut |number, from| {
+        let mut lines = Lines::new(matcher);
+        let result = searcher.search_reader(matcher, from, &mut lines);
+        if let Some(line) = lines.found() {
+            for mut entry in to_read.remove(&number).unwrap_or_default() {
+                entry.line = Some(Box::new(line.clone()));
+                shared.add(entry, Some(Arc::clone(&packed)));
+            }
+        }
+        result
+    });
+    if !shared.is_stopped() {
+        shared.miss(read.unwrap_or(1));
+    }
+}
+
+/// `longest`: more memory than this is not taken for one line.
+fn searcher(longest: Option<usize>) -> Searcher {
     SearcherBuilder::new()
+        .heap_limit(longest)
         .line_number(true)
         // A program or a picture is not searched, but text in UTF-16 is.
         .binary_detection(BinaryDetection::quit(0))
@@ -368,13 +581,7 @@ fn test(
     // The cheap questions first: the name is known, the size has to be asked for, the text to be read.
     let below = item.path().strip_prefix(&shared.folder).ok()?;
     let kind = item.file_type().map_or(Kind::Other, kind_of);
-    let fits_kind = match tests.kinds {
-        _ if contents.is_some() => kind == Kind::File,
-        Kinds::All => true,
-        Kinds::Files => kind != Kind::Folder,
-        Kinds::Folders => kind == Kind::Folder,
-    };
-    if !fits_kind || !tests.fits_name(below) {
+    if !tests.fits_kind(kind) || !tests.fits_name(below) {
         return None;
     }
     let mut entry = describe(&shared.folder, below.as_os_str().to_owned(), || kind)?;
@@ -385,20 +592,10 @@ fn test(
         if is_in_the_cloud(item) {
             return None;
         }
-        let mut lines = Lines {
-            matcher,
-            first: None,
-            count: 0,
-        };
-        if searcher
-            .search_path(matcher, item.path(), &mut lines)
-            .is_err()
-        {
-            shared.unreadable.fetch_add(1, Ordering::Relaxed);
-        }
-        let mut first = lines.first?;
-        first.count = lines.count;
-        entry.line = Some(Box::new(first));
+        let mut lines = Lines::new(matcher);
+        let read = searcher.search_path(matcher, item.path(), &mut lines);
+        shared.miss(u64::from(read.is_err()));
+        entry.line = Some(Box::new(lines.found()?));
     }
     Some(entry)
 }
@@ -422,6 +619,9 @@ struct Tests {
     name: NameTest,
     contents: Option<RegexMatcher>,
     kinds: Kinds,
+    deep: bool,
+    hidden: bool,
+    archives: bool,
     case_sensitive: bool,
     min_size: Option<u64>,
     max_size: Option<u64>,
@@ -468,6 +668,10 @@ impl Tests {
             name,
             contents,
             kinds: query.kinds,
+            deep: query.deep,
+            hidden: query.hidden,
+            // What is in an archive lies below this folder.
+            archives: query.archives && query.deep,
             case_sensitive: query.case_sensitive,
             min_size: query.min_size,
             max_size: query.max_size,
@@ -475,6 +679,15 @@ impl Tests {
             changed_before: query.changed_before,
             extensions,
         })
+    }
+
+    fn fits_kind(&self, kind: Kind) -> bool {
+        match self.kinds {
+            _ if self.contents.is_some() => kind == Kind::File,
+            Kinds::All => true,
+            Kinds::Files => kind != Kind::Folder,
+            Kinds::Folders => kind == Kind::Folder,
+        }
     }
 
     fn fits_name(&self, below: &Path) -> bool {
@@ -571,6 +784,21 @@ struct Lines<'a> {
     matcher: &'a RegexMatcher,
     first: Option<LineFound>,
     count: u64,
+}
+
+impl<'a> Lines<'a> {
+    fn new(matcher: &'a RegexMatcher) -> Self {
+        Self {
+            matcher,
+            first: None,
+            count: 0,
+        }
+    }
+
+    fn found(self) -> Option<LineFound> {
+        let count = self.count;
+        self.first.map(|first| LineFound { count, ..first })
+    }
 }
 
 impl Sink for Lines<'_> {
