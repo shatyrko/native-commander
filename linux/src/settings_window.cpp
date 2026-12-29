@@ -431,6 +431,16 @@ QWidget *SettingsWindow::questionsPage() {
               tr("Ctrl+Z restores files from the trash."), &Settings::askBeforeTrash);
     addSwitch(all, tr("Show a message when something is done"),
               tr("At the bottom of the pane, with an Undo button."), &Settings::showDone);
+    all->addSpacing(px(12));
+    all->addWidget(caption(tr("Read copies back from the disk and compare them")));
+    all->addSpacing(px(4));
+    auto *check = new Choice({tr("Never"), tr("When Moving to Another Disk"), tr("Always")},
+                             m_store.settings.checkCopies);
+    connect(check, &Choice::chosen, this, [this](int index) {
+        m_store.settings.checkCopies = index;
+        save();
+    });
+    all->addWidget(check);
     all->addStretch(1);
     return page;
 }

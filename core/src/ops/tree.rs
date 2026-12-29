@@ -18,6 +18,8 @@ use rustix::io::Errno;
 use super::sys::{self, Info, Item, Result};
 use crate::archive::{self, Index, Trouble};
 use crate::entry::{Kind, Timestamp};
+use crate::names::fold;
+use crate::pattern::Pattern;
 
 /// The parent of the items that a person selected.
 pub const OUTSIDE: u32 = u32::MAX;
@@ -83,6 +85,8 @@ pub struct Tree {
     tops: Vec<u32>,
     /// By source: the archive it is in, if it is in one.
     packed: Vec<Option<std::result::Result<Arc<Index>, Trouble>>>,
+    /// How many files and folders are not here, because nobody wants them.
+    left_out: u64,
 }
 
 /// How much was found so far.
@@ -91,6 +95,18 @@ pub struct Found {
     pub files: u64,
     pub folders: u64,
     pub bytes: u64,
+    /// Without what is in them, because nobody has looked.
+    pub left_out: u64,
+}
+
+/// What to look at.
+#[derive(Clone, Copy, Debug)]
+pub struct Look<'a> {
+    pub depth: Depth,
+    /// A source that is an archive stands for what is in it.
+    pub unpack: bool,
+    /// Names inside the sources that are left out.
+    pub without: Option<&'a Pattern>,
 }
 
 /// How deep to look.
@@ -102,6 +118,14 @@ pub enum Depth {
     OneDisk,
     /// Only the sources themselves. Enough to rename them.
     Sources,
+}
+
+impl Look<'_> {
+    fn leaves_out(&self, name: &OsStr) -> bool {
+        let folded = |name: &OsStr| fold(&name.to_string_lossy());
+        self.without
+            .is_some_and(|pattern| pattern.matches(&folded(name)))
+    }
 }
 
 /// A folder that is being read.
@@ -128,16 +152,21 @@ impl Tree {
         depth: Depth,
         go_on: &mut dyn FnMut(Found) -> bool,
     ) -> Option<Self> {
-        Self::read_with(sources, false, depth, go_on)
+        let look = Look {
+            depth,
+            unpack: false,
+            without: None,
+        };
+        Self::read_with(sources, look, go_on)
     }
 
-    /// The same, but a source that is an archive can stand for what is in it.
+    /// The same with more to choose.
     pub fn read_with(
         sources: &[PathBuf],
-        unpack: bool,
-        depth: Depth,
+        look: Look<'_>,
         go_on: &mut dyn FnMut(Found) -> bool,
     ) -> Option<Self> {
+        let Look { depth, unpack, .. } = look;
         let mut tree = Self::default();
         let mut found = Found::default();
         // Usually all sources are in one folder.
@@ -157,7 +186,7 @@ impl Tree {
                     if matches!(index, Err(Trouble::Stopped)) {
                         return None;
                     }
-                    if !tree.add_packed(name, index, &inside, depth, &mut found, go_on) {
+                    if !tree.add_packed(name, index, &inside, look, &mut found, go_on) {
                         return None;
                     }
                     continue;
@@ -177,8 +206,7 @@ impl Tree {
                 // Without a look inside, a folder counts as one thing.
                 tree.nodes[node as usize].files = 1;
             }
-            if depth != Depth::Sources && !tree.read_inside(node, folder, depth, &mut found, go_on)
-            {
+            if depth != Depth::Sources && !tree.read_inside(node, folder, look, &mut found, go_on) {
                 return None;
             }
         }
@@ -192,13 +220,12 @@ impl Tree {
         tree.tops.push(0);
         tree.packed.push(None);
         tree.add(OUTSIDE, name, sys::info_at(folder, name), None);
-        tree.read_inside(
-            0,
-            folder,
-            Depth::OneDisk,
-            &mut Found::default(),
-            &mut |_| true,
-        );
+        let look = Look {
+            depth: Depth::OneDisk,
+            unpack: false,
+            without: None,
+        };
+        tree.read_inside(0, folder, look, &mut Found::default(), &mut |_| true);
         tree
     }
 
@@ -208,7 +235,7 @@ impl Tree {
         name: &OsStr,
         index: std::result::Result<Arc<Index>, Trouble>,
         inside: &Path,
-        depth: Depth,
+        look: Look<'_>,
         found: &mut Found,
         go_on: &mut dyn FnMut(Found) -> bool,
     ) -> bool {
@@ -228,7 +255,7 @@ impl Tree {
         };
         self.packed.push(Some(Ok(index.clone())));
         let top = self.add_from(&index, OUTSIDE, name, id);
-        if depth == Depth::Sources {
+        if look.depth == Depth::Sources {
             self.nodes[top as usize].files = 1;
             return true;
         }
@@ -247,6 +274,11 @@ impl Tree {
             seen += 1;
             if seen % PATIENCE == 0 && !go_on(*found) {
                 return false;
+            }
+            if look.leaves_out(&index.node(id).name) {
+                self.left_out += 1;
+                found.left_out += 1;
+                continue;
             }
             let node = self.add_from(&index, parent, &index.node(id).name, id);
             self.count(node, found);
@@ -272,14 +304,14 @@ impl Tree {
         &mut self,
         top: u32,
         outside: &OwnedFd,
-        depth: Depth,
+        look: Look<'_>,
         found: &mut Found,
         go_on: &mut dyn FnMut(Found) -> bool,
     ) -> bool {
         self.count(top, found);
         let mut levels = Vec::new();
         if self.node(top).is_folder() && self.node(top).trouble().is_none() {
-            levels.extend(self.enter(top, outside, depth));
+            levels.extend(self.enter(top, outside, look, found));
         }
         let mut seen = 0_usize;
         while let Some(level) = levels.last_mut() {
@@ -317,7 +349,7 @@ impl Tree {
             let node = self.add(parent, &name, info, Some(&folder));
             self.count(node, found);
             if self.node(node).is_folder() && self.node(node).trouble().is_none() {
-                levels.extend(self.enter(node, &folder, depth));
+                levels.extend(self.enter(node, &folder, look, found));
                 if let Some(far) = levels.len().checked_sub(OPEN_FOLDERS + 1) {
                     levels[far].folder = None;
                 }
@@ -337,24 +369,37 @@ impl Tree {
     }
 
     /// Reads the names in a folder. The nodes come later, one by one, each followed by its contents.
-    fn enter(&mut self, node: u32, outside: &OwnedFd, depth: Depth) -> Option<Level> {
+    fn enter(
+        &mut self,
+        node: u32,
+        outside: &OwnedFd,
+        look: Look<'_>,
+        found: &mut Found,
+    ) -> Option<Level> {
         let opened = sys::open_folder_at(outside, self.name(node));
         let names = opened.and_then(|folder| {
             // The folder may be another one than a moment ago.
             if sys::info_of(&folder)?.id() != self.node(node).id() {
                 return Err(Errno::NOENT);
             }
-            if depth == Depth::OneDisk && sys::is_attached(&folder) {
+            if look.depth == Depth::OneDisk && sys::is_attached(&folder) {
                 return Err(Errno::BUSY);
             }
             Ok((names_in(&folder)?, folder))
         });
         match names {
-            Ok((names, folder)) => Some(Level {
-                node,
-                folder: Some(Rc::new(folder)),
-                left: names.into_iter(),
-            }),
+            Ok((mut names, folder)) => {
+                let all = names.len();
+                names.retain(|name| !look.leaves_out(name));
+                let gone = (all - names.len()) as u64;
+                self.left_out += gone;
+                found.left_out += gone;
+                Some(Level {
+                    node,
+                    folder: Some(Rc::new(folder)),
+                    left: names.into_iter(),
+                })
+            }
             Err(error) => {
                 self.nodes[node as usize].trouble = error.raw_os_error();
                 None
@@ -540,12 +585,17 @@ impl Tree {
     }
 
     pub fn total(&self) -> Found {
-        self.tops.iter().fold(Found::default(), |sum, &top| {
+        let nothing = Found {
+            left_out: self.left_out,
+            ..Found::default()
+        };
+        self.tops.iter().fold(nothing, |sum, &top| {
             let node = self.node(top);
             Found {
                 files: sum.files + node.files,
                 folders: sum.folders + node.folders,
                 bytes: sum.bytes + node.size,
+                ..sum
             }
         })
     }

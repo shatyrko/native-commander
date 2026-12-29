@@ -22,7 +22,7 @@ use super::trash::{AnyCan, Place, Trash, Witness};
 use super::tree::{Found, Tree};
 use super::types::{
     Amount, Answer, Conflict, Expected, Failure, FailureKind, JobId, JobKind, JobSnapshot,
-    JobState, Note, NoteKind, Question, TransferKind,
+    JobState, Manner, Note, NoteKind, Question, TransferKind,
 };
 use super::volume::Disk;
 
@@ -43,7 +43,7 @@ const QUIT: u8 = 4;
 #[derive(Clone, Debug)]
 pub enum Again {
     Nothing,
-    Transfer(TransferKind, Vec<(PathBuf, Goal)>, Box<Options>),
+    Transfer(TransferKind, Manner, Vec<(PathBuf, Goal)>, Box<Options>),
     Paths(Vec<PathBuf>),
     Rename(Vec<(PathBuf, OsString)>),
 }
@@ -61,6 +61,9 @@ pub struct Job {
     start_now: AtomicBool,
     pub files: Counter,
     pub bytes: Counter,
+    /// Copies that were read back and are right, and whether that is going on.
+    pub checked: AtomicU64,
+    pub checking: AtomicBool,
     inner: Mutex<Inner>,
     wake: Condvar,
     bell: Arc<Bell>,
@@ -246,6 +249,8 @@ impl Job {
             start_now: AtomicBool::new(false),
             files: Counter::default(),
             bytes: Counter::default(),
+            checked: AtomicU64::new(0),
+            checking: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 state: JobState::Running,
                 counting: true,
@@ -524,6 +529,8 @@ impl Job {
             items: self.items,
             files,
             bytes,
+            checked: self.checked.load(Ordering::Relaxed),
+            checking: running && self.checking.load(Ordering::Relaxed),
             current: current.filter(|_| running),
             speed: if running { inner.meter.speed() } else { 0 },
             remaining: (running && !inner.counting)

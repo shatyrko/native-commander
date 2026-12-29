@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use nc_core::ops::{
-    Config, Engine, JobId, PackRequest, PlanId, Request, TransferKind, proposed_name,
+    Check, Config, Engine, JobId, Manner, PackRequest, PlanId, Request, TransferKind, proposed_name,
 };
 
 use crate::bytes;
@@ -18,8 +18,8 @@ use crate::error::NcError;
 use crate::guard::guarded;
 use crate::marks::NcBytes;
 pub use types::{
-    NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcNote, NcPlan, NcProblem, NcStep,
-    NcText, NcVolume,
+    NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcManner, NcNote, NcPlan,
+    NcProblem, NcStep, NcText, NcVolume,
 };
 pub use views::*;
 
@@ -103,13 +103,22 @@ pub unsafe extern "C" fn nc_engine_free(engine: *mut NcEngine) {
     });
 }
 
+fn check_of(number: u8) -> Option<Check> {
+    match number {
+        0 => Some(Check::Never),
+        1 => Some(Check::Moves),
+        2 => Some(Check::Always),
+        _ => None,
+    }
+}
+
 // ---- Plans -------------------------------------------------------------------------------------
 
 /// Starts to count what a copy or a move would mean.
 ///
 /// # Safety
-/// `engine` is null or a living engine. The texts are null or point to that many readable bytes. `error`
-/// is null or writable.
+/// `engine` is null or a living engine. The texts are null or point to that many readable bytes. `manner`
+/// is null or readable. `error` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_plan_new(
     engine: *mut NcEngine,
@@ -120,14 +129,19 @@ pub unsafe extern "C" fn nc_plan_new(
     destination_length: usize,
     new_name: *const u8,
     new_name_length: usize,
+    manner: *const NcManner,
     error: *mut NcError,
 ) -> u64 {
-    // SAFETY: the caller promises that the bytes are readable.
-    let (sources, destination, new_name) = unsafe {
+    // SAFETY: the caller promises that the bytes are readable, also those of `manner`.
+    let (sources, destination, new_name, manner) = unsafe {
         (
             paths(sources, sources_length),
             path(destination, destination_length),
             name(new_name, new_name_length),
+            manner.as_ref().map(|manner| {
+                let without = bytes(manner.without.bytes, manner.without.length);
+                (manner, without)
+            }),
         )
     };
     let plan = |engine: &Engine| {
@@ -141,6 +155,14 @@ pub unsafe extern "C" fn nc_plan_new(
             sources: sources.iter().map(PathBuf::from).collect(),
             destination: destination.to_owned(),
             new_name: (!new_name.is_empty()).then(|| new_name.to_owned()),
+            manner: match manner {
+                None => Manner::default(),
+                Some((manner, without)) => Manner {
+                    check: check_of(manner.check).ok_or("nobody knows this way to check")?,
+                    without: String::from_utf8_lossy(without).into_owned(),
+                    make_destination: manner.make_destination,
+                },
+            },
         };
         Ok(engine.plan(request)?.0)
     };
@@ -169,6 +191,22 @@ pub unsafe extern "C" fn nc_plan_set_destination(
     };
     // SAFETY: the same promises.
     unsafe { command(engine, false, error, change) }
+}
+
+/// Which copies will be read back from the disk.
+///
+/// # Safety
+/// `engine` is null or a living engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_plan_set_check(engine: *mut NcEngine, plan: u64, check: u32) -> bool {
+    let change = |engine: &Engine| {
+        let check = u8::try_from(check).ok().and_then(check_of);
+        check
+            .map(|check| engine.set_check(PlanId(plan), check))
+            .is_some()
+    };
+    // SAFETY: the same promise.
+    unsafe { ask(engine, false, change) }
 }
 
 /// Another name at the destination for a plan with one source.

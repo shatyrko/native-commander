@@ -33,9 +33,9 @@ pub use engine::{Config, Engine};
 pub use pack::proposed_name;
 pub use trash::SystemTrash;
 pub use types::{
-    Amount, Answer, Conflict, ConflictState, Contents, Expected, Failure, FailureKind, JobId,
-    JobKind, JobSnapshot, JobState, Label, Note, NoteKind, PackFormat, PackLevel, PackRequest,
-    PlanId, PlanSnapshot, PlanState, Problem, ProblemKind, Question, Refused, Relation, Request,
-    Side, Step, StepState, TransferKind,
+    Amount, Answer, Check, Conflict, ConflictState, Contents, Expected, Failure, FailureKind,
+    JobId, JobKind, JobSnapshot, JobState, Label, Manner, Note, NoteKind, PackFormat, PackLevel,
+    PackRequest, PlanId, PlanSnapshot, PlanState, Problem, ProblemKind, Question, Refused,
+    Relation, Request, Side, Step, StepState, TransferKind,
 };
 pub use volume::{Disk, NameRules, SystemVolumes, Volume, Volumes};

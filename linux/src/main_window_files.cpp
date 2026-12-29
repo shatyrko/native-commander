@@ -189,13 +189,9 @@ void MainWindow::transfer(Transfer kind, const QList<QByteArray> &sources,
                     [&](const QByteArray &source) { return parentOf(source) == destination; });
     // Nobody sees where files go in these cases, so the plan is always shown.
     if (ask || sameFolder || m_onePane || paneCount() < 2) {
-        auto *dialog =
-            new CopyDialog(this, m_operations, kind, sources, destination,
-                           sameFolder && kind == Transfer::Copy, m_store.settings.askBeforeCopy);
-        connect(dialog, &CopyDialog::showEveryTimeChanged, this, [this](bool show) {
-            m_store.settings.askBeforeCopy = show;
-            m_store.save();
-        });
+        auto *dialog = new CopyDialog(this, m_operations, kind, sources, destination,
+                                      sameFolder && kind == Transfer::Copy, m_store.settings);
+        connect(dialog, &CopyDialog::settingsChanged, this, [this] { m_store.save(); });
         connect(dialog, &CopyDialog::started, this,
                 [this, kind, sources] { transferStarted(sources, kind == Transfer::Move); });
         dialog->openHere();
@@ -206,7 +202,7 @@ void MainWindow::transfer(Transfer kind, const QList<QByteArray> &sources,
 
 void MainWindow::startQuietly(Transfer kind, const QList<QByteArray> &sources,
                               const QByteArray &destination) {
-    auto *start = new QuietStart(this, m_operations, kind, sources, destination);
+    auto *start = new QuietStart(this, m_operations, kind, sources, destination, m_store.settings);
     connect(start, &QuietStart::started, this,
             [this, kind, sources] { transferStarted(sources, kind == Transfer::Move); });
 }

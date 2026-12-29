@@ -566,6 +566,7 @@ pub fn rest_of_transfer(record: &Record, boot: &str) -> (Order, Options) {
         kind,
         sources: Vec::new(),
         goals: Vec::new(),
+        manner: record.manner.clone(),
     };
     for selected in &record.selected {
         if let (Some((folder, name)), false) =

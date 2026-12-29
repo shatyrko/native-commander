@@ -23,7 +23,7 @@ use super::sys::{self, Info, Item, Result};
 use super::transfer::{Options, Ours, Transfer, is_same};
 use super::trash::Place;
 use super::tree::{Depth, Found, Tree, split};
-use super::types::{Failure, FailureKind, TransferKind};
+use super::types::{Failure, FailureKind, Manner, TransferKind};
 use crate::entry::Timestamp;
 
 /// Brings something back from the trash. Fails if the name is taken.
@@ -428,6 +428,7 @@ impl Work<'_> {
             kind: TransferKind::Move,
             sources,
             goals,
+            manner: Manner::default(),
         };
         let job = self.worker.job.clone();
         let tree = Tree::read(&order.sources, Depth::All, &mut |_| job.halt().is_none());

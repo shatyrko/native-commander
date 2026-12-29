@@ -7,15 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::compare::{Order, compare, default_answer};
+use super::compare::{Comparison, Order, compare, default_answer};
 use super::engine::Shared;
 use super::history::{Entry, Way};
 use super::job::{Halt, Job, Worker, lock};
 use super::journal::{Decided, End, Fact, Header, Held, Journal, Record, Selected, Start, token};
-use super::plan::{Outcome, Plan, Ready};
+use super::plan::{Outcome, Plan, Ready, pattern_of};
 use super::sys::{self, Item};
 use super::transfer::{Options, Transfer, decisions};
-use super::tree::{Depth, Found, Tree, split};
+use super::tree::{Depth, Found, Look, Tree, split};
 use super::types::{
     Answer, Failure, FailureKind, JobKind, JobState, NoteKind, PackRequest, TransferKind,
 };
@@ -114,6 +114,11 @@ fn begin_journal(shared: &Shared, header: &Header, task: &Task, job: &Job) -> Op
         replace_for_good: match task {
             Task::Ready(_, _, options) | Task::Transfer(_, options) => options.replace_for_good,
             _ => false,
+        },
+        manner: match task {
+            Task::Ready(ready, ..) => Some(&ready.order.manner),
+            Task::Transfer(order, _) => Some(&order.manner),
+            _ => None,
         },
     };
     shared.library.as_ref()?.create(&start).ok()
@@ -281,15 +286,32 @@ fn planned(
     answers: &[Option<Answer>],
     options: &Options,
 ) -> Result<(), Halt> {
+    let mut comparison = ready.comparison.clone();
+    let mut answers = answers.to_vec();
+    match make::make_destinations(worker, &ready.order) {
+        Ok(false) => {}
+        Ok(true) => {
+            // Now there is something to compare with. As a rule it is empty.
+            let Some(now) = compare_now(worker, &ready.tree, &ready.order)? else {
+                return Ok(());
+            };
+            answers = default_answers(&now, ready.order.kind);
+            comparison = Arc::new(now);
+        }
+        Err(failure) => {
+            worker.job.fail(failure, 0);
+            return Ok(());
+        }
+    }
     let transfer_of_plan = Transfer::new(
         worker,
         ready.order.clone(),
         ready.tree.clone(),
-        ready.comparison.clone(),
-        answers,
+        comparison,
+        &answers,
         options.clone(),
     );
-    let left = transfer_of_plan.run(answers)?;
+    let left = transfer_of_plan.run(&answers)?;
     if left.is_empty() {
         return Ok(());
     }
@@ -304,6 +326,7 @@ fn planned(
             .iter()
             .map(|&top| ready.order.goals[top].clone())
             .collect(),
+        manner: ready.order.manner.clone(),
     };
     let all = ready.tree.total();
     let options = Options {
@@ -327,35 +350,31 @@ fn transfer(
 ) -> Result<(), Halt> {
     let job = worker.job.clone();
     let before = options.before;
-    let unpack = order.kind == TransferKind::Unpack;
-    let tree = Tree::read_with(&order.sources, unpack, Depth::All, &mut |found| {
+    let without = pattern_of(&order.manner);
+    let look = Look {
+        depth: Depth::All,
+        unpack: order.kind == TransferKind::Unpack,
+        without: without.as_ref(),
+    };
+    let tree = Tree::read_with(&order.sources, look, &mut |found| {
         let sum = Found {
             files: before.files + found.files,
             folders: before.folders + found.folders,
             bytes: before.bytes + found.bytes,
+            ..found
         };
         job.set_totals(sum, true);
         job.halt().is_none()
     });
-    let halted = || job.halt().unwrap_or(Halt::Cancelled);
     let Some(tree) = tree else {
-        return Err(halted());
+        return Err(job.halt().unwrap_or(Halt::Cancelled));
     };
-    let shared = worker.shared.clone();
-    let compared = compare(
-        &tree,
-        &order,
-        &*shared.volumes,
-        &shared.trashes,
-        &mut || job.halt().is_none(),
-    );
-    let comparison = match compared {
-        Ok(Some(comparison)) => comparison,
-        Ok(None) => return Err(halted()),
-        Err(failure) => {
-            job.fail(failure, 0);
-            return Ok(());
-        }
+    if let Err(failure) = make::make_destinations(worker, &order) {
+        job.fail(failure, 0);
+        return Ok(());
+    }
+    let Some(comparison) = compare_now(worker, &tree, &order)? else {
+        return Ok(());
     };
     let answers: Vec<_> = comparison
         .taken
@@ -374,6 +393,27 @@ fn transfer(
     Transfer::new(worker, order, tree, comparison, &answers, options)
         .run(&answers)
         .map(|_| ())
+}
+
+/// Compares in the middle of a job. `None` if that is impossible, which is a failure of the job then.
+fn compare_now(worker: &Worker, tree: &Tree, order: &Order) -> Result<Option<Comparison>, Halt> {
+    let (shared, job) = (&worker.shared, &worker.job);
+    let go_on = &mut || job.halt().is_none();
+    match compare(tree, order, &*shared.volumes, &shared.trashes, go_on) {
+        Ok(Some(comparison)) => Ok(Some(comparison)),
+        Ok(None) => Err(job.halt().unwrap_or(Halt::Cancelled)),
+        Err(failure) => {
+            job.fail(failure, 0);
+            Ok(None)
+        }
+    }
+}
+
+fn default_answers(comparison: &Comparison, kind: TransferKind) -> Vec<Option<Answer>> {
+    let taken = comparison.taken.iter();
+    taken
+        .map(|taken| default_answer(taken.conflict.relation, kind))
+        .collect()
 }
 
 // ---- Undo and redo -----------------------------------------------------------------------------

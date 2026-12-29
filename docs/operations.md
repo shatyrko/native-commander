@@ -43,6 +43,18 @@ system copies, or the program reads and writes. Holes stay holes. Permissions, t
 attributes and access lists are copied; the owner only where the system allows it. What could not be
 copied of these is a note, not a failure.
 
+**Checking.** Copies can be read back and compared with their originals byte by byte: never, when files
+move to another disk (the usual choice), or always. The program first tells the system to forget what it
+has in memory, so that the answer comes from the disk. If a copy is wrong, it is removed, the original
+stays, and the job lists it as a failure. Copies that share their blocks with the original are not read,
+and neither is what comes out of an archive, which has checksums of its own.
+
+**Leaving out.** A copy can leave out files and folders by their names, for example `node_modules; *.tmp`.
+This counts only for what is inside the chosen folders, never for what was chosen itself. A move cannot
+leave anything out, because then it would not be clear what happens to the rest.
+
+**A destination that does not exist** is made when the job starts. Undoing the job removes it again.
+
 **The progress** counts what the disk has taken, not what waits in memory. So the bar does not run to
 the end and then stand still. On Linux that is asked for each part of a file.
 

@@ -14,14 +14,14 @@ use super::job::{Again, Job, lock};
 use super::journal::{Fact, Library, Peek};
 use super::meter::Bell;
 use super::names::is_plain;
-use super::plan::Plan;
+use super::plan::{Plan, pattern_of};
 use super::queue::Queue;
 use super::run::{Task, run};
 use super::sys;
 use super::trash::{SystemTrash, Trashes};
 use super::tree::split;
 use super::types::{
-    Answer, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PackFormat, PackRequest,
+    Answer, Check, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PackFormat, PackRequest,
     PlanId, PlanSnapshot, Refused, Relation, Request, Step, TransferKind,
 };
 use super::volume::{SystemVolumes, Volumes};
@@ -203,6 +203,9 @@ impl Engine {
         refuse_archive(&request.destination)?;
         if request.kind == TransferKind::Move {
             refuse_archives(&request.sources)?;
+            if pattern_of(&request.manner).is_some() {
+                return Err(Refused::NotForMoves);
+            }
         }
         if let Some(name) = &request.new_name {
             if request.sources.len() > 1 {
@@ -291,6 +294,13 @@ impl Engine {
     pub fn answer_all_conflicts(&self, plan: PlanId, version: u64, answer: Answer) -> usize {
         self.with_plan(plan, |plan| plan.answer_where(version, answer, |_, _| true))
             .unwrap_or(0)
+    }
+
+    /// Which copies will be read back from the disk. The answers stay.
+    pub fn set_check(&self, plan: PlanId, check: Check) {
+        if let Some(plan) = self.find_plan(plan) {
+            plan.set_check(check);
+        }
     }
 
     /// Whether what is replaced may be deleted for good where there is no trash. Without this, nothing
@@ -640,12 +650,13 @@ impl Engine {
         let folder = old.folder.clone();
         match old.take_again() {
             Again::Nothing => None,
-            Again::Transfer(kind, pairs, options) => {
+            Again::Transfer(kind, manner, pairs, options) => {
                 let (sources, goals): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
                 let order = Order {
                     kind,
                     sources: sources.clone(),
                     goals,
+                    manner,
                 };
                 let task = Task::Transfer(order, *options);
                 self.begin(job_kind(kind), folder, sources, task)

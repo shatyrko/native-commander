@@ -22,6 +22,8 @@ The first version is nearly done on both systems and has not been released yet.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
 - **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, and they are
   copied or moved from there all at once.
+- **Copies can be checked** by reading them back from the disk. When files move to another disk, that
+  happens before the originals go. A copy can also leave out names such as `node_modules`.
 - **Undo** for copying, moving, renaming and the trash. On Linux the history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.

@@ -19,7 +19,8 @@ use super::sys::{self, Info, Item, Result};
 use super::trash::Trashes;
 use super::tree::{Key, OpenFolders, Tree, Way, parent_of};
 use super::types::{
-    Answer, Conflict, Failure, FailureKind, Problem, ProblemKind, Relation, Side, TransferKind,
+    Answer, Conflict, Failure, FailureKind, Manner, Problem, ProblemKind, Relation, Side,
+    TransferKind,
 };
 use super::volume::{Volume, Volumes};
 use crate::archive::{self, Index, stays_inside};
@@ -40,6 +41,7 @@ pub struct Order {
     pub sources: Vec<PathBuf>,
     /// One for each source.
     pub goals: Vec<Goal>,
+    pub manner: Manner,
 }
 
 /// One folder into which sources go.
@@ -49,6 +51,8 @@ pub struct Destination {
     pub id: (u64, u64),
     pub volume: Volume,
     pub has_trash: bool,
+    /// It does not exist yet. Everything else here is about the folder in which it will be.
+    pub is_missing: bool,
 }
 
 /// A taken name, for the program.
@@ -188,6 +192,17 @@ impl Conflict {
     }
 }
 
+/// Opens a folder or, if it does not exist and may be missing, the nearest one above it that does.
+pub fn open_or_above(folder: &Path, may_miss: bool) -> Result<(&Path, OwnedFd)> {
+    let mut there = folder;
+    loop {
+        match (sys::open_folder(there), there.parent()) {
+            (Err(Errno::NOENT), Some(above)) if may_miss => there = above,
+            (other, _) => return other.map(|open| (there, open)),
+        }
+    }
+}
+
 /// The numbers of a folder and of all folders above it.
 pub fn folders_above(folder: impl AsFd) -> Vec<(u64, u64)> {
     let mut ids = Vec::new();
@@ -313,15 +328,27 @@ impl Work<'_> {
                 Some(index) => index,
                 None => {
                     let failed = |error| Failure::system(&goal.folder, error);
-                    let folder = sys::open_folder(&goal.folder).map_err(failed)?;
+                    let may_miss = self.order.manner.make_destination;
+                    let (there, folder) = open_or_above(&goal.folder, may_miss).map_err(failed)?;
+                    let is_missing = there != goal.folder;
                     let info = sys::info_of(&folder).map_err(failed)?;
-                    let volume = volumes.of(folder.as_fd(), &goal.folder);
+                    let volume = volumes.of(folder.as_fd(), there);
+                    let missing = goal.folder.strip_prefix(there).unwrap_or(Path::new(""));
+                    if !missing.iter().all(|name| volume.names.allow(name)) {
+                        return Err(Failure::because(
+                            &goal.folder,
+                            FailureKind::NotPossible,
+                            "the disk cannot store this name",
+                        ));
+                    }
                     self.above_destination.push(folders_above(&folder));
                     self.result.destinations.push(Destination {
                         path: goal.folder.clone(),
-                        id: info.id(),
-                        has_trash: trashes.is_possible(&goal.folder, &volume),
+                        // No folder has this number.
+                        id: if is_missing { (0, 0) } else { info.id() },
+                        has_trash: trashes.is_possible(there, &volume),
                         volume,
+                        is_missing,
                     });
                     let index = self.result.destinations.len() - 1;
                     destinations.insert(&goal.folder, index);

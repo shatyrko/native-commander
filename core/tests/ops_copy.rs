@@ -13,8 +13,8 @@ use std::path::Path;
 use std::slice;
 
 use nc_core::ops::{
-    Answer, FailureKind, JobState, NoteKind, PlanState, ProblemKind, Refused, Relation, Request,
-    TransferKind,
+    Answer, FailureKind, JobState, Manner, NoteKind, PlanState, ProblemKind, Refused, Relation,
+    Request, TransferKind,
 };
 use ops_common::*;
 use rustix::fs::{XattrFlags, getxattr, setxattr};
@@ -548,6 +548,7 @@ fn bad_requests_are_refused_at_once() {
         sources: sources.iter().map(|&path| path.to_owned()).collect(),
         destination: to.to_owned(),
         new_name: name.map(Into::into),
+        manner: Manner::default(),
     };
     let engine = world.engine();
     let (b, empty) = (world.path("b"), Path::new(""));

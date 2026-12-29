@@ -91,6 +91,8 @@ private:
         Operations::Job job;
         QRect where;
         QList<Spot> spots;
+        QList<quint64> speeds;
+        bool field = false; ///< The large picture of the way.
         bool unfolded = false;
     };
 

@@ -2,6 +2,7 @@
 
 #include "dialog.h"
 #include "operations.h"
+#include "store.h"
 
 #include <QPointer>
 #include <QTimer>
@@ -18,28 +19,33 @@ public:
     /// `freeName`: the copy stays in the same folder, so it needs another name.
     CopyDialog(QWidget *window, Operations &operations, Operations::Transfer kind,
                QList<QByteArray> sources, const QByteArray &destination, bool freeName,
-               bool showEveryTime);
+               Settings &settings);
     ~CopyDialog() override;
 
     void openHere();
 
 signals:
     void started(quint64 job);
-    void showEveryTimeChanged(bool show);
+    void settingsChanged();
 
 private:
     void replan();
     void look();
     void go();
     void updateTexts(const Operations::Plan &plan);
+    void addOptions();
+    /// What the switches say now.
+    Operations::Manner manner() const;
     QString title() const;
 
     Operations &m_operations;
     QPointer<Operations> m_alive;
+    Settings &m_settings;
     Operations::Transfer m_kind;
     QList<QByteArray> m_sources;
     QByteArray m_from; ///< What a typed relative path starts from.
     Operations::PlanId m_plan = 0;
+    QString m_without; ///< What the plan leaves out.
     /// Whether the path and the name in the fields can be used.
     bool m_possible = false;
     bool m_startWhenReady = false;
@@ -52,6 +58,13 @@ private:
     Label *m_problem;
     Label *m_taken;
     Button *m_decide;
+    Button *m_newer;
+    Button *m_options;
+    bool m_optionsShown = false;
+    bool m_newerReplaced = false; ///< The rest needs a look at each one.
+    Switch *m_check;
+    Switch *m_leaveOut;
+    TextField *m_leftOut;
     SpaceBar *m_space;
     Button *m_go;
 };
@@ -66,7 +79,7 @@ class QuietStart : public QObject {
 
 public:
     QuietStart(QWidget *window, Operations &operations, Operations::Transfer kind,
-               QList<QByteArray> sources, const QByteArray &destination);
+               QList<QByteArray> sources, const QByteArray &destination, const Settings &settings);
 
 signals:
     void started(quint64 job);

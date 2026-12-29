@@ -238,7 +238,8 @@ final class Operations {
         var error = NcError()
         let (list, there, name) = (bytes(sources), Array(destination.utf8), Array(newName.utf8))
         let plan = nc_plan_new(
-            engine, kind.rawValue, list, list.count, there, there.count, name, name.count, &error)
+            engine, kind.rawValue, list, list.count, there, there.count, name, name.count, nil,
+            &error)
         problem = plan == 0 ? message(of: error) : ""
         return plan
     }

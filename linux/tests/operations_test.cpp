@@ -59,7 +59,7 @@ private slots:
         put(u"a.txt"_s);
         key(Qt::Key_F5);
         const auto fields = dialog<CopyDialog>()->findChildren<TextField *>();
-        QCOMPARE(fields.size(), 2);
+        QVERIFY(fields.size() >= 2 && fields.at(0)->isVisible() && fields.at(1)->isVisible());
         fields.at(0)->setFocus();
         fields.at(0)->selectAll();
         type(u"../third"_s);
@@ -187,7 +187,9 @@ private slots:
         QTRY_COMPARE(names(), QStringList({u"c.txt"_s, u"x.txt"_s, u"y.txt"_s}));
         QTRY_COMPARE(current(), u"y.txt"_s);
         QCOMPARE(read(u"from/x.txt"_s), "a");
-        QTRY_VERIFY(m_window->operations().undoLabel().has_value());
+        // The name is seen a moment before the job is over.
+        QTRY_VERIFY(m_window->operations().undoLabel() &&
+                    m_window->operations().undoLabel()->firstName == "b.txt");
         key(Qt::Key_Z, Qt::ControlModifier);
         QTRY_COMPARE(names(), QStringList({u"b.txt"_s, u"c.txt"_s, u"x.txt"_s}));
     }
@@ -384,6 +386,97 @@ private slots:
         QTRY_COMPARE(current(), u"a.txt"_s);
     }
 
+    void aCopyLeavesThingsOutAndMakesItsFolder() {
+        fill(u"from/app/code.js"_s, "code");
+        fill(u"from/app/node_modules/left.js"_s, "left");
+        fill(u"from/app/lib/old.tmp"_s, "tmp");
+        openTwo();
+        put(u"app"_s);
+        key(Qt::Key_F5);
+        auto *copy = dialog<CopyDialog>();
+        QVERIFY(copy);
+        const auto named = [&](const QString &text) {
+            for (Button *button : copy->findChildren<Button *>())
+                if (button->text() == text)
+                    return button;
+            return static_cast<Button *>(nullptr);
+        };
+        const auto label = [&](const QString &text) {
+            const auto labels = copy->findChildren<Label *>();
+            return std::any_of(labels.cbegin(), labels.cend(), [&](const Label *one) {
+                return one->isVisible() && one->text().contains(text);
+            });
+        };
+        QTRY_VERIFY(label(u"3 files"_s));
+        // The options are folded away at first.
+        const auto switches = copy->findChildren<Switch *>();
+        const auto shown = [&] {
+            return std::count_if(switches.cbegin(), switches.cend(),
+                                 [](const Switch *one) { return one->isVisible(); });
+        };
+        QCOMPARE(shown(), 1);
+        QTest::mouseClick(named(u"Options"_s), Qt::LeftButton);
+        QCOMPARE(shown(), 3);
+        QCOMPARE(m_store->settings.leaveOut, u"node_modules; .git; *.tmp"_s);
+        switches.at(1)->setFocus();
+        key(Qt::Key_Space);
+        QTRY_VERIFY(label(u"1 file"_s) && label(u"2 left out"_s));
+        // Now the field has the keys, with everything in it selected.
+        type(u"node_modules"_s);
+        QTRY_VERIFY(label(u"2 files"_s) && label(u"1 left out"_s));
+        auto *to = copy->findChild<TextField *>();
+        to->setFocus();
+        to->selectAll();
+        type(at(u"to/new/deep"_s));
+        QTRY_VERIFY(label(u"will be created"_s));
+        QVERIFY(!exists(u"to/new"_s));
+        key(Qt::Key_F5);
+        QTRY_VERIFY(exists(u"to/new/deep/app/code.js"_s) && quiet());
+        QVERIFY(exists(u"to/new/deep/app/lib/old.tmp"_s));
+        QVERIFY(!exists(u"to/new/deep/app/node_modules"_s));
+        QCOMPARE(m_store->settings.leaveOut, u"node_modules"_s);
+        // One step back takes the new folders away too.
+        QTRY_VERIFY(m_window->operations().undoLabel());
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!exists(u"to/new"_s));
+    }
+
+    void olderFilesAreReplacedWithOneClick() {
+        fill(u"from/a.txt"_s, "new a");
+        fill(u"to/a.txt"_s, "old a");
+        fill(u"from/b.txt"_s, "old b");
+        fill(u"to/b.txt"_s, "new b");
+        const auto age = [&](const QString &name, int seconds) {
+            QFile file(at(name));
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(1'000'000 + seconds),
+                                     QFileDevice::FileModificationTime));
+        };
+        age(u"to/a.txt"_s, 0);
+        age(u"from/a.txt"_s, 100);
+        age(u"from/b.txt"_s, 0);
+        age(u"to/b.txt"_s, 100);
+        openTwo();
+        key(Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_F5);
+        auto *copy = dialog<CopyDialog>();
+        QVERIFY(copy);
+        const auto buttons = copy->findChildren<Button *>();
+        const auto newer = std::find_if(buttons.cbegin(), buttons.cend(), [](const Button *one) {
+            return one->text() == u"Replace Older"_s;
+        });
+        QVERIFY(newer != buttons.cend());
+        QTRY_VERIFY((*newer)->isVisible());
+        QTest::mouseClick(*newer, Qt::LeftButton);
+        QVERIFY(!(*newer)->isVisible());
+        key(Qt::Key_F5);
+        QTRY_VERIFY(!dialog<CopyDialog>());
+        QTRY_COMPARE(read(u"to/a.txt"_s), "new a");
+        QTRY_VERIFY(quiet());
+        QCOMPARE(read(u"to/b.txt"_s), "new b");
+        QVERIFY(!dialog<ConflictsDialog>());
+    }
+
     void inOnePaneThePlanIsAlwaysShown() {
         fill(u"from/a.txt"_s, "a");
         m_store->settings.askBeforeCopy = false;
@@ -402,7 +495,7 @@ private slots:
         QString problem;
         const auto plan = operations.plan(Operations::Transfer::Copy,
                                           {QFile::encodeName(at(u"from/large.bin"_s))},
-                                          QFile::encodeName(at(u"to"_s)), {}, &problem);
+                                          QFile::encodeName(at(u"to"_s)), {}, {}, &problem);
         QVERIFY2(plan != 0, qPrintable(problem));
         const Operations::JobId id = operations.start(plan);
         operations.pause(id);

@@ -229,7 +229,10 @@ private slots:
 
         key(Qt::Key_F9, Qt::AltModifier);
         QTRY_VERIFY(dialog<CopyDialog>());
-        QCOMPARE(dialog<CopyDialog>()->findChildren<TextField *>().size(), 1);
+        const auto fields = dialog<CopyDialog>()->findChildren<TextField *>();
+        QCOMPARE(std::count_if(fields.cbegin(), fields.cend(),
+                               [](const TextField *one) { return one->isVisible(); }),
+                 1);
         key(Qt::Key_F9);
         QTRY_COMPARE(read(u"to/trip/days/first.txt"_s), "rain");
     }

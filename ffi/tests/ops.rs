@@ -68,6 +68,10 @@ impl World {
     }
 
     fn plan(&self, kind: u32, sources: &[&Path], to: &Path) -> u64 {
+        self.plan_with(kind, sources, to, None)
+    }
+
+    fn plan_with(&self, kind: u32, sources: &[&Path], to: &Path, manner: Option<&NcManner>) -> u64 {
         let (sources, to) = (list(sources), bytes(to));
         let mut error = empty_error();
         // SAFETY: the engine is alive and the texts are readable.
@@ -81,6 +85,7 @@ impl World {
                 to.len(),
                 null(),
                 0,
+                manner.map_or(null(), |manner| manner),
                 &mut error,
             )
         };
@@ -282,6 +287,53 @@ fn a_plan_with_a_conflict_becomes_a_job_and_is_undone() {
 }
 
 #[test]
+fn a_copy_in_a_special_manner() {
+    let world = World::new();
+    world.write("a/f/one", "1");
+    let folder = world.write("a/f/two.tmp", "2");
+    let folder = folder.parent().unwrap();
+    let without = "*.tmp";
+    let manner = NcManner {
+        without: NcText {
+            bytes: without.as_ptr(),
+            length: without.len(),
+        },
+        check: 2,
+        make_destination: true,
+    };
+    let to = world.path("b/new/deep");
+    let plan = world.plan_with(0, &[folder], &to, Some(&manner));
+    let (view, numbers) = world.ready(plan);
+    assert_eq!((numbers.files, numbers.left_out), (1, 1));
+    assert!(numbers.makes_destination && numbers.state == 1);
+    // SAFETY: the engine is alive.
+    unsafe {
+        assert!(
+            nc_plan_set_check(world.engine, plan, 0) && nc_plan_set_check(world.engine, plan, 2)
+        );
+        assert!(
+            !nc_plan_set_check(world.engine, plan, 3) && !nc_plan_set_check(null_mut(), plan, 1)
+        );
+    }
+    // SAFETY: the engine is alive, and the view is freed once.
+    unsafe {
+        nc_plan_view_free(view);
+        world.done(nc_plan_start(world.engine, plan));
+    }
+    assert_eq!(fs::read_to_string(to.join("f/one")).unwrap(), "1");
+    assert!(!to.join("f/two.tmp").exists());
+    // SAFETY: the engine is alive.
+    let jobs = unsafe { nc_jobs_view(world.engine) };
+    let mut job = NcJob::default();
+    // SAFETY: the view is alive until it is freed.
+    unsafe {
+        assert!(nc_jobs_view_job(jobs, 0, &mut job));
+        nc_jobs_view_free(jobs);
+    }
+    assert!(!job.checking && job.checked <= 1);
+}
+
+#[test]
 fn a_question_is_answered_and_a_failure_is_told() {
     let world = World::new();
     let one = world.write("a/one", "1");
@@ -440,11 +492,11 @@ fn null_and_unknown_numbers_are_harmless() {
         for engine in [null_mut(), world.engine] {
             let e = null_mut();
             assert_eq!(
-                nc_plan_new(engine, 0, null(), 0, null(), 0, null(), 0, e),
+                nc_plan_new(engine, 0, null(), 0, null(), 0, null(), 0, null(), e),
                 0
             );
             assert_eq!(
-                nc_plan_new(engine, 7, null(), 5, null(), 5, null(), 5, e),
+                nc_plan_new(engine, 7, null(), 5, null(), 5, null(), 5, null(), e),
                 0
             );
             assert!(!nc_plan_answer(engine, 77, 0, usize::MAX, u32::MAX));

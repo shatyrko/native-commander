@@ -143,12 +143,13 @@ QString verbOf(Operations::Transfer kind) {
 
 CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Transfer kind,
                        QList<QByteArray> sources, const QByteArray &destination, bool freeName,
-                       bool showEveryTime)
-    : Dialog(window, {}, 560), m_operations(operations), m_alive(&operations), m_kind(kind),
-      m_sources(std::move(sources)), m_from(parentOf(m_sources.constFirst())),
+                       Settings &settings)
+    : Dialog(window, {}, 560), m_operations(operations), m_alive(&operations), m_settings(settings),
+      m_kind(kind), m_sources(std::move(sources)), m_from(parentOf(m_sources.constFirst())),
       m_to(new TextField(readable(destination))), m_amount(new Label({}, 14, Weight::Medium)),
       m_problem(new Label({}, 13, Weight::Normal, Ink::Warning)),
       m_taken(new Label({}, 13, Weight::Normal, Ink::Second)), m_decide(new Button(tr("Review…"))),
+      m_newer(new Button(tr("Replace Older"))), m_options(new Button(tr("Options"))),
       m_space(new SpaceBar) {
     setTitle(title());
     const auto row = [this](const QString &text, QWidget *field) {
@@ -167,16 +168,24 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
         connect(m_name, &QLineEdit::textEdited, this, [this] { m_later.start(); });
     }
     body()->addSpacing(px(2));
-    body()->addWidget(m_amount);
+    auto *amount = new QHBoxLayout;
+    amount->addWidget(m_amount, 1);
+    amount->addWidget(m_options);
+    body()->addLayout(amount);
     body()->addWidget(m_space);
     m_problem->setWordWrap(true);
     body()->addWidget(m_problem);
     auto *taken = new QHBoxLayout;
     taken->addWidget(m_taken, 1);
+    taken->addWidget(m_newer);
     taken->addWidget(m_decide);
     body()->addLayout(taken);
-    auto *always = new Switch(tr("Always show this window"), showEveryTime);
-    connect(always, &Switch::toggled, this, &CopyDialog::showEveryTimeChanged);
+    addOptions();
+    auto *always = new Switch(tr("Always show this window"), settings.askBeforeCopy);
+    connect(always, &Switch::toggled, this, [this](bool on) {
+        m_settings.askBeforeCopy = on;
+        emit settingsChanged();
+    });
     addBesideButtons(always);
 
     addButton(tr("Cancel"), Button::Kind::Usual, [this] { done(); });
@@ -212,7 +221,16 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
         connect(dialog, &ConflictsDialog::accepted, this, &CopyDialog::go);
         dialog->open();
     });
+    connect(m_newer, &Button::clicked, this, [this] {
+        m_operations.answerAll(m_plan, Relation::SourceNewer, Answer::Replace);
+        m_operations.answerAll(m_plan, Relation::SourceOlder, Answer::Skip);
+        m_newerReplaced = true;
+        look();
+        m_go->setFocus();
+    });
+    m_taken->setWordWrap(true);
     m_decide->hide();
+    m_newer->hide();
     replan();
     if (freeName && m_name) {
         // A free name to begin with; the person types another one over it.
@@ -228,6 +246,51 @@ CopyDialog::~CopyDialog() {
     // The window may close as a whole, and then the engine goes first.
     if (m_plan != 0 && m_alive)
         m_alive->drop(m_plan);
+}
+
+/// What few people need every time. It is folded away until somebody asks for it.
+void CopyDialog::addOptions() {
+    using Check = Operations::Check;
+    const auto usual = static_cast<Check>(m_settings.checkCopies);
+    const bool moves = m_kind == Operations::Transfer::Move;
+    m_check =
+        new Switch(tr("Check the copy"), moves ? usual != Check::Never : usual == Check::Always);
+    m_check->setNote(moves ? tr("Reads it back from the disk before the original is removed.")
+                           : tr("Reads it back from the disk and compares it with the original."));
+    m_leaveOut = new Switch(tr("Leave something out"), false);
+    m_leaveOut->setNote(tr("Files and folders with these names, wherever they are inside."));
+    m_leftOut = new TextField(m_settings.leaveOut);
+    for (QWidget *one : QList<QWidget *>{m_check, m_leaveOut, m_leftOut}) {
+        body()->addWidget(one);
+        one->hide();
+    }
+    connect(m_options, &Button::clicked, this, [this] {
+        m_optionsShown = !m_optionsShown;
+        look();
+        place();
+    });
+    connect(m_check, &Switch::toggled, this,
+            [this] { m_operations.setCheck(m_plan, manner().check); });
+    connect(m_leaveOut, &Switch::toggled, this, [this](bool on) {
+        m_leftOut->setVisible(on);
+        place();
+        if (on) {
+            m_leftOut->setFocus();
+            m_leftOut->selectAll();
+        }
+        replan();
+    });
+    connect(m_leftOut, &QLineEdit::textEdited, this, [this] { m_later.start(); });
+}
+
+Operations::Manner CopyDialog::manner() const {
+    using Check = Operations::Check;
+    const bool moves = m_kind == Operations::Transfer::Move;
+    return {m_leaveOut->isOn() && !moves ? m_leftOut->text().trimmed() : QString(),
+            !m_check->isOn() ? Check::Never
+            : moves          ? Check::Moves
+                             : Check::Always,
+            true};
 }
 
 void CopyDialog::openHere() {
@@ -261,8 +324,13 @@ void CopyDialog::replan() {
         name = m_name->text().toUtf8();
     QString problem;
     bool possible = true;
+    const Operations::Manner exactly = manner();
+    if (m_plan != 0 && m_without != exactly.without)
+        m_operations.drop(std::exchange(m_plan, 0));
     if (m_plan == 0) {
-        m_plan = m_operations.plan(m_kind, m_sources, folder, name, &problem);
+        m_without = exactly.without;
+        m_newerReplaced = false;
+        m_plan = m_operations.plan(m_kind, m_sources, folder, name, exactly, &problem);
         possible = m_plan != 0;
     } else {
         possible = m_operations.setDestination(m_plan, folder, &problem) &&
@@ -270,6 +338,7 @@ void CopyDialog::replan() {
     }
     m_possible = possible;
     m_decide->hide();
+    m_newer->hide();
     m_taken->hide();
     m_go->setEnabled(possible);
     m_problem->setVisible(!possible);
@@ -303,6 +372,8 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
                        ? tr("1 folder")
                        : tr("%1 folders").arg(formatCount(static_cast<qint64>(plan.folders))));
     amount << formatSize(plan.bytes);
+    if (plan.leftOut > 0)
+        amount << tr("%1 left out").arg(formatCount(static_cast<qint64>(plan.leftOut)));
     QString text = amount.join(u"   ·   "_s);
     if (plan.state == State::Counting)
         text += tr("   ·   counting…");
@@ -313,6 +384,10 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
 
     QString problem = plan.state == State::Failed ? plan.failure : problemText(plan);
     m_problem->setInk(plan.state == State::Failed ? Ink::Danger : Ink::Warning);
+    if (problem.isEmpty() && plan.makesDestination) {
+        problem = tr("This folder does not exist yet and will be created.");
+        m_problem->setInk(Ink::Second);
+    }
     m_problem->setText(problem);
 
     const bool taken = plan.state == State::Ready && plan.conflicts > 0;
@@ -323,7 +398,23 @@ void CopyDialog::updateTexts(const Operations::Plan &plan) {
                                               .arg(formatCount(static_cast<qint64>(plan.conflicts)),
                                                    formatCount(static_cast<qint64>(plan.open))));
     m_taken->setInk(plan.open > 0 ? Ink::Warning : Ink::Second);
-    const bool changed = m_taken->isVisibleTo(this) != taken ||
+    // Without a trash the person has to see first what would be lost.
+    const bool newer = taken && plan.open > 0 && plan.hasTrash && !m_newerReplaced;
+    const bool copies = m_kind != Operations::Transfer::Move;
+    // Nothing is copied where only names change, and an archive has its own way to check.
+    const bool canCheck = m_kind == Operations::Transfer::Copy || (!copies && plan.bytesNeeded > 0);
+    const bool canLeaveOut = copies && (plan.folders > 0 || m_leaveOut->isOn());
+    const auto show = [&](QWidget *widget, bool shown) {
+        const bool was = widget->isVisibleTo(this);
+        widget->setVisible(shown);
+        return was != shown;
+    };
+    bool moved = show(m_options, canCheck || canLeaveOut);
+    moved |= show(m_check, canCheck && m_optionsShown);
+    moved |= show(m_leaveOut, canLeaveOut && m_optionsShown);
+    moved |= show(m_leftOut, canLeaveOut && m_optionsShown && m_leaveOut->isOn());
+    moved |= show(m_newer, newer);
+    const bool changed = moved || m_taken->isVisibleTo(this) != taken ||
                          m_problem->isVisibleTo(this) != !problem.isEmpty() ||
                          m_space->isVisibleTo(this) != plan.to.has_value();
     m_space->setVisible(plan.to.has_value());
@@ -372,6 +463,10 @@ void CopyDialog::go() {
             return;
         }
     }
+    if (!m_without.isEmpty() && m_settings.leaveOut != m_without) {
+        m_settings.leaveOut = m_without;
+        emit settingsChanged();
+    }
     const Operations::JobId job = m_operations.start(std::exchange(m_plan, 0));
     done();
     if (job != 0)
@@ -381,11 +476,13 @@ void CopyDialog::go() {
 // ---- QuietStart ----
 
 QuietStart::QuietStart(QWidget *window, Operations &operations, Operations::Transfer kind,
-                       QList<QByteArray> sources, const QByteArray &destination)
+                       QList<QByteArray> sources, const QByteArray &destination,
+                       const Settings &settings)
     : QObject(window), m_window(window), m_operations(operations), m_kind(kind),
       m_sources(std::move(sources)), m_destination(destination) {
     QString problem;
-    m_plan = operations.plan(kind, m_sources, destination, {}, &problem);
+    const Operations::Manner manner{{}, static_cast<Operations::Check>(settings.checkCopies)};
+    m_plan = operations.plan(kind, m_sources, destination, {}, manner, &problem);
     if (m_plan == 0) {
         showProblem(window, tr("This is not possible"), problem);
         deleteLater();

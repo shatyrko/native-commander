@@ -24,7 +24,7 @@ use rustix::fs::{FlockOperation, flock};
 
 use super::sys::Item;
 use super::trash::Place;
-use super::types::{Answer, JobKind};
+use super::types::{Answer, Check, JobKind, Manner};
 use crate::entry::Timestamp;
 
 /// A job that writes more than this keeps working but can no longer be undone.
@@ -141,6 +141,8 @@ pub struct Record {
     pub unfinished_whole: Option<(usize, PathBuf)>,
     /// Whether a person agreed to lose what is replaced where there is no trash.
     pub replace_for_good: bool,
+    /// How a copy or a move was wanted.
+    pub manner: Manner,
     /// Whether facts are missing because there were too many.
     pub incomplete: bool,
     pub end: Option<End>,
@@ -166,6 +168,8 @@ pub struct Start<'a> {
     pub decided: &'a [Decided],
     /// A person agreed to lose what is replaced where there is no trash.
     pub replace_for_good: bool,
+    /// Only for a copy or a move.
+    pub manner: Option<&'a Manner>,
 }
 
 /// The folder with all journals.
@@ -276,6 +280,9 @@ impl Library {
         }
         if start.replace_for_good {
             Line::new(&mut rest, "for-good");
+        }
+        if let Some(manner) = start.manner {
+            manner.write(&mut Line::new(&mut rest, "manner"));
         }
         // The first line says how long the beginning is. If a crash cuts it, nobody can take the part
         // that is left for all that a person had decided.
@@ -641,6 +648,26 @@ impl Decided {
     }
 }
 
+impl Manner {
+    fn write(&self, line: &mut Line<'_>) {
+        line.number(self.check as u64);
+        line.number(u64::from(self.make_destination));
+        line.bytes(self.without.as_bytes());
+    }
+
+    fn read(fields: &mut Fields<'_>) -> Option<Self> {
+        Some(Self {
+            check: match fields.number::<u8>()? {
+                0 => Check::Never,
+                2 => Check::Always,
+                _ => Check::Moves,
+            },
+            make_destination: fields.number::<u8>()? != 0,
+            without: String::from_utf8(fields.bytes()?).ok()?,
+        })
+    }
+}
+
 impl Header {
     /// `rest` is the length of everything else that belongs to the beginning.
     fn write(&self, line: &mut Line<'_>, rest: u64) {
@@ -859,6 +886,11 @@ fn read(text: &[u8]) -> Option<Record> {
         durable: 0,
         unfinished_whole: None,
         replace_for_good: false,
+        // Before there was a choice, nothing was read back.
+        manner: Manner {
+            check: Check::Never,
+            ..Manner::default()
+        },
         incomplete: false,
         end: None,
     };
@@ -911,6 +943,7 @@ impl Record {
             b"whole" => self.unfinished_whole = Some((self.facts.len(), fields.path()?)),
             b"whole-done" => self.unfinished_whole = None,
             b"for-good" => self.replace_for_good = true,
+            b"manner" => self.manner = Manner::read(fields)?,
             b"full" => self.incomplete = true,
             b"end" => {
                 self.end = Some(match fields.number::<u8>()? {
@@ -1116,6 +1149,7 @@ mod tests {
             selected,
             decided: &[],
             replace_for_good: false,
+            manner: None,
         })
     }
 
@@ -1161,12 +1195,18 @@ mod tests {
             item: item(2),
         };
         let header = header();
+        let manner = Manner {
+            check: Check::Always,
+            without: "*.tmp; not this".to_owned(),
+            make_destination: true,
+        };
         let mut journal = library
             .create(&Start {
                 header: &header,
                 selected: &selected,
                 decided: slice::from_ref(&decided),
                 replace_for_good: true,
+                manner: Some(&manner),
             })
             .unwrap();
         for fact in all_facts() {
@@ -1191,6 +1231,7 @@ mod tests {
         assert_eq!(record.aliases.len(), 1);
         assert_eq!(record.folders, [Path::new("/to here")]);
         assert!(record.replace_for_good && record.unfinished_whole.is_none());
+        assert_eq!(record.manner, manner);
         assert_eq!(record.durable, 9);
         assert_eq!(record.end, Some(End::Failed));
         let mut expected: Vec<Option<Fact>> = all_facts().into_iter().map(Some).collect();

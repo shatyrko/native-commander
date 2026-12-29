@@ -6,8 +6,9 @@
 //! 2. It waits in a short line until its data has left the memory for the disk. The line is kept so
 //!    short that it holds about a fifth of a second of work. This is what the progress counts.
 //! 3. It gets its real name, in one step that fails if the name is taken.
-//! 4. If it is a move, it waits with others until the disk has confirmed everything. Only then, and
-//!    only if the source has not changed, the source is removed.
+//! 4. If it is a move, it waits with others until the disk has confirmed everything. Then it is read back
+//!    from the disk. Only if it is the same, and the source has not changed, the source is removed.
+//!    A copy that has to be checked goes the same way, but its source stays.
 //!
 //! Folders wait in the same lines behind their contents. What comes out of an archive has already done the
 //! first two steps in [`unpack`] when its turn comes.
@@ -37,12 +38,13 @@ use super::delete::remove_tree;
 use super::job::{Again, Halt, Outcome, View, Worker, lock};
 use super::journal::{Decided, Fact};
 use super::names::free_names;
-use super::plan::same_contents;
+use super::plan::{same_bytes, same_contents};
 use super::rename::change_case;
 use super::sys::{self, Info, Item};
 use super::tree::{Found, Key, OUTSIDE, OpenFolders, SourceWay, Tree, Way, parent_of, split};
 use super::types::{
-    Answer, Conflict, Failure, FailureKind, JobState, NoteKind, Relation, TransferKind,
+    Answer, Check, Conflict, Failure, FailureKind, JobState, Manner, NoteKind, Relation,
+    TransferKind,
 };
 use crate::entry::Kind;
 use unpack::Unpacked;
@@ -64,6 +66,9 @@ const SETTLE_FILES: usize = 500;
 /// After this much, a copy does the same to know what it need not look at again after a power cut.
 const MARK_BYTES: u64 = 4 << 30;
 const MARK_FILES: usize = 20_000;
+
+/// How long copies are still read back after a person has cancelled the job.
+const LAST_CHECKS: Duration = Duration::from_secs(3);
 
 /// Up to this many new files are confirmed one by one. Asking for the whole disk would also wait for
 /// what other programs have written.
@@ -152,6 +157,8 @@ struct Finished {
     item: Item,
     /// The source as it was when it was opened.
     source: Item,
+    /// It has the same blocks on the disk as its source.
+    is_shared: bool,
     want: Want,
 }
 
@@ -168,10 +175,20 @@ enum Flying {
     Folder(u32),
 }
 
-/// A source that can go as soon as the disk has confirmed its copy.
+/// What is left to do when the disk has confirmed a copy: to read it back, and to remove its source.
 enum Leaving {
-    File(u32, Item),
+    File(Copied),
     Folder(u32),
+}
+
+/// A copy that has its name.
+struct Copied {
+    node: u32,
+    source: Item,
+    copy: Item,
+    is_shared: bool,
+    /// The number of the fact about it.
+    fact: usize,
 }
 
 /// A question that a person has to answer.
@@ -219,6 +236,7 @@ enum Renamed {
 pub struct Transfer<'w> {
     worker: &'w mut Worker,
     kind: TransferKind,
+    manner: Manner,
     tree: Arc<Tree>,
     view: Arc<View>,
     comparison: Arc<Comparison>,
@@ -250,8 +268,10 @@ pub struct Transfer<'w> {
     /// How much the disk has taken since when, to choose the length of the line.
     landed: (Instant, u64),
     most_in_flight: u64,
-    leaving: Vec<Leaving>,
+    leaving: VecDeque<Leaving>,
     leaving_bytes: u64,
+    /// Until when copies are read back, if the job has to end.
+    check_until: Option<Instant>,
     /// New files that the disk has not confirmed, up to `FEW_FILES`, and whether there are more.
     fresh: Vec<u32>,
     many_fresh: bool,
@@ -305,6 +325,7 @@ impl<'w> Transfer<'w> {
         Self {
             worker,
             kind: order.kind,
+            manner: order.manner,
             view,
             options,
             sources: OpenFolders::default(),
@@ -325,8 +346,9 @@ impl<'w> Transfer<'w> {
             bad: HashMap::new(),
             landed: (Instant::now(), 0),
             most_in_flight: LEAST_IN_FLIGHT,
-            leaving: Vec::new(),
+            leaving: VecDeque::new(),
             leaving_bytes: 0,
+            check_until: None,
             fresh: Vec::new(),
             many_fresh: false,
             unmarked: (0, 0),
@@ -363,9 +385,8 @@ impl<'w> Transfer<'w> {
                 around: std::mem::take(&mut self.again_around),
                 ..Options::default()
             };
-            self.worker
-                .job
-                .try_again_with(Again::Transfer(self.kind, again, Box::new(options)));
+            let again = Again::Transfer(self.kind, self.manner.clone(), again, Box::new(options));
+            self.worker.job.try_again_with(again);
         }
         result.map(|()| self.left)
     }
@@ -376,6 +397,7 @@ impl<'w> Transfer<'w> {
             files: now.files + before.files,
             folders: now.folders + before.folders,
             bytes: now.bytes + before.bytes,
+            ..now
         };
         self.worker.job.set_totals(total, false);
         self.worker.job.set_view(self.view.clone());
@@ -752,7 +774,14 @@ impl<'w> Transfer<'w> {
                     self.worker.job.files.done.fetch_add(1, Relaxed);
                     self.add_bytes(node, self.tree.node(node).size);
                     self.finished(node);
-                    self.leave(Leaving::File(node, source), source.size);
+                    let copied = Copied {
+                        node,
+                        source,
+                        copy: there.item,
+                        is_shared: false,
+                        fact: usize::MAX,
+                    };
+                    self.leave_file(copied);
                     return Ok(Some(Next::Past));
                 }
             }
@@ -906,7 +935,7 @@ impl<'w> Transfer<'w> {
             }
         }
         self.finished(node);
-        self.leave(Leaving::Folder(node), 0);
+        self.leave_folder(node);
         Ok(())
     }
 
@@ -955,7 +984,7 @@ impl<'w> Transfer<'w> {
         let folder = self.target_folder(node)?;
         let result = self.replace(node, &folder, &name, &whole.unfinished, whole.target, None);
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 if let Some(journal) = &mut self.worker.journal {
                     journal.whole_ends();
                 }
@@ -989,8 +1018,11 @@ impl<'w> Transfer<'w> {
             }
         }
         self.leaving.retain(|leaving| {
-            let (Leaving::File(node, _) | Leaving::Folder(node)) = leaving;
-            !(whole.node..end).contains(node)
+            let node = match leaving {
+                Leaving::File(copied) => copied.node,
+                Leaving::Folder(node) => *node,
+            };
+            !(whole.node..end).contains(&node)
         });
         self.fresh.retain(|node| !(whole.node..end).contains(node));
         let _ = remove_tree(folder, &whole.unfinished);
@@ -1344,6 +1376,7 @@ impl<'w> Transfer<'w> {
     }
 
     /// Gives a complete new file or folder the name of an old one. A new folder has its fact already.
+    /// Returns the number of the fact.
     fn replace(
         &mut self,
         node: u32,
@@ -1352,7 +1385,7 @@ impl<'w> Transfer<'w> {
         new: &OsStr,
         target: Item,
         fact: Option<&Fact>,
-    ) -> Step<()> {
+    ) -> Step<usize> {
         let is_there = match sys::info_at(folder, name) {
             Err(Errno::NOENT) => false,
             Err(error) => return Err(self.target_failed(node, error)),
@@ -1372,7 +1405,7 @@ impl<'w> Transfer<'w> {
             let number = fact.map(|fact| self.worker.fact(fact));
             let result = self.exchange(node, folder, &path, name, new);
             if let Ok(true) = result {
-                return Ok(());
+                return Ok(number.unwrap_or(usize::MAX));
             }
             if let Some(number) = number {
                 self.worker.void(number);
@@ -1384,15 +1417,12 @@ impl<'w> Transfer<'w> {
             false => None,
         };
         let renamed = match fact {
-            Some(fact) => {
-                let result = self.worker.rename_new(fact, (folder, new), (folder, name));
-                result.map(|_| ())
-            }
-            None => sys::rename_new(folder, new, folder, name),
+            Some(fact) => self.worker.rename_new(fact, (folder, new), (folder, name)),
+            None => sys::rename_new(folder, new, folder, name).map(|()| usize::MAX),
         };
         if let Some(aside) = aside {
             match renamed {
-                Ok(()) => self.forget_aside(folder, aside),
+                Ok(_) => self.forget_aside(folder, aside),
                 Err(_) => self.bring_back(folder, name, aside),
             }
         }
@@ -1482,6 +1512,7 @@ impl<'w> Transfer<'w> {
             unfinished,
             item,
             source: info.item,
+            is_shared: false,
             want,
         })
     }
@@ -1502,6 +1533,7 @@ impl<'w> Transfer<'w> {
                     unfinished,
                     item,
                     source: item,
+                    is_shared: false,
                     want,
                 });
             }
@@ -1520,11 +1552,12 @@ impl<'w> Transfer<'w> {
             .map_err(|error| self.target_failed(node, error))?;
         let to = Rc::new(to);
         match self.fill(node, &from, &to, &info) {
-            Ok(item) => self.send(Finished {
+            Ok((item, is_shared)) => self.send(Finished {
                 node,
                 unfinished,
                 item,
                 source: info.item,
+                is_shared,
                 want,
             }),
             Err(stop) => {
@@ -1549,8 +1582,15 @@ impl<'w> Transfer<'w> {
         }
     }
 
-    /// Writes the contents and the details of a file.
-    fn fill(&mut self, node: u32, from: &OwnedFd, to: &Rc<OwnedFd>, info: &Info) -> Step<Item> {
+    /// Writes the contents and the details of a file. The second result says whether both files have the
+    /// same blocks.
+    fn fill(
+        &mut self,
+        node: u32,
+        from: &OwnedFd,
+        to: &Rc<OwnedFd>,
+        info: &Info,
+    ) -> Step<(Item, bool)> {
         let made = sys::info_of(&**to).map_err(|error| self.target_failed(node, error))?;
         let devices = (info.device, made.device);
         // Blocks can also be shared between two parts of one btrfs, which have different numbers.
@@ -1629,7 +1669,7 @@ impl<'w> Transfer<'w> {
             self.details_lost(node);
         }
         let made = sys::info_of(&**to).map_err(|error| self.target_failed(node, error))?;
-        Ok(made.item)
+        Ok((made.item, cloned))
     }
 
     /// Finds out which of the two sides an error belongs to.
@@ -1762,13 +1802,16 @@ impl<'w> Transfer<'w> {
                 return self.ask(node, target, Some(file));
             }
             let (new, fact) = (&file.unfinished, fact(&expected));
-            let result = self.replace(node, &folder, &expected, new, target, Some(&fact));
-            if let Err(stop) = result {
-                self.discard(Some(file));
-                return Err(stop);
-            }
-            self.placed(&file);
-            return Ok(());
+            return match self.replace(node, &folder, &expected, new, target, Some(&fact)) {
+                Ok(fact) => {
+                    self.placed(&file, fact);
+                    Ok(())
+                }
+                Err(stop) => {
+                    self.discard(Some(file));
+                    Err(stop)
+                }
+            };
         }
         let more = is_free.then(|| free_names(&expected, false));
         let names = std::iter::once(expected.clone()).chain(more.into_iter().flatten());
@@ -1777,9 +1820,9 @@ impl<'w> Transfer<'w> {
             let now = (&*folder, file.unfinished.as_os_str());
             let renamed = self.worker.rename_new(&fact(&name), now, (&folder, &name));
             match renamed {
-                Ok(_) => {
+                Ok(fact) => {
                     self.rename_node(node, &name);
-                    self.placed(&file);
+                    self.placed(&file, fact);
                     return Ok(());
                 }
                 Err(Errno::EXIST) => {
@@ -1797,7 +1840,7 @@ impl<'w> Transfer<'w> {
         Err(self.target_failed(node, Errno::EXIST))
     }
 
-    fn placed(&mut self, file: &Finished) {
+    fn placed(&mut self, file: &Finished, fact: usize) {
         self.worker.job.files.done.fetch_add(1, Relaxed);
         self.unmarked.0 += 1;
         self.unmarked.1 += file.item.size;
@@ -1807,35 +1850,46 @@ impl<'w> Transfer<'w> {
             self.many_fresh = true;
         }
         self.finished(file.node);
-        self.leave(Leaving::File(file.node, file.source), file.source.size);
+        self.leave_file(Copied {
+            node: file.node,
+            source: file.source,
+            copy: file.item,
+            is_shared: file.is_shared,
+            fact,
+        });
     }
 
     // ---- The end of a move ---------------------------------------------------------------------
 
-    fn leave(&mut self, leaving: Leaving, bytes: u64) {
+    fn leave_file(&mut self, copied: Copied) {
+        if self.kind == TransferKind::Move || self.has_to_be_checked(&copied) {
+            self.leaving_bytes += copied.source.size;
+            self.leaving.push_back(Leaving::File(copied));
+        }
+    }
+
+    fn leave_folder(&mut self, node: u32) {
         if self.kind == TransferKind::Move {
-            self.leaving.push(leaving);
-            self.leaving_bytes += bytes;
+            self.leaving.push_back(Leaving::Folder(node));
         }
     }
 
     /// Between two files of a large job: lets the sources of what is safe go. A copy only marks how far
     /// it is safe, for the case that the power fails.
     fn settle_if_much(&mut self) -> Result<(), Halt> {
-        if self.kind != TransferKind::Move {
-            let much = self.unmarked.0 >= MARK_FILES || self.unmarked.1 >= MARK_BYTES;
-            if much && self.whole.is_none() {
-                self.unmarked = (0, 0);
-                // If the disk is in trouble, the next file or the end will say so.
-                let _ = self.confirm()?;
-            }
-            return Ok(());
+        if self.leaving_bytes >= SETTLE_BYTES || self.leaving.len() >= SETTLE_FILES {
+            return self.settle();
         }
-        let much = self.leaving_bytes >= SETTLE_BYTES || self.leaving.len() >= SETTLE_FILES;
-        if much { self.settle() } else { Ok(()) }
+        let much = self.unmarked.0 >= MARK_FILES || self.unmarked.1 >= MARK_BYTES;
+        if much && self.whole.is_none() && self.leaving.is_empty() {
+            self.unmarked = (0, 0);
+            // If the disk is in trouble, the next file or the end will say so.
+            let _ = self.confirm()?;
+        }
+        Ok(())
     }
 
-    /// Waits until the disk has confirmed all copies, then removes their sources.
+    /// Waits until the disk has confirmed all copies, reads them back, and removes the sources of a move.
     fn settle(&mut self) -> Result<(), Halt> {
         // A folder that replaces another one may still be thrown away, so its sources must stay.
         if self.leaving.is_empty() || self.whole.is_some() {
@@ -1843,19 +1897,154 @@ impl<'w> Transfer<'w> {
         }
         let confirmed = self.confirm()?;
         self.leaving_bytes = 0;
-        for leaving in std::mem::take(&mut self.leaving) {
+        self.unmarked = (0, 0);
+        let result = self.settle_all(confirmed);
+        self.worker.job.checking.store(false, Relaxed);
+        result
+    }
+
+    fn settle_all(&mut self, confirmed: sys::Result<()>) -> Result<(), Halt> {
+        while let Some(leaving) = self.leaving.pop_front() {
             match (leaving, confirmed) {
-                (Leaving::File(node, source), Ok(())) => self.remove_source(node, source),
+                (Leaving::File(copied), Ok(())) => {
+                    let is_good = match self.is_good(&copied) {
+                        Ok(is_good) => is_good,
+                        Err(halt) => {
+                            // Whoever cleans up decides about it.
+                            self.leaving.push_front(Leaving::File(copied));
+                            return Err(halt);
+                        }
+                    };
+                    if is_good && self.kind == TransferKind::Move {
+                        self.remove_source(copied.node, copied.source);
+                    }
+                }
                 (Leaving::Folder(node), Ok(())) => self.remove_source_folder(node),
-                (Leaving::File(node, _), Err(error)) => {
-                    let failure = Failure::system(self.target_path(node), error);
-                    self.fail_afterwards(node, failure);
+                (Leaving::File(copied), Err(error)) => {
+                    let failure = Failure::system(self.target_path(copied.node), error);
+                    self.fail_afterwards(copied.node, failure);
                 }
                 (Leaving::Folder(_), Err(_)) => {}
             }
         }
         Ok(())
     }
+
+    // ---- Reading copies back -------------------------------------------------------------------
+
+    fn has_to_be_checked(&self, copied: &Copied) -> bool {
+        let wanted = match self.manner.check {
+            Check::Never => false,
+            Check::Moves => self.kind == TransferKind::Move,
+            Check::Always => true,
+        };
+        wanted
+            && !copied.is_shared
+            && !self.is_packed(copied.node)
+            && self.tree.node(copied.node).kind == Kind::File
+    }
+
+    /// Whether a copy can be trusted. One that is not the same as its source is removed, and both that and
+    /// a copy that cannot be read are failures.
+    fn is_good(&mut self, copied: &Copied) -> Result<bool, Halt> {
+        if !self.has_to_be_checked(copied) {
+            return Ok(true);
+        }
+        let node = copied.node;
+        self.view.current.store(node, Relaxed);
+        self.worker.job.checking.store(true, Relaxed);
+        let same = self.compare_with_source(copied)?;
+        let path = self.target_path(node);
+        match same {
+            Ok(true) => {
+                self.worker.job.checked.fetch_add(1, Relaxed);
+                self.worker.job.moved_on();
+                Ok(true)
+            }
+            Ok(false) => {
+                let removed = self
+                    .target_folder(node)
+                    .is_ok_and(|folder| sys::remove_file(&*folder, &self.view.name(node)).is_ok());
+                if removed {
+                    self.worker.void(copied.fact);
+                }
+                self.take_back_done(node);
+                let reason = if removed {
+                    "the copy was not the same as the original and was removed"
+                } else {
+                    "the copy is not the same as the original"
+                };
+                let failure = Failure::because(path, FailureKind::Damaged, reason);
+                self.fail_afterwards(node, failure);
+                Ok(false)
+            }
+            Err(error) => {
+                let mut failure = Failure::system(&path, error);
+                failure.reason = format!("the copy could not be read back: {}", failure.reason);
+                self.again_ours.insert(path, Ours::File(copied.copy));
+                self.fail_afterwards(node, failure);
+                Ok(false)
+            }
+        }
+    }
+
+    /// Reads both files. Where one of them has changed since, there is nothing to say about the copy.
+    fn compare_with_source(&mut self, copied: &Copied) -> Result<sys::Result<bool>, Halt> {
+        let node = copied.node;
+        let opened = (|| {
+            let copy = sys::open_to_read(&*self.target_folder(node)?, &self.view.name(node))
+                .map_err(|error| self.target_failed(node, error))?;
+            let source = sys::open_to_read(&*self.source_folder(node)?, self.tree.name(node))
+                .map_err(|error| self.source_failed(node, error))?;
+            Ok::<_, Stop>((copy, source))
+        })();
+        let (copy, source) = match opened {
+            Ok(files) => files,
+            Err(Stop::Halt(halt)) => return Err(halt),
+            Err(Stop::Fail(failure)) => {
+                return Ok(Err(Errno::from_raw_os_error(failure.os_code)));
+            }
+        };
+        let top = self.top(node);
+        let is_still = |file: &OwnedFd, item: &Item, stable: bool| {
+            sys::info_of(file).is_ok_and(|now| is_same(&now.item, item, stable))
+        };
+        if !is_still(&copy, &copied.copy, self.stable_to[top])
+            || !is_still(&source, &copied.source, self.stable_from[top])
+        {
+            return Ok(Ok(true));
+        }
+        sys::forget_contents(&copy, copied.copy.size);
+        let (until, worker) = (self.check_until, &mut *self.worker);
+        let mut halted = None;
+        let same = same_bytes(&source, &copy, &mut || {
+            match until {
+                Some(until) if Instant::now() < until => {}
+                Some(_) => halted = Some(Halt::Cancelled),
+                None => halted = worker.check_part().err(),
+            }
+            halted.is_none()
+        });
+        // What was read just now would only push out what others need.
+        sys::forget_contents(&copy, copied.copy.size);
+        match halted {
+            Some(halt) => Err(halt),
+            None => Ok(same),
+        }
+    }
+
+    /// A file that was counted as done is not.
+    fn take_back_done(&mut self, node: u32) {
+        let job = &self.worker.job;
+        job.files.done.fetch_sub(1, Relaxed);
+        job.files.failed.fetch_add(1, Relaxed);
+        let bytes = self.view.take_back(node);
+        job.bytes.done.fetch_sub(bytes, Relaxed);
+        job.bytes.failed.fetch_add(bytes, Relaxed);
+        self.view.finish(node, Outcome::Failed);
+    }
+
+    // ---- Removing sources ----------------------------------------------------------------------
 
     fn remove_source(&mut self, node: u32, source: Item) {
         let removed = self.try_to_remove_source(node, source);
@@ -2086,9 +2275,10 @@ impl<'w> Transfer<'w> {
             if self.made.contains(&node) {
                 self.finish_details(node);
             }
-            self.leave(Leaving::Folder(node), 0);
+            self.leave_folder(node);
         }
         // What is complete should be in one place, not in two.
+        self.check_until = Some(Instant::now() + LAST_CHECKS);
         if self.settle().is_err() {
             let path = self.view.goals[0].folder.clone();
             self.worker.job.note(NoteKind::NotConfirmed, &path);

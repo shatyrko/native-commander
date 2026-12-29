@@ -42,10 +42,40 @@ pub struct Request {
     /// Full paths of files, links and folders. A copy can also take them out of an archive, with paths like
     /// `/home/me/photos.zip/beach.jpg`.
     pub sources: Vec<PathBuf>,
-    /// The full path of the folder they go to. It must exist.
+    /// The full path of the folder they go to. It must exist, unless `manner` says that it may be made.
     pub destination: PathBuf,
     /// Another name there. Possible only for a single source.
     pub new_name: Option<OsString>,
+    /// How exactly.
+    pub manner: Manner,
+}
+
+/// How exactly to copy or to move.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Manner {
+    /// Which copies are read back from the disk.
+    pub check: Check,
+    /// What is left out wherever it is inside the sources, as in `node_modules; *.tmp`; empty for nothing.
+    /// Not possible for a move, which would leave half a folder behind.
+    pub without: String,
+    /// Makes the destination, with the folders above it, if it does not exist.
+    pub make_destination: bool,
+}
+
+/// Which copies are read back from the disk and compared with their sources.
+///
+/// Nothing is read back where a copy shares its blocks with the source, and nothing that comes out of an
+/// archive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Check {
+    /// None.
+    Never = 0,
+    /// Those of a move to another disk, before the sources are removed.
+    #[default]
+    Moves = 1,
+    /// All.
+    Always = 2,
 }
 
 /// The kinds of archives that can be made.
@@ -116,6 +146,8 @@ pub enum Refused {
     BadName(OsString),
     /// A new name was given for more than one source.
     OneNameForMany,
+    /// A move cannot leave anything out.
+    NotForMoves,
     /// What is in an archive can be copied, but nothing can be changed there.
     InArchive(PathBuf),
     /// Only a zip archive can have a password.
@@ -131,6 +163,7 @@ impl fmt::Display for Refused {
             Self::BadPath(path) => write!(f, "not a full path: \"{}\"", path.display()),
             Self::BadName(name) => write!(f, "not a possible name: \"{}\"", name.to_string_lossy()),
             Self::OneNameForMany => f.write_str("a new name is possible only for one item"),
+            Self::NotForMoves => f.write_str("only a copy can leave something out"),
             Self::InArchive(path) => {
                 write!(
                     f,
@@ -320,6 +353,8 @@ pub struct PlanSnapshot {
     pub folders: u64,
     /// The size of all files.
     pub bytes: u64,
+    /// Files and folders inside the sources that [`Manner::without`] leaves out.
+    pub left_out: u64,
     /// What is left to do with the answers given so far. The same as `files` until conflicts are known.
     pub files_to_do: u64,
     /// The size of `files_to_do`.
@@ -332,6 +367,8 @@ pub struct PlanSnapshot {
     pub from: Vec<Volume>,
     /// Where they go. `None` if the folder cannot be opened.
     pub to: Option<Volume>,
+    /// Whether the destination does not exist yet and will be made.
+    pub makes_destination: bool,
     /// Whether something that is replaced can go to a trash there.
     pub has_trash: bool,
     /// What will not work.
@@ -422,6 +459,8 @@ pub enum FailureKind {
     Missing = 5,
     /// It needs a password, or another one.
     Locked = 6,
+    /// The copy, read back from the disk, was not the same as the source.
+    Damaged = 7,
 }
 
 /// One thing that did not work.
@@ -546,6 +585,10 @@ pub struct JobSnapshot {
     pub files: Amount,
     /// The contents of the files.
     pub bytes: Amount,
+    /// Copies that were read back from the disk and are the same as their sources.
+    pub checked: u64,
+    /// Whether it is reading copies back just now.
+    pub checking: bool,
     /// The file it works on.
     pub current: Option<PathBuf>,
     /// Bytes per second, smoothed. 0 while unknown.

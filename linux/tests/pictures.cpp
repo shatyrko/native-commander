@@ -1,3 +1,4 @@
+#include "copy_dialog.h"
 #include "dialog.h"
 #include "job_panel.h"
 #include "layout_menu.h"
@@ -247,6 +248,26 @@ int main(int argc, char *argv[]) {
         key(Qt::Key_F5);
         QTest::qWait(300);
     });
+    picture(u"copy-options"_s, [&] {
+        window.list()->changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
+        window.pane(0)->open(QFile::encodeName(own.path()));
+        wait();
+        window.list()->setCursorPath("Backup");
+        window.commands().run(u"file.copyHere"_s);
+        QTest::qWait(300);
+        for (auto *button : window.findChildren<Button *>())
+            if (button->text() == u"Options"_s)
+                emit button->clicked();
+        for (auto *one : window.findChildren<CopyDialog *>()) {
+            auto *leaveOut = one->findChildren<Switch *>().at(1);
+            leaveOut->setOn(true);
+            emit leaveOut->toggled(true);
+        }
+        QTest::qWait(500);
+    });
+    window.pane(0)->open(QFile::encodeName(own.filePath(u"Photos"_s)));
+    wait();
+    key(Qt::Key_A, Qt::ControlModifier);
     picture(u"taken"_s, [&] {
         key(Qt::Key_F5);
         QTest::qWait(300);
@@ -255,13 +276,30 @@ int main(int argc, char *argv[]) {
     });
     picture(u"jobs"_s, [&] {
         store.settings.askBeforeCopy = false;
+        // Small files take long enough to be seen on their way.
+        QDir().mkpath(own.filePath(u"Photos/letters"_s));
+        for (int i = 0; i < 200'000; ++i) {
+            QFile letter(own.filePath(u"Photos/letters/%1.txt"_s.arg(i)));
+            if (letter.open(QIODevice::WriteOnly))
+                letter.write(QByteArray(i % 7 * 400 + 200, 'x'));
+        }
+        wait();
         window.list()->changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
-        window.list()->setCursorPath("film.mkv");
+        for (int i = 0; i < 100 && window.list()->cursorPath() != "letters"; ++i) {
+            window.list()->setCursorPath("letters");
+            QTest::qWait(50);
+        }
         key(Qt::Key_F5);
         for (int i = 0; i < 100 && window.operations().jobs().isEmpty(); ++i)
             QTest::qWait(5);
         if (window.operations().jobs().isEmpty())
             return;
+        for (int i = 0; i < 2000; ++i) {
+            const Operations::Job job = window.operations().jobs().last();
+            if (job.isOver() || job.share().value_or(0) > 0.7)
+                break;
+            QTest::qWait(5);
+        }
         window.operations().pause(window.operations().jobs().last().id);
         QTest::qWait(200);
         window.commands().run(u"view.jobs"_s);

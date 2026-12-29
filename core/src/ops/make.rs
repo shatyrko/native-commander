@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use rustix::io::Errno;
 
+use super::compare::{Order, open_or_above};
 use super::job::{Again, Halt, Worker};
 use super::sys::{self, Item};
 use super::types::{Failure, FailureKind};
@@ -14,27 +15,8 @@ use super::types::{Failure, FailureKind};
 pub fn make_folder(worker: &mut Worker, parent: &Path, inside: &Path) {
     let job = worker.job.clone();
     job.files.total.store(1, Relaxed);
-    let result = (|| {
-        let mut path = parent.to_owned();
-        let mut folder =
-            sys::open_folder(parent).map_err(|error| Failure::system(parent, error))?;
-        let mut names = inside.iter().peekable();
-        while let Some(name) = names.next() {
-            path.push(name);
-            let failed = |error| Failure::system(&path, error);
-            match worker.create_folder(&folder, &path, name, 0o777) {
-                Ok(_) => {}
-                // What is on the way may exist, but not the last one: that would make nothing.
-                Err(Errno::EXIST) if names.peek().is_some() => {}
-                Err(error) => return Err(failed(error)),
-            }
-            if names.peek().is_some() {
-                folder = sys::open_named_folder_at(&folder, name).map_err(failed)?;
-            }
-        }
-        Ok(())
-    })();
-    match result {
+    // What is on the way may exist, but not the last one: that would make nothing.
+    match make_way(worker, parent, inside, false) {
         Ok(()) => {
             job.files.done.store(1, Relaxed);
             if let Some(first) = inside.iter().next() {
@@ -46,6 +28,50 @@ pub fn make_folder(worker: &mut Worker, parent: &Path, inside: &Path) {
             job.fail(failure, 0);
         }
     }
+}
+
+fn make_way(
+    worker: &mut Worker,
+    parent: &Path,
+    inside: &Path,
+    may_exist: bool,
+) -> Result<(), Failure> {
+    let mut path = parent.to_owned();
+    let mut folder = sys::open_folder(parent).map_err(|error| Failure::system(parent, error))?;
+    let mut names = inside.iter().peekable();
+    while let Some(name) = names.next() {
+        path.push(name);
+        let failed = |error| Failure::system(&path, error);
+        match worker.create_folder(&folder, &path, name, 0o777) {
+            Ok(_) => {}
+            Err(Errno::EXIST) if may_exist || names.peek().is_some() => {}
+            Err(error) => return Err(failed(error)),
+        }
+        if names.peek().is_some() {
+            folder = sys::open_named_folder_at(&folder, name).map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the folders to which a copy or a move goes, if it may. Whether there was anything to make.
+pub fn make_destinations(worker: &mut Worker, order: &Order) -> Result<bool, Failure> {
+    let mut made = false;
+    let mut last = None;
+    for goal in order.goals.iter().filter(|_| order.manner.make_destination) {
+        if last == Some(&goal.folder) {
+            continue;
+        }
+        last = Some(&goal.folder);
+        let failed = |error| Failure::system(&goal.folder, error);
+        let there = open_or_above(&goal.folder, true).map_err(failed)?.0;
+        if there != goal.folder {
+            let missing = goal.folder.strip_prefix(there).unwrap_or(&goal.folder);
+            make_way(worker, there, missing, true)?;
+            made = true;
+        }
+    }
+    Ok(made)
 }
 
 /// Makes an empty file.

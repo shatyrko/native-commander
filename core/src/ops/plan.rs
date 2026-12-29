@@ -15,16 +15,17 @@ use super::compare::{Comparison, Goal, Order, ToDo, compare, default_answer};
 use super::engine::Shared;
 use super::job::lock;
 use super::sys;
-use super::tree::{Depth, Found, Tree, split};
+use super::tree::{Depth, Found, Look, Tree, split};
 use super::types::{
-    Answer, ConflictState, Contents, Failure, PlanSnapshot, PlanState, Relation, Request,
-    TransferKind,
+    Answer, Check, ConflictState, Contents, Failure, Manner, PlanSnapshot, PlanState, Relation,
+    Request, TransferKind,
 };
 use super::volume::Volume;
 use crate::archive::{self, Trouble};
+use crate::pattern::Pattern;
 
 /// Everything a job needs to start.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Ready {
     pub order: Order,
     pub tree: Arc<Tree>,
@@ -49,6 +50,7 @@ pub struct Plan {
     kind: TransferKind,
     /// What a person has selected.
     pub sources: Vec<PathBuf>,
+    without: Option<Pattern>,
     inner: Mutex<Inner>,
     wake: Condvar,
     stop: AtomicBool,
@@ -58,6 +60,7 @@ pub struct Plan {
 }
 
 struct Inner {
+    manner: Manner,
     destination: PathBuf,
     name: Option<OsString>,
     /// By source: what really comes out of an archive, and its name there. Empty while nobody knows, and for
@@ -68,6 +71,7 @@ struct Inner {
     from: Vec<Volume>,
     to: Option<Volume>,
     has_trash: bool,
+    makes_destination: bool,
     ready: Option<Arc<Ready>>,
     /// Enough to start, if renaming the sources is all there is to do.
     easy: Option<Arc<Ready>>,
@@ -84,7 +88,9 @@ impl Plan {
         Self {
             kind: request.kind,
             sources: request.sources,
+            without: pattern_of(&request.manner),
             inner: Mutex::new(Inner {
+                manner: request.manner,
                 destination: request.destination,
                 name: request.new_name,
                 unpacked: Vec::new(),
@@ -93,6 +99,7 @@ impl Plan {
                 from: Vec::new(),
                 to: None,
                 has_trash: true,
+                makes_destination: false,
                 ready: None,
                 easy: None,
                 answers: Vec::new(),
@@ -161,6 +168,7 @@ impl Plan {
             kind: self.kind,
             goals: goals.collect(),
             sources,
+            manner: inner.manner.clone(),
         }
     }
 
@@ -205,6 +213,21 @@ impl Plan {
         self.generation.fetch_add(1, Ordering::Relaxed);
         drop(inner);
         self.wake.notify_all();
+    }
+
+    /// Which copies will be read back. Nothing else changes, so the answers stay.
+    pub fn set_check(&self, check: Check) {
+        let mut inner = lock(&self.inner);
+        let Inner {
+            manner,
+            ready,
+            easy,
+            ..
+        } = &mut *inner;
+        manner.check = check;
+        for ready in [ready, easy].into_iter().flatten() {
+            Arc::make_mut(ready).order.manner.check = check;
+        }
     }
 
     pub fn allow_replacing_for_good(&self, allow: bool) {
@@ -286,12 +309,14 @@ impl Plan {
             files: found.files,
             folders: found.folders,
             bytes: found.bytes,
+            left_out: found.left_out,
             files_to_do: to_do.files,
             bytes_to_do: to_do.bytes,
             bytes_needed: to_do.needed,
             fits: inner.to.as_ref().is_none_or(|to| to_do.needed <= to.free),
             from: inner.from.clone(),
             to: inner.to.clone(),
+            makes_destination: inner.makes_destination,
             has_trash: inner.has_trash,
             problems,
             conflicts,
@@ -336,7 +361,12 @@ impl Plan {
         shared.bell.ring();
         let mut generation = self.generation.load(Ordering::Relaxed);
         let (sources, unpack) = (self.order().sources, self.kind == TransferKind::Unpack);
-        let tree = Tree::read_with(&sources, unpack, Depth::All, &mut |found| {
+        let look = Look {
+            depth: Depth::All,
+            unpack,
+            without: self.without.as_ref(),
+        };
+        let tree = Tree::read_with(&sources, look, &mut |found| {
             lock(&self.inner).found = found;
             shared.bell.ring();
             let now = self.generation.load(Ordering::Relaxed);
@@ -373,9 +403,13 @@ impl Plan {
     fn look_at_places(&self, shared: &Shared) {
         let generation = self.generation.load(Ordering::Relaxed);
         let order = self.order();
-        let unpack = self.kind == TransferKind::Unpack;
+        let look = Look {
+            depth: Depth::Sources,
+            unpack: self.kind == TransferKind::Unpack,
+            without: None,
+        };
         let go_on = &mut |_| !self.is_stopped();
-        let Some(tree) = Tree::read_with(&order.sources, unpack, Depth::Sources, go_on) else {
+        let Some(tree) = Tree::read_with(&order.sources, look, go_on) else {
             return;
         };
         let tree = Arc::new(tree);
@@ -562,6 +596,7 @@ impl Inner {
         if let Some(destination) = comparison.destinations.first() {
             self.to = Some(destination.volume.clone());
             self.has_trash = destination.has_trash;
+            self.makes_destination = destination.is_missing;
         }
     }
 
@@ -573,6 +608,11 @@ impl Inner {
                 !self.from.is_empty() && self.from.iter().all(|from| same(from, to))
             })
     }
+}
+
+/// What an order leaves out.
+pub fn pattern_of(manner: &Manner) -> Option<Pattern> {
+    Some(Pattern::of_names(&manner.without)).filter(|pattern| !pattern.is_empty())
 }
 
 /// Files in a folder at the destination that the source does not have: for the folder itself and for

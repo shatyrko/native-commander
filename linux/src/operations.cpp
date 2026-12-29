@@ -183,6 +183,8 @@ void Operations::look() {
         job.bytes = amountOf(from.bytes);
         job.current = exact(from.current);
         job.speed = from.speed;
+        job.checked = from.checked;
+        job.checking = from.checking;
         if (from.has_remaining)
             job.secondsLeft = static_cast<double>(from.remaining_seconds);
         job.canRetry = from.can_retry;
@@ -203,6 +205,7 @@ void Operations::look() {
         for (size_t i = 0; i < qMin(from.created_count, listMost); ++i)
             if (NcText path; nc_jobs_view_created(view.get(), place, i, &path))
                 job.created.append(exact(path));
+        rememberSpeed(job);
         jobs.append(job);
     }
     m_jobs = jobs;
@@ -232,6 +235,26 @@ void Operations::forgetOldJobs() {
     for (const JobId job : over.first(qMax<qsizetype>(0, over.size() - finishedMost)))
         dismiss(job);
     m_finished.intersect(there);
+    m_speeds.removeIf([&](const auto &one) { return !there.contains(one.key()); });
+}
+
+/// The slowest moment of each hundredth counts, so that a short stop is seen in a long job too.
+void Operations::rememberSpeed(const Job &job) {
+    const auto share = job.share();
+    if (!job.isAtWork() || job.checking || job.speed == 0 || !share)
+        return;
+    QList<quint64> &speeds = m_speeds[job.id];
+    const auto place = static_cast<qsizetype>(qBound(0.0, *share, 1.0) * 99);
+    if (speeds.size() <= place)
+        speeds.resize(place + 1);
+    quint64 &here = speeds[place];
+    here = here == 0 ? job.speed : qMin(here, job.speed);
+}
+
+const QList<quint64> &Operations::speeds(JobId job) const {
+    static const QList<quint64> none;
+    const auto found = m_speeds.constFind(job);
+    return found == m_speeds.cend() ? none : *found;
 }
 
 const Operations::Job *Operations::job(JobId id) const {
@@ -250,12 +273,16 @@ bool Operations::isAnythingRunning() const {
 
 Operations::PlanId Operations::plan(Transfer kind, const QList<QByteArray> &sources,
                                     const QByteArray &destination, const QByteArray &newName,
-                                    QString *problem) {
+                                    const Manner &manner, QString *problem) {
     const QByteArray list = sources.join('\0');
+    const QByteArray without = manner.without.toUtf8();
+    const NcManner exactly{{bytesOf(without), lengthOf(without)},
+                           static_cast<uint8_t>(manner.check),
+                           manner.makeDestination};
     NcError error;
     const PlanId plan = nc_plan_new(m_engine->handle, static_cast<uint32_t>(kind), bytesOf(list),
                                     lengthOf(list), bytesOf(destination), lengthOf(destination),
-                                    bytesOf(newName), lengthOf(newName), &error);
+                                    bytesOf(newName), lengthOf(newName), &exactly, &error);
     if (plan == 0 && problem)
         *problem = QString::fromUtf8(error.message);
     return plan;
@@ -277,6 +304,10 @@ bool Operations::setNewName(PlanId plan, const QByteArray &newName, QString *pro
     return false;
 }
 
+void Operations::setCheck(PlanId plan, Check check) {
+    nc_plan_set_check(m_engine->handle, plan, static_cast<uint32_t>(check));
+}
+
 std::optional<Operations::Plan> Operations::plan(PlanId id) const {
     const Held<NcPlanView> view(nc_plan_view(m_engine->handle, id));
     NcPlan from;
@@ -293,6 +324,8 @@ std::optional<Operations::Plan> Operations::plan(PlanId id) const {
     plan.files = from.files;
     plan.folders = from.folders;
     plan.bytes = from.bytes;
+    plan.leftOut = from.left_out;
+    plan.makesDestination = from.makes_destination;
     plan.filesToDo = from.files_to_do;
     plan.bytesToDo = from.bytes_to_do;
     plan.bytesNeeded = from.bytes_needed;
@@ -619,6 +652,9 @@ QString progressText(const Operations::Job &job) {
             parts << formatSize(job.bytes.done);
         if (files.skipped > 0)
             parts << tr("%1 skipped").arg(count(files.skipped));
+        if (job.checked > 0)
+            parts << (job.checked == files.done ? tr("checked")
+                                                : tr("%1 checked").arg(count(job.checked)));
         return parts;
     };
     QStringList parts;
@@ -635,6 +671,10 @@ QString progressText(const Operations::Job &job) {
             break;
         }
         parts = amount();
+        if (job.checking) {
+            parts << tr("checking the copies");
+            break;
+        }
         if (job.speed > 0)
             parts << tr("%1/s").arg(formatSize(job.speed));
         if (job.secondsLeft)

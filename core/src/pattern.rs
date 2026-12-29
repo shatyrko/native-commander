@@ -21,6 +21,29 @@ impl Pattern {
         }
     }
 
+    /// The same, but a part without `*` and `?` is a whole name: `.git` does not take `.gitignore`. A `/`
+    /// at its end does no harm.
+    pub fn of_names(text: &str) -> Self {
+        let text = fold(text);
+        let (wanted, unwanted) = text.split_once('|').unwrap_or((&text, ""));
+        let names = |text: &str| {
+            let names = text
+                .split(';')
+                .map(|name| name.trim().trim_end_matches('/'));
+            let names = names.filter(|name| !name.is_empty());
+            names.map(str::to_owned).collect()
+        };
+        Self {
+            wanted: names(wanted),
+            unwanted: names(unwanted),
+        }
+    }
+
+    /// Whether there is nothing in it, so that it takes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.wanted.is_empty() && self.unwanted.is_empty()
+    }
+
     /// Whether the pattern takes this name, which must be folded.
     pub fn matches(&self, folded_name: &str) -> bool {
         let any = |parts: &[String]| parts.iter().any(|part| part_matches(part, folded_name));
@@ -117,6 +140,17 @@ mod tests {
     fn plain_text_matches_anywhere() {
         assert!(matches("report", "Yearly Report.pdf"));
         assert!(!matches("report", "summary.pdf"));
+    }
+
+    #[test]
+    fn whole_names() {
+        let takes = |pattern: &str, name: &str| Pattern::of_names(pattern).matches(&fold(name));
+        assert!(takes("node_modules/; .git", ".git"));
+        assert!(takes("node_modules/; .git", "node_modules"));
+        assert!(!takes("node_modules/; .git", ".gitignore"));
+        assert!(takes("*.LOG | important.log", "today.log"));
+        assert!(!takes("*.log | important.log", "Important.log"));
+        assert!(Pattern::of_names(" ;; ").is_empty());
     }
 
     #[test]

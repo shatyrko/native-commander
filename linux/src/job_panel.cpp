@@ -94,6 +94,50 @@ QByteArray lockedPath(const Operations::Job &job) {
     return {};
 }
 
+/// The way of a job as a field that fills up, with the speed that it had at each place as its upper
+/// edge.
+void drawSpeeds(QPainter &painter, const QRectF &where, const Operations::Job &job,
+                const QList<quint64> &speeds) {
+    const Colors &colors = Theme::the().colors();
+    QPainterPath shape;
+    shape.addRoundedRect(where, pxf(6), pxf(6));
+    painter.save();
+    painter.setClipPath(shape);
+    painter.fillRect(where, colors.tint(0.07));
+    const double done = where.width() * qBound(0.0, job.share().value_or(0), 1.0);
+    const QColor color = colorOf(job);
+    painter.fillRect(QRectF(where.topLeft(), QSizeF(done, where.height())), withAlpha(color, 0.16));
+    if (speeds.isEmpty()) {
+        painter.restore();
+        return;
+    }
+    const quint64 best = *std::max_element(speeds.cbegin(), speeds.cend());
+    const auto height = [&](quint64 speed) {
+        return where.height() * 0.86 * static_cast<double>(speed) / static_cast<double>(best);
+    };
+    QPainterPath line;
+    double last = 0;
+    for (qsizetype i = 0; i < speeds.size(); ++i) {
+        if (speeds.at(i) == 0)
+            continue;
+        const double x = where.left() + qMin(done, where.width() * static_cast<double>(i) / 99);
+        last = where.bottom() - height(speeds.at(i));
+        if (line.isEmpty())
+            line.moveTo(where.left(), last);
+        line.lineTo(x, last);
+    }
+    line.lineTo(where.left() + done, last);
+    QPainterPath field = line;
+    field.lineTo(where.left() + done, where.bottom());
+    field.lineTo(where.bottomLeft());
+    field.closeSubpath();
+    painter.fillPath(field, withAlpha(color, 0.30));
+    painter.setPen(QPen(color, pxf(1.5)));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(line);
+    painter.restore();
+}
+
 bool isSmall(const Operations::Job &job) {
     using Kind = Operations::JobKind;
     return job.kind == Kind::Rename || job.kind == Kind::MakeFolder || job.kind == Kind::MakeFile;
@@ -317,7 +361,12 @@ void JobList::build() {
         card.job = job;
         card.unfolded = m_unfolded.contains(job.id);
         const bool running = !job.isOver();
-        int height = px(running ? 62 : 44);
+        card.speeds = m_operations.speeds(job.id);
+        // The field for the speed is there from the start, so that the buttons stay where they are.
+        card.field =
+            !isSmall(job) && !job.counting &&
+            (job.isAtWork() || job.state == State::Paused || job.state == State::NeedsAnswer);
+        int height = px(!running ? 44 : card.field ? 96 : 62);
 
         QList<Spot> spots;
         const auto add = [&](Action action, const QString &text, bool main = false) {
@@ -421,9 +470,11 @@ void JobList::paintEvent(QPaintEvent *event) {
         painter.drawText(
             QRect(left, card.where.top() + px(24), right - left, px(18)), Qt::AlignVCenter,
             painter.fontMetrics().elidedText(progressText(job), Qt::ElideRight, right - left));
-        if (!job.isOver())
-            drawProgress(painter, QRectF(left, card.where.top() + px(48), right - left, pxf(6)),
-                         job);
+        const QRectF way(left, card.where.top() + px(48), right - left, pxf(6));
+        if (card.field)
+            drawSpeeds(painter, way.adjusted(0, 0, 0, pxf(34)), job, card.speeds);
+        else if (!job.isOver())
+            drawProgress(painter, way, job);
 
         for (const Spot &spot : card.spots) {
             const bool over = spot.where.contains(m_pointer + QPoint(0, offset));

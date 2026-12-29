@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use nc_core::ops::{
-    Config, Engine, JobId, JobSnapshot, JobState, PlanId, PlanSnapshot, PlanState, Request,
+    Config, Engine, JobId, JobSnapshot, JobState, Manner, PlanId, PlanSnapshot, PlanState, Request,
     SystemTrash, SystemVolumes, TransferKind, Volume, Volumes,
 };
 use tempfile::TempDir;
@@ -305,6 +305,25 @@ impl World {
             sources: sources.to_vec(),
             destination: to.to_owned(),
             new_name: None,
+            manner: Manner::default(),
+        };
+        self.engine().plan(request).unwrap()
+    }
+
+    /// A plan that is not the usual one.
+    pub fn plan_with(
+        &self,
+        kind: TransferKind,
+        sources: &[PathBuf],
+        to: &Path,
+        manner: Manner,
+    ) -> PlanId {
+        let request = Request {
+            kind,
+            sources: sources.to_vec(),
+            destination: to.to_owned(),
+            new_name: None,
+            manner,
         };
         self.engine().plan(request).unwrap()
     }

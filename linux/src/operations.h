@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -41,6 +42,21 @@ public:
         ReplaceWhole = 5
     };
     enum class Contents { Unknown = 0, Comparing = 1, Same = 2, Different = 3, Unreadable = 4 };
+
+    /// Which copies are read back from the disk and compared with their originals.
+    enum class Check {
+        Never = 0,
+        Moves = 1, ///< Of a move to another disk, before the originals go.
+        Always = 2,
+    };
+    /// How exactly to copy or to move.
+    struct Manner {
+        /// Names in the folders that are left out: node_modules; *.tmp. Not for a move.
+        QString without;
+        Check check = Check::Moves;
+        /// The destination is made if it does not exist.
+        bool makeDestination = false;
+    };
 
     struct Side {
         bool folder = false;
@@ -94,11 +110,13 @@ public:
         quint64 files = 0;
         quint64 folders = 0;
         quint64 bytes = 0;
+        quint64 leftOut = 0; ///< Files and folders that Manner::without takes away.
         quint64 filesToDo = 0;
         quint64 bytesToDo = 0;
         quint64 bytesNeeded = 0;
         bool fits = true;
         std::optional<Disk> to;
+        bool makesDestination = false;
         bool hasTrash = true;
         QList<Problem> problems;
         /// How many problems there are; the list holds only the first ones.
@@ -150,6 +168,7 @@ public:
             NotPossible = 4,
             Missing = 5,
             Locked = 6,
+            Damaged = 7, ///< The copy was not the same as the original.
         };
         Kind kind = Kind::System;
         QByteArray path;
@@ -166,6 +185,8 @@ public:
         quint64 items = 0;
         Amount files;
         Amount bytes;
+        quint64 checked = 0; ///< Copies that were read back and are right.
+        bool checking = false;
         QByteArray current;
         quint64 speed = 0;
         std::optional<double> secondsLeft;
@@ -232,11 +253,13 @@ public:
 
     /// 0 if this is impossible; `problem` then says why.
     PlanId plan(Transfer kind, const QList<QByteArray> &sources, const QByteArray &destination,
-                const QByteArray &newName, QString *problem);
+                const QByteArray &newName, const Manner &manner, QString *problem);
     /// Another folder or another name; the sources are not counted again. False if it is
     /// impossible.
     bool setDestination(PlanId plan, const QByteArray &folder, QString *problem);
     bool setNewName(PlanId plan, const QByteArray &newName, QString *problem);
+    /// The answers stay.
+    void setCheck(PlanId plan, Check check);
     std::optional<Plan> plan(PlanId plan) const;
     QList<Conflict> conflicts(PlanId plan, size_t from, size_t count) const;
     void answer(PlanId plan, size_t conflict, Answer answer);
@@ -279,6 +302,9 @@ public:
     /// The oldest first.
     const QList<Job> &jobs() const { return m_jobs; }
     const Job *job(JobId id) const;
+    /// How fast a job was on its way, in bytes per second: one value for each hundredth of the way,
+    /// and nothing for those that it jumped over.
+    const QList<quint64> &speeds(JobId job) const;
     void pause(JobId job);
     void resume(JobId job);
     void cancel(JobId job);
@@ -303,10 +329,12 @@ private:
     /// Reads all jobs again and says what is new.
     void look();
     void forgetOldJobs();
+    void rememberSpeed(const Job &job);
 
     std::unique_ptr<Engine> m_engine;
     QList<Job> m_jobs;
     QSet<JobId> m_finished;
+    QHash<JobId, QList<quint64>> m_speeds;
     std::optional<Label> m_undo;
     std::optional<Label> m_redo;
 };

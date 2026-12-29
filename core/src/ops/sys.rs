@@ -387,6 +387,42 @@ fn sync_range(
     }
 }
 
+/// Lets the system forget what it keeps in the memory of a file that is safe on the disk, so that the next
+/// one who reads it gets what the disk has. Not every file system can do it.
+#[cfg(not(target_vendor = "apple"))]
+pub fn forget_contents(file: impl AsFd, _size: u64) {
+    let _ = fs::fadvise(file, 0, None, fs::Advice::DontNeed);
+}
+
+/// Lets the system forget what it keeps in the memory of a file that is safe on the disk, so that the next
+/// one who reads it gets what the disk has. Not every file system can do it.
+#[cfg(target_vendor = "apple")]
+pub fn forget_contents(file: impl AsFd, size: u64) {
+    use std::os::fd::AsRawFd;
+    let _ = fs::fcntl_nocache(&file, true);
+    let Some(length) = usize::try_from(size).ok().filter(|&length| length > 0) else {
+        return;
+    };
+    let file = file.as_fd().as_raw_fd();
+    // SAFETY: the system chooses a free address for a new mapping of an open file. Nobody reads or writes
+    // through it, and it is gone at the end of the block.
+    unsafe {
+        let shared = libc::MAP_SHARED;
+        let start = libc::mmap(
+            std::ptr::null_mut(),
+            length,
+            libc::PROT_READ,
+            shared,
+            file,
+            0,
+        );
+        if start != libc::MAP_FAILED {
+            libc::msync(start, length, libc::MS_INVALIDATE);
+            libc::munmap(start, length);
+        }
+    }
+}
+
 /// Waits until a file, or the names in a folder, are safe on the disk.
 pub fn make_durable(file: impl AsFd) -> Result<()> {
     #[cfg(target_vendor = "apple")]
@@ -409,5 +445,57 @@ pub fn make_all_durable(folder: impl AsFd) -> Result<bool> {
     {
         let _ = folder;
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    use super::*;
+
+    /// How many parts of a file are in the memory, and how many there are.
+    fn in_memory(file: &std::fs::File, size: usize) -> (usize, usize) {
+        // SAFETY: a question without anything to go wrong.
+        let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
+        let mut parts = vec![0; size.div_ceil(page)];
+        // SAFETY: a new mapping of an open file, which nobody reads, and a list with a place for each part.
+        unsafe {
+            let (read, shared) = (libc::PROT_READ, libc::MAP_SHARED);
+            let start = libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                read,
+                shared,
+                file.as_raw_fd(),
+                0,
+            );
+            assert_ne!(start, libc::MAP_FAILED);
+            assert_eq!(libc::mincore(start, size, parts.as_mut_ptr()), 0);
+            libc::munmap(start, size);
+        }
+        (
+            parts.iter().filter(|&part| part & 1 == 1).count(),
+            parts.len(),
+        )
+    }
+
+    #[test]
+    fn what_is_forgotten_comes_from_the_disk_again() {
+        const SIZE: usize = 4 << 20;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&vec![7; SIZE]).unwrap();
+        make_durable(&file).unwrap();
+        let (before, all) = in_memory(&file, SIZE);
+        assert_eq!(before, all, "what was just written is still there");
+        forget_contents(&file, SIZE as u64);
+        #[cfg(target_os = "linux")]
+        if fs::fstatfs(&file).unwrap().f_type == 0x0102_1994 {
+            // This file system has nothing but the memory.
+            return;
+        }
+        let (after, _) = in_memory(&file, SIZE);
+        assert!(after < all / 8, "{after} of {all}");
     }
 }

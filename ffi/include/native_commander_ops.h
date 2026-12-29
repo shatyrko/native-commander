@@ -154,7 +154,8 @@ typedef enum NcFailureKind {
     NC_FAILURE_TAKEN = 3,        /* the name is taken */
     NC_FAILURE_NOT_POSSIBLE = 4,
     NC_FAILURE_MISSING = 5,      /* it is not there any more */
-    NC_FAILURE_LOCKED = 6        /* it needs a password */
+    NC_FAILURE_LOCKED = 6,       /* it needs a password */
+    NC_FAILURE_DAMAGED = 7       /* the copy was not the same as the source */
 } NcFailureKind;
 
 /* Something that is not quite as it should be, although the file is fine: NcNote.kind */
@@ -180,11 +181,28 @@ typedef struct NcVolume {
     uint64_t free;      /* bytes that this person can still store */
 } NcVolume;
 
+/* Which copies are read back from the disk and compared with their sources. Not those that share their
+ * blocks with the source, and nothing that comes out of an archive. */
+typedef enum NcCheck {
+    NC_CHECK_NEVER = 0,
+    NC_CHECK_MOVES = 1, /* of a move to another disk, before the sources are removed; the usual one */
+    NC_CHECK_ALWAYS = 2,
+} NcCheck;
+
+/* How exactly to copy or to move. */
+typedef struct NcManner {
+    NcText without;        /* UTF-8: names inside the sources that are left out, with * and ?, separated by
+                              semicolons; empty for a move */
+    uint8_t check;         /* NcCheck */
+    bool make_destination; /* the destination is made if it does not exist, with the folders above it */
+} NcManner;
+
 typedef struct NcPlan {
     uint64_t version;      /* changes with the destination and the name; needed for answers */
     uint64_t files;        /* in all sources: everything that is not a folder */
     uint64_t folders;
     uint64_t bytes;
+    uint64_t left_out;     /* files and folders that NcManner.without leaves out */
     uint64_t files_to_do;  /* what is left with the answers given so far */
     uint64_t bytes_to_do;
     uint64_t bytes_needed; /* at the destination; 0 for a move on one disk */
@@ -197,6 +215,7 @@ typedef struct NcPlan {
     uint8_t state;         /* NcPlanState */
     bool fits;             /* bytes_needed are free now */
     bool has_trash;        /* what is replaced can go to a trash */
+    bool makes_destination; /* it does not exist yet */
 } NcPlan;
 
 /* A taken name: in a plan, or as a question of a job. */
@@ -238,6 +257,7 @@ typedef struct NcJob {
     uint64_t items;             /* how many a person selected */
     NcAmount files;
     NcAmount bytes;
+    uint64_t checked;           /* copies that were read back and are right */
     uint64_t speed;             /* bytes per second; 0 while unknown */
     uint64_t remaining_seconds; /* needs has_remaining */
     NcText folder;              /* the destination, or the folder of the items; empty for an undo */
@@ -254,6 +274,7 @@ typedef struct NcJob {
     bool counting;
     bool has_remaining;
     bool can_retry;             /* nc_job_retry_failed has something to do */
+    bool checking;              /* it is reading copies back just now */
 } NcJob;
 
 typedef struct NcNote {
@@ -341,12 +362,16 @@ void nc_engine_free(NcEngine *engine);
  *   destination  the full path of an existing folder
  *   new_name     another name there, only for a single source; NULL or empty for the same name
  *
+ * `manner` may be NULL for the usual one: a move to another disk is checked, nothing is left out, and
+ * the destination must exist.
+ *
  * Returns the number of the plan, or 0 if it was refused.
  */
 uint64_t nc_plan_new(NcEngine *engine, uint32_t kind,
                      const uint8_t *sources, size_t sources_length,
                      const uint8_t *destination, size_t destination_length,
-                     const uint8_t *new_name, size_t new_name_length, NcError *error);
+                     const uint8_t *new_name, size_t new_name_length,
+                     const NcManner *manner, NcError *error);
 
 /*
  * Another destination or name. Cheap enough for every key that a person types: the sources are not
@@ -357,6 +382,9 @@ bool nc_plan_set_destination(NcEngine *engine, uint64_t plan, const uint8_t *pat
                              NcError *error);
 bool nc_plan_set_new_name(NcEngine *engine, uint64_t plan, const uint8_t *name, size_t name_length,
                           NcError *error);
+
+/* Another NcCheck. Nothing else changes and the answers stay. False if there is no such check. */
+bool nc_plan_set_check(NcEngine *engine, uint64_t plan, uint32_t check);
 
 /*
  * Decides about taken names: one, all of one NcRelation, or all. version is the one of the NcPlan that
@@ -556,21 +584,23 @@ NC_CHECK(sizeof(NcText) == 16);
 NC_CHECK(sizeof(NcFailure) == 40);
 NC_CHECK(offsetof(NcFailure, kind) == 36);
 NC_CHECK(sizeof(NcVolume) == 72);
-NC_CHECK(sizeof(NcPlan) == 136);
-NC_CHECK(offsetof(NcPlan, conflict_count) == 56);
-NC_CHECK(offsetof(NcPlan, failure) == 88);
-NC_CHECK(offsetof(NcPlan, has_trash) == 131);
+NC_CHECK(sizeof(NcPlan) == 144);
+NC_CHECK(offsetof(NcPlan, conflict_count) == 64);
+NC_CHECK(offsetof(NcPlan, failure) == 96);
+NC_CHECK(offsetof(NcPlan, makes_destination) == 140);
+NC_CHECK(sizeof(NcManner) == 24);
+NC_CHECK(offsetof(NcManner, make_destination) == 17);
 NC_CHECK(sizeof(NcConflict) == 96);
 NC_CHECK(offsetof(NcConflict, vanishing) == 64);
 NC_CHECK(offsetof(NcConflict, question) == 80);
 NC_CHECK(offsetof(NcConflict, holds_source) == 90);
 NC_CHECK(sizeof(NcProblem) == 24);
 NC_CHECK(sizeof(NcAmount) == 32);
-NC_CHECK(sizeof(NcJob) == 208);
-NC_CHECK(offsetof(NcJob, speed) == 80);
-NC_CHECK(offsetof(NcJob, folder) == 96);
-NC_CHECK(offsetof(NcJob, failure_count) == 160);
-NC_CHECK(offsetof(NcJob, can_retry) == 204);
+NC_CHECK(sizeof(NcJob) == 216);
+NC_CHECK(offsetof(NcJob, speed) == 88);
+NC_CHECK(offsetof(NcJob, folder) == 104);
+NC_CHECK(offsetof(NcJob, failure_count) == 168);
+NC_CHECK(offsetof(NcJob, checking) == 213);
 NC_CHECK(sizeof(NcNote) == 32);
 NC_CHECK(sizeof(NcLabel) == 32);
 NC_CHECK(sizeof(NcStep) == 96);

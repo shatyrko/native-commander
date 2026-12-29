@@ -4,9 +4,9 @@ use std::ptr;
 use std::sync::Arc;
 
 use nc_core::ops::{
-    Amount, Answer, Conflict, Contents, Expected, Failure, FailureKind, JobKind, JobSnapshot,
-    JobState, Label, Note, NoteKind, PackFormat, PackLevel, PlanSnapshot, PlanState, Problem,
-    ProblemKind, Relation, Step, TransferKind, Volume,
+    Amount, Answer, Check, Conflict, Contents, Expected, Failure, FailureKind, JobKind,
+    JobSnapshot, JobState, Label, Note, NoteKind, PackFormat, PackLevel, PlanSnapshot, PlanState,
+    Problem, ProblemKind, Relation, Step, TransferKind, Volume,
 };
 
 /// Bytes that belong to a view.
@@ -65,6 +65,16 @@ pub struct NcVolume {
     pub free: u64,
 }
 
+/// How exactly to copy or to move.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct NcManner {
+    pub without: NcText,
+    pub check: u8,
+    pub make_destination: bool,
+}
+
 /// The numbers of a plan.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
@@ -74,6 +84,7 @@ pub struct NcPlan {
     pub files: u64,
     pub folders: u64,
     pub bytes: u64,
+    pub left_out: u64,
     pub files_to_do: u64,
     pub bytes_to_do: u64,
     pub bytes_needed: u64,
@@ -86,6 +97,7 @@ pub struct NcPlan {
     pub state: u8,
     pub fits: bool,
     pub has_trash: bool,
+    pub makes_destination: bool,
 }
 
 /// A taken name.
@@ -141,6 +153,7 @@ pub struct NcJob {
     pub items: u64,
     pub files: NcAmount,
     pub bytes: NcAmount,
+    pub checked: u64,
     pub speed: u64,
     pub remaining_seconds: u64,
     pub folder: NcText,
@@ -157,6 +170,7 @@ pub struct NcJob {
     pub counting: bool,
     pub has_remaining: bool,
     pub can_retry: bool,
+    pub checking: bool,
 }
 
 /// Small shortcomings of one kind.
@@ -213,21 +227,23 @@ const _: () = {
     assert!(size_of::<NcFailure>() == 40);
     assert!(offset_of!(NcFailure, kind) == 36);
     assert!(size_of::<NcVolume>() == 72);
-    assert!(size_of::<NcPlan>() == 136);
-    assert!(offset_of!(NcPlan, conflict_count) == 56);
-    assert!(offset_of!(NcPlan, failure) == 88);
-    assert!(offset_of!(NcPlan, has_trash) == 131);
+    assert!(size_of::<NcPlan>() == 144);
+    assert!(offset_of!(NcPlan, conflict_count) == 64);
+    assert!(offset_of!(NcPlan, failure) == 96);
+    assert!(offset_of!(NcPlan, makes_destination) == 140);
     assert!(size_of::<NcConflict>() == 96);
     assert!(offset_of!(NcConflict, vanishing) == 64);
     assert!(offset_of!(NcConflict, question) == 80);
     assert!(offset_of!(NcConflict, holds_source) == 90);
     assert!(size_of::<NcProblem>() == 24);
     assert!(size_of::<NcAmount>() == 32);
-    assert!(size_of::<NcJob>() == 208);
-    assert!(offset_of!(NcJob, speed) == 80);
-    assert!(offset_of!(NcJob, folder) == 96);
-    assert!(offset_of!(NcJob, failure_count) == 160);
-    assert!(offset_of!(NcJob, can_retry) == 204);
+    assert!(size_of::<NcJob>() == 216);
+    assert!(offset_of!(NcJob, speed) == 88);
+    assert!(offset_of!(NcJob, folder) == 104);
+    assert!(offset_of!(NcJob, failure_count) == 168);
+    assert!(offset_of!(NcJob, checking) == 213);
+    assert!(size_of::<NcManner>() == 24);
+    assert!(offset_of!(NcManner, make_destination) == 17);
     assert!(size_of::<NcNote>() == 32);
     assert!(size_of::<NcLabel>() == 32);
     assert!(size_of::<NcStep>() == 96);
@@ -264,7 +280,8 @@ const _: () = {
     assert!(FailureKind::System as u8 == 0 && FailureKind::NoTrash as u8 == 1);
     assert!(FailureKind::Changed as u8 == 2 && FailureKind::Taken as u8 == 3);
     assert!(FailureKind::NotPossible as u8 == 4 && FailureKind::Missing as u8 == 5);
-    assert!(FailureKind::Locked as u8 == 6);
+    assert!(FailureKind::Locked as u8 == 6 && FailureKind::Damaged as u8 == 7);
+    assert!(Check::Never as u8 == 0 && Check::Moves as u8 == 1 && Check::Always as u8 == 2);
     assert!(PackFormat::Zip as u8 == 0 && PackFormat::SevenZip as u8 == 1);
     assert!(PackFormat::TarGz as u8 == 2 && PackFormat::TarXz as u8 == 3);
     assert!(PackFormat::TarZst as u8 == 4 && PackFormat::Tar as u8 == 5);
@@ -371,6 +388,7 @@ impl From<&PlanSnapshot> for NcPlan {
             files: plan.files,
             folders: plan.folders,
             bytes: plan.bytes,
+            left_out: plan.left_out,
             files_to_do: plan.files_to_do,
             bytes_to_do: plan.bytes_to_do,
             bytes_needed: plan.bytes_needed,
@@ -383,6 +401,7 @@ impl From<&PlanSnapshot> for NcPlan {
             state,
             fits: plan.fits,
             has_trash: plan.has_trash,
+            makes_destination: plan.makes_destination,
         }
     }
 }
@@ -460,6 +479,8 @@ impl From<&JobSnapshot> for NcJob {
             counting: job.counting,
             has_remaining: job.remaining.is_some(),
             can_retry: job.can_retry,
+            checking: job.checking,
+            checked: job.checked,
         }
     }
 }

@@ -970,6 +970,7 @@ fn nothing_can_be_changed_in_an_archive() {
             sources: vec![source],
             destination,
             new_name: None,
+            manner: nc_core::ops::Manner::default(),
         })
     };
     let file = world.write("a/file", "x");

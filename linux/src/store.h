@@ -53,6 +53,10 @@ struct Settings {
     bool askBeforeCopy = true;
     bool askBeforeTrash = true;
     bool showDone = true;
+    int checkCopies = 1; ///< A number of Operations::Check.
+    /// What was left out of a copy the last time. Only a proposal: every copy begins with
+    /// everything.
+    QString leaveOut = QStringLiteral("node_modules; .git; *.tmp");
     /// Enter shows what is in an archive. Otherwise the archive opens in its program.
     bool archivesOpened = true;
     /// The last choices for a new archive: numbers of PackFormat and PackLevel.
