@@ -495,13 +495,22 @@ mod system {
         Mount {
             id: device,
             file_system: String::from_utf8_lossy(&text(&found.f_fstypename)).into_owned(),
-            root: PathBuf::from(OsStr::from_bytes(&text(&found.f_mntonname))),
+            root: shown_root(PathBuf::from(OsStr::from_bytes(&text(&found.f_mntonname)))),
             pool: device.to_string(),
             disks: vec![Disk {
                 name: id.clone(),
                 id,
             }],
         }
+    }
+
+    /// The files of people are on a volume of their own, but the system shows it and its own one as a
+    /// single disk: `/Users` is really `/System/Volumes/Data/Users`.
+    fn shown_root(root: PathBuf) -> PathBuf {
+        if root == Path::new("/System/Volumes/Data") {
+            return PathBuf::from("/");
+        }
+        root
     }
 
     /// `/dev/disk3s1s1` is a part of `disk3`.

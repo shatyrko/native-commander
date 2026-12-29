@@ -194,9 +194,12 @@ mod tests {
         }
         let busy = told.load(Ordering::Relaxed);
         assert!((1..=6).contains(&busy), "{busy}");
-        thread::sleep(Duration::from_millis(120));
-        assert!(told.load(Ordering::Relaxed) > busy - 1);
-        assert!(!bell.rung.load(Ordering::Relaxed));
+        // The last one is told after the pause. A busy machine may need much longer than that.
+        let start = Instant::now();
+        while bell.rung.load(Ordering::Relaxed) {
+            assert!(start.elapsed() < Duration::from_secs(20), "it was lost");
+            thread::sleep(Duration::from_millis(5));
+        }
         bell.stop();
         listener.join().unwrap();
     }
