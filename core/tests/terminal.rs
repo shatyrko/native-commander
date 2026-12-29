@@ -253,6 +253,34 @@ fn it_says_where_the_shell_is_and_what_runs() {
     );
 }
 
+/// There it is started by another program, which must not be taken for something that runs.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_shell_of_the_person_is_recognised() {
+    let folder = tempfile::tempdir().unwrap();
+    let work = folder.path().canonicalize().unwrap();
+    let terminal = Terminal::open(Start {
+        folder: work.clone(),
+        program: None,
+        size: SIZE,
+        history: 100,
+        palette: PALETTE,
+    })
+    .unwrap();
+    let start = Instant::now();
+    loop {
+        let status = terminal.status();
+        let is_there = |it: &nc_core::terminal::Foreground| {
+            it.is_shell && it.folder.as_ref() == Some(&work) && it.name != "login"
+        };
+        if status.foreground.as_ref().is_some_and(is_there) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{status:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn the_end_of_the_shell_is_told() {
     let mut shell = Shell::open();

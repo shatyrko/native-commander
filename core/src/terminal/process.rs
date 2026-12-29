@@ -14,8 +14,9 @@ pub struct Foreground {
     pub is_shell: bool,
 }
 
-/// `first` is the process that the terminal was started with.
-pub fn foreground(terminal: impl AsFd, first: u32) -> Option<Foreground> {
+/// `first` is the process that the terminal was started with: the shell itself, or a program that logs the
+/// person in and starts the shell.
+pub fn foreground(terminal: impl AsFd, first: u32, logs_in: bool) -> Option<Foreground> {
     let group = rustix::termios::tcgetpgrp(terminal).ok()?;
     // The group has the number of its first process.
     let process = group.as_raw_nonzero().get();
@@ -23,7 +24,7 @@ pub fn foreground(terminal: impl AsFd, first: u32) -> Option<Foreground> {
     Some(Foreground {
         name: system::name(process),
         folder: system::folder(process),
-        is_shell: process == first || system::parent(process) == Some(first),
+        is_shell: process == first || (logs_in && system::parent(process) == Some(first)),
     })
 }
 
@@ -41,13 +42,13 @@ mod system {
         fs::read_link(format!("/proc/{process}/cwd")).ok()
     }
 
-    /// The terminal starts the shell itself, so nobody is between them.
+    /// Nobody is between the terminal and the shell here.
     pub fn parent(_: i32) -> Option<i32> {
         None
     }
 }
 
-/// On macOS the terminal starts `login`, and that starts the shell.
+/// On macOS the terminal starts `login`, and that starts the shell of the person.
 #[cfg(target_os = "macos")]
 mod system {
     use std::ffi::{CStr, OsStr, c_int, c_void};

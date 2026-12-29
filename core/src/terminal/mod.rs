@@ -390,6 +390,8 @@ pub struct Terminal {
     /// The own end of the line, to ask who is at the other one.
     line: File,
     first: u32,
+    /// The first process is not the shell but its parent.
+    logs_in: bool,
     search: Option<Search>,
     screen: Screen,
 }
@@ -428,6 +430,7 @@ impl Terminal {
             heard,
             line,
             first,
+            logs_in: cfg!(target_os = "macos") && start.program.is_none(),
             search: None,
             screen: Screen::default(),
         })
@@ -531,7 +534,7 @@ impl Terminal {
         Status {
             title: said.title.clone(),
             foreground: match said.ended {
-                None => process::foreground(&self.line, self.first),
+                None => process::foreground(&self.line, self.first, self.logs_in),
                 Some(_) => None,
             },
             bells: said.bells,
