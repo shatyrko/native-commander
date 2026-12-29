@@ -60,7 +60,7 @@ final class WindowTests: WindowTestCase {
     }
 
     func testTheCursorAndTheSelectionSurviveSorting() {
-        list.changeMarks { $0.markPattern("*.txt", marked: true) }
+        controller.mark(pattern: "*.txt", marked: true)
         XCTAssertEqual(marked(), ["one.txt", "two.txt"])
         list.sort(by: .size, ascending: false)
         XCTAssertEqual(names(), ["Alpha", "beta", "two.txt", "three.jpg", "one.txt"])
@@ -264,6 +264,8 @@ final class WindowTests: WindowTestCase {
         XCTAssertNil(inside(of: "/a", "/ab"))
         XCTAssertEqual(typedPath("../x", from: "/a/b"), "/a/x")
         XCTAssertEqual(typedPath("~", from: "/"), NSHomeDirectory())
+        XCTAssertEqual(typedPath("/private/var//./x/..", from: "/"), "/private/var")
+        XCTAssertEqual(typedPath("/..", from: "/a"), "/")
         XCTAssertEqual(nameParts("a.tar.gz").base, "a.tar")
         XCTAssertEqual(nameParts(".profile").base, ".profile")
     }

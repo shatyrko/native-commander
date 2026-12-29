@@ -126,18 +126,40 @@ class WindowTestCase: XCTestCase {
             }
             let target = window.attachedSheet ?? window
             if target.performKeyEquivalent(with: event) { continue }
-            if NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) == true { continue }
+            if let item = item(for: key, in: NSApplication.shared.mainMenu), let action = item.action {
+                // The menu bar asks the active window, and a program that runs tests has none.
+                if let target = item.target {
+                    _ = target.perform(action, with: item)
+                } else if let asked = target.firstResponder?.supplementalTarget(forAction: action, sender: item)
+                    ?? target.firstResponder, (asked as AnyObject).responds(to: action)
+                {
+                    _ = (asked as AnyObject).perform(action, with: item)
+                } else {
+                    XCTFail("Nobody answers \(text)", file: file, line: line)
+                }
+                continue
+            }
             target.firstResponder?.keyDown(with: event)
         }
+    }
+
+    private func item(for key: Key, in menu: NSMenu?) -> NSMenuItem? {
+        for item in menu?.items ?? [] {
+            if let found = self.item(for: key, in: item.submenu) { return found }
+            if !item.keyEquivalent.isEmpty, item.keyEquivalent == key.menuEquivalent,
+                item.keyEquivalentModifierMask == key.modifiers
+            {
+                return item
+            }
+        }
+        return nil
     }
 
     func type(_ text: String) { text.forEach { press($0 == " " ? "space" : String($0)) } }
 
     private func event(_ key: Key) -> NSEvent? {
-        let codes: [String: UInt16] = [
-            "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "left": 123, "right": 124,
-            "down": 125, "up": 126,
-        ]
+        let place = Key.places.first { $0.value == key.name }?.key ?? Self.letters[key.name]
+        guard let place else { return nil }
         let characters: String =
             switch key.name {
             case "return": "\r"
@@ -153,6 +175,14 @@ class WindowTestCase: XCTestCase {
             windowNumber: window.windowNumber, context: nil,
             characters: isShifted ? characters.uppercased() : characters,
             charactersIgnoringModifiers: isShifted ? characters.uppercased() : characters,
-            isARepeat: false, keyCode: codes[key.name] ?? 0)
+            isARepeat: false, keyCode: place)
     }
+
+    /// Where the letters are on an American keyboard, which the computers for tests have.
+    private static let letters: [String: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+        "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+        "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
+        "p": 35, "l": 37, "j": 38, "k": 40, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+    ]
 }

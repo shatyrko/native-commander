@@ -188,7 +188,6 @@ struct CopySheet: View {
         }
         .padding(20)
         .frame(width: model.conflicts.isEmpty ? 520 : 660)
-        .onChange(of: model.operations.changes) { model.look() }
     }
 
     @ViewBuilder private var summary: some View {

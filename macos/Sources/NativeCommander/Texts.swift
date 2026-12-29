@@ -171,7 +171,12 @@ func typedPath(_ text: String, from folder: String) -> String {
     let text = (text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString)
         .expandingTildeInPath
     let full = text.hasPrefix("/") ? text : joined(folder, text)
-    return (full as NSString).standardizingPath
+    // The function of the system for this would also take "/private" away, which gives another path.
+    var parts: [Substring] = []
+    for part in full.split(separator: "/") where part != "." {
+        if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+    }
+    return "/" + parts.joined(separator: "/")
 }
 
 /// "photo" and "jpg" of "photo.jpg". A dot at the beginning does not start an extension.

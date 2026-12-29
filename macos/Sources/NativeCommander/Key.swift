@@ -25,6 +25,16 @@ struct Key: Hashable {
         ("escape", 0x1B, "⎋"), ("space", 0x20, "Space"),
     ]
 
+    /// Where these keys are. That is the same on every keyboard, and the signs that they give are not: for
+    /// some questions macOS answers with an old control sign, which is even the same for all F keys.
+    static let places: [UInt16: String] = [
+        36: "return", 48: "tab", 49: "space", 51: "delete", 53: "escape", 76: "enter", 114: "insert",
+        115: "home", 116: "pageup", 117: "forwarddelete", 119: "end", 121: "pagedown", 123: "left",
+        124: "right", 125: "down", 126: "up", 122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5",
+        97: "f6", 98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12", 105: "f13",
+        107: "f14", 113: "f15", 106: "f16", 64: "f17", 79: "f18", 80: "f19", 90: "f20",
+    ]
+
     private init(name: String, modifiers: NSEvent.ModifierFlags) {
         self.name = name
         flags = modifiers.intersection(Self.watched).rawValue
@@ -36,7 +46,9 @@ struct Key: Hashable {
         if text == "+" || text.hasSuffix("++") {
             parts = parts.dropLast(2) + ["+"]
         }
-        guard let name = parts.popLast(), !name.isEmpty else { return nil }
+        guard let name = parts.popLast(), name.count == 1 || Self.places.values.contains(name) else {
+            return nil
+        }
         var modifiers: NSEvent.ModifierFlags = []
         for part in parts {
             guard let known = Self.order.first(where: { $0.name == part }) else { return nil }
@@ -48,26 +60,17 @@ struct Key: Hashable {
     init?(_ event: NSEvent) {
         guard event.type == .keyDown else { return nil }
         let held = event.modifierFlags.intersection(Self.watched)
+        if let name = Self.places[event.keyCode] {
+            self.init(name: name, modifiers: held)
+            return
+        }
         // With Command, the keyboards of other alphabets give Latin letters, and that is what a shortcut
         // is written with.
         let text = event.characters(byApplyingModifiers: held.contains(.command) ? .command : [])
-        guard let sign = text?.unicodeScalars.first else { return nil }
-        let code = Int(sign.value)
-        let name: String
-        if let known = Self.special.first(where: { $0.code == code }) {
-            name = known.name
-        } else if code == 0x08 {
-            name = "delete"
-        } else if code == 0x19 {
-            name = "tab"
-        } else if (NSF1FunctionKey...NSF20FunctionKey).contains(code) {
-            name = "f\(code - NSF1FunctionKey + 1)"
-        } else if code > 0x20, !(0xF700...0xF8FF).contains(code) {
-            name = String(sign).lowercased()
-        } else {
-            return nil
-        }
-        self.init(name: name, modifiers: held)
+        guard let sign = text?.unicodeScalars.first, sign.value > 0x20, sign.value != 0x7F,
+            !(0xF700...0xF8FF).contains(sign.value)
+        else { return nil }
+        self.init(name: String(sign).lowercased(), modifiers: held)
     }
 
     /// As it is written in the settings.

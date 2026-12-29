@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 /// seen to answer only after a minute. So everything is fetched in the background. Until an icon is there,
 /// its rows show the icon of a plain file or folder, or none.
 ///
-/// The icon of a file is chosen by its name alone. Folders and programs are asked for one by one, because
-/// many have an icon of their own, and so are the tags of the Finder.
+/// The icon of a file is chosen by its name alone. Folders and programs with an icon of their own are asked
+/// for one by one, and so are the tags of the Finder.
 @MainActor
 final class FileIcons {
     struct Details: @unchecked Sendable {
@@ -196,13 +196,42 @@ final class FileIcons {
         }
     }
 
+    /// Asking the icon service costs far more than looking for a reason to ask it, and nearly all folders
+    /// look alike.
+    private nonisolated static func hasOwnIcon(_ folder: String, _ notes: [String]) -> Bool {
+        // The folders of the system and of the person, such as Applications and Downloads.
+        let parent = parentOf(folder)
+        if parent == "/" || parent == "/Users" || parent == "/System" || parent == NSHomeDirectory() {
+            return true
+        }
+        // A program, or another folder that looks like a file.
+        if !nameParts(nameOf(folder)).ending.isEmpty { return true }
+        // An icon that somebody has given to it, and since macOS 26 the color of its tag or a sign on it.
+        return notes.contains { note in
+            note == Tags.attribute || note == "com.apple.FinderInfo" || note.hasPrefix("com.apple.icon")
+        }
+    }
+
+    /// The names of the extended attributes.
+    private nonisolated static func notes(on path: String) -> [String] {
+        let length = listxattr(path, nil, 0, 0)
+        guard length > 0 else { return [] }
+        var names = [CChar](repeating: 0, count: length)
+        let read = listxattr(path, &names, length, 0)
+        guard read > 0 else { return [] }
+        return names.prefix(read).split(separator: 0).map { name in
+            String(decoding: name.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        }
+    }
+
     private nonisolated static func look(at path: String) -> Details {
         autoreleasepool {
             var details = Details()
             var about = stat()
             guard stat(path, &about) == 0 else { return details }
-            details.tags = Tags.colors(of: path)
-            if about.st_mode & S_IFMT == S_IFDIR {
+            let notes = notes(on: path)
+            if notes.contains(Tags.attribute) { details.tags = Tags.colors(of: path) }
+            if about.st_mode & S_IFMT == S_IFDIR, hasOwnIcon(path, notes) {
                 details.icon = pixels(of: NSWorkspace.shared.icon(forFile: path))
             }
             return details
@@ -231,7 +260,7 @@ enum Tags {
         }
     }
 
-    private static let attribute = "com.apple.metadata:_kMDItemUserTags"
+    static let attribute = "com.apple.metadata:_kMDItemUserTags"
 
     /// Each is a name, and after a line break the number of its color.
     private static func stored(_ path: String) -> [String] {

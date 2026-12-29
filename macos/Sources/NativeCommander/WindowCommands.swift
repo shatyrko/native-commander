@@ -128,7 +128,7 @@ extension MainWindowController {
                     .titled { [weak self] in
                         self?.operations.undoLabel.map { "Undo \(Texts.name(of: $0))" } ?? "Undo"
                     }
-                    .through(Selector(("undo:"))),
+                    .through(#selector(FileTableView.undo(_:))),
                 command("edit.redo", "Redo", "arrow.uturn.forward", "shift+cmd+z") {
                     $0.operations.redo()
                 }
@@ -136,7 +136,7 @@ extension MainWindowController {
                 .titled { [weak self] in
                     self?.operations.redoLabel.map { "Redo \(Texts.name(of: $0))" } ?? "Redo"
                 }
-                .through(Selector(("redo:"))),
+                .through(#selector(FileTableView.redo(_:))),
                 nil,
                 command("edit.cut", "Cut", "scissors", "cmd+x") { $0.putOnClipboard(cut: true) }
                     .possible(hasChosen).through(#selector(NSText.cut(_:))),
@@ -168,7 +168,11 @@ extension MainWindowController {
         func sameExtension(_ marked: Bool) -> (MainWindowController) -> Void {
             { window in
                 guard let id = window.table.cursorID else { return }
-                window.table.changeMarks { $0.markSameExtension(as: id, marked: marked) }
+                if marked {
+                    window.table.addMarks { $0.markSameExtension(as: id, marked: true) }
+                } else {
+                    window.table.changeMarks { $0.markSameExtension(as: id, marked: false) }
+                }
             }
         }
         commands.add(

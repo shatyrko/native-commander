@@ -228,7 +228,15 @@ extension MainWindowController {
             "*.jpg; *.png fits both. *.jpg | draft* leaves the drafts out. Folders are not selected.",
             text: "*", button: marked ? "Select" : "Deselect"
         ) { [weak self] pattern in
-            self?.table.changeMarks { $0.markPattern(pattern, marked: marked) }
+            self?.mark(pattern: pattern, marked: marked)
+        }
+    }
+
+    func mark(pattern: String, marked: Bool) {
+        if marked {
+            table.addMarks { $0.markPattern(pattern, marked: true) }
+        } else {
+            table.changeMarks { $0.markPattern(pattern, marked: false) }
         }
     }
 
@@ -357,6 +365,7 @@ extension MainWindowController {
     func operationsChanged() {
         updateExpected()
         updateBar()
+        sheet?.look()
         lookAtQuiet()
     }
 

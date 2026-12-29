@@ -355,6 +355,14 @@ final class FileTable: NSObject {
         onChange()
     }
 
+    /// Adds to what is selected. A single row is only where the cursor is, and nobody has chosen that file.
+    func addMarks(_ add: (Listing) -> Void) {
+        changeMarks { listing in
+            if listing.marks.count <= 1 { listing.markAll(.none) }
+            add(listing)
+        }
+    }
+
     private func select(rows: IndexSet) {
         isSelecting = true
         let rows = rows.filteredIndexSet { $0 < (listing?.count ?? 0) }
