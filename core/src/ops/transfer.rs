@@ -1570,7 +1570,7 @@ impl<'w> Transfer<'w> {
             let mut contents = Contents::new(info, by_system);
             let mut holes = info.item.size;
             loop {
-                self.worker.check()?;
+                self.worker.check_part()?;
                 let largest = usize::try_from(self.most_in_flight / 4).unwrap_or(usize::MAX);
                 let step = contents
                     .step(

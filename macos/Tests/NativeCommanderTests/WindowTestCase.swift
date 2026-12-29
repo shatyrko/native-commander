@@ -96,8 +96,10 @@ class WindowTestCase: XCTestCase {
 
     func quiet(file: StaticString = #filePath, line: UInt = #line) async throws {
         try await until("all jobs are over", file: file, line: line) {
+            // A look can start a copy that has been waiting, and only the next one shows its job.
+            let wasQuiet = controller.quiet.isEmpty
             controller.operations.look()
-            return controller.quiet.isEmpty && !controller.operations.jobs.contains(where: \.isActive)
+            return wasQuiet && !controller.operations.jobs.contains(where: \.isActive)
         }
     }
 

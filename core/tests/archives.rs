@@ -1066,13 +1066,13 @@ fn we_can_read_archives_of_other_programs() {
         ("7z a -psecret -mhe=on hidden.7z f", "hidden.7z"),
     ] {
         if run(&inside, line) {
-            println!("{line}: {:?}", archive::needs_password(&inside.join(name)));
-            println!(
-                "{line}: {:?}",
-                archive::unlock(&inside.join(name), "secret")
+            // The library cannot read these. That has to be said, and not "the password is wrong".
+            let answer = archive::unlock(&inside.join(name), "secret");
+            assert!(
+                matches!(answer, Err(Trouble::NotSupported(_))),
+                "{answer:?}"
             );
             let job = unpack(&world, &inside.join(name));
-            println!("{:#?}", job.failures);
             assert_eq!(job.state, JobState::DoneWithFailures);
             assert!(
                 names_in(&world.path("b/f"))

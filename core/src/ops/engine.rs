@@ -44,6 +44,9 @@ pub struct Config {
     pub volumes: Arc<dyn Volumes>,
     /// The trash of the system, if it has one of its own. Then `trash_home` is not used.
     pub system_trash: Option<Arc<dyn SystemTrash>>,
+    /// How long a copy rests after each part of a file, which has at most 8 MiB. Only for tests: they
+    /// have to look at jobs that are at work, also where the disk is very fast.
+    pub rest: Duration,
 }
 
 impl Config {
@@ -59,6 +62,7 @@ impl Config {
             notify: Box::new(notify),
             volumes: Arc::new(SystemVolumes),
             system_trash: super::trash::of_the_system(),
+            rest: Duration::ZERO,
         }
     }
 }
@@ -73,6 +77,7 @@ pub struct Shared {
     pub library: Option<Library>,
     pub history: Mutex<History>,
     pub bell: Arc<Bell>,
+    pub rest: Duration,
 }
 
 /// Copies, moves, trashes, deletes, renames and creates, and turns all of that back.
@@ -99,6 +104,7 @@ impl Engine {
             notify,
             volumes,
             system_trash,
+            rest,
         } = config;
         let library = Library::open(&state_dir).ok();
         let past = library
@@ -121,6 +127,7 @@ impl Engine {
             library,
             history: Mutex::new(History::of(&past)),
             bell,
+            rest,
         });
         let engine = Self {
             shared,

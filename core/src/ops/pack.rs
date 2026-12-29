@@ -55,7 +55,7 @@ fn settings(format: PackFormat, level: PackLevel) -> (Written, Option<u32>, usiz
         PackFormat::Zip => (Written::Zip, Some(pick(1, 6, 9)), 1),
         PackFormat::SevenZip => (Written::SevenZip, Some(pick(1, 5, 9)), 1),
         PackFormat::TarGz => (Written::TarGz, Some(pick(1, 6, 9)), 1),
-        PackFormat::TarXz => (Written::TarXz, Some(pick(1, 6, 8)), pick(16, 8, 4) as usize),
+        PackFormat::TarXz => (Written::TarXz, Some(pick(1, 6, 8)), pick(8, 4, 2) as usize),
         PackFormat::TarZst => (
             Written::TarZst,
             Some(pick(1, 5, 19)),
@@ -343,7 +343,7 @@ fn write_file(
         at += piece.len() as u64;
         job.bytes.done.fetch_add(piece.len() as u64, Relaxed);
         job.moved_on();
-        worker.check()?;
+        worker.check_part()?;
         if at < size {
             piece = if trouble.is_some() {
                 Vec::new()

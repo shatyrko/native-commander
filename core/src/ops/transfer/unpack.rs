@@ -300,7 +300,7 @@ impl Transfer<'_> {
                 landed = end;
             }
             self.worker.job.moved_on();
-            self.worker.check().map_err(Written::halt)?;
+            self.worker.check_part().map_err(Written::halt)?;
         }
         let (_, id) = tree.packed_node(node).ok_or_else(|| failed(Errno::NOENT))?;
         let packed = index.node(id);

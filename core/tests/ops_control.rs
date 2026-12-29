@@ -21,18 +21,30 @@ use ops_common::*;
 /// What a person still calls "at once", with a reserve for a busy machine.
 const AT_ONCE: Duration = Duration::from_millis(200);
 
-/// One after the other, because these tests need much memory and measure time. `/dev/shm` needs 1 GiB;
-/// in a container it has only 64 MiB without `--shm-size`.
+/// How large the large files are. `/dev/shm` needs 1 GiB for these tests; in a container it has only 64 MiB
+/// without `--shm-size`.
+const LARGE: u64 = 200 << 20;
+
+/// One after the other, because these tests need much memory and measure time.
 fn alone() -> MutexGuard<'static, ()> {
     static ALONE: Mutex<()> = Mutex::new(());
     ALONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn large(path: &Path, mebibytes: usize) -> PathBuf {
+fn large(path: &Path) -> PathBuf {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let block: Vec<u8> = (0..=255).cycle().take(1 << 20).collect();
-    fs::write(path, block.repeat(mebibytes)).unwrap();
+    fs::write(path, block.repeat((LARGE >> 20) as usize)).unwrap();
     path.to_owned()
+}
+
+/// Two disks on which a large file takes the better part of a second, however fast the machine is.
+#[cfg(target_os = "linux")]
+fn slow_disks() -> World {
+    let mut world = World::with_two_disks();
+    world.rest = Duration::from_millis(8);
+    world.restart();
+    world
 }
 
 /// Whether it is really copying. A job that has just been started only looks what there is to do.
@@ -44,8 +56,8 @@ fn is_busy(job: &JobSnapshot) -> bool {
 #[test]
 fn cancel_ends_a_large_file_at_once_and_removes_it() {
     let _alone = alone();
-    let world = World::with_two_disks();
-    let source = large(&world.path("a/large"), 512);
+    let world = slow_disks();
+    let source = large(&world.path("a/large"));
     let plan = world.plan(TransferKind::Copy, slice::from_ref(&source), &world.far(""));
     let job = world.engine().start(plan).unwrap();
     let before = world.wait_until(job, |job| job.bytes.done > 0);
@@ -57,15 +69,15 @@ fn cancel_ends_a_large_file_at_once_and_removes_it() {
     assert_eq!(after.state, JobState::Cancelled);
     assert!(took < AT_ONCE, "{took:?}");
     assert_eq!(names_in(&world.far("")), [""; 0]);
-    assert_eq!(fs::metadata(source).unwrap().len(), 512 << 20);
+    assert_eq!(fs::metadata(source).unwrap().len(), LARGE);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn pause_stops_a_large_file_at_once_and_it_goes_on_where_it_was() {
     let _alone = alone();
-    let world = World::with_two_disks();
-    let source = large(&world.path("a/large"), 512);
+    let world = slow_disks();
+    let source = large(&world.path("a/large"));
     let plan = world.plan(TransferKind::Copy, slice::from_ref(&source), &world.far(""));
     let job = world.engine().start(plan).unwrap();
     world.wait_until(job, |job| job.bytes.done > 0);
@@ -76,14 +88,14 @@ fn pause_stops_a_large_file_at_once_and_it_goes_on_where_it_was() {
     thread::sleep(Duration::from_millis(150));
     let later = world.engine().job(job).unwrap();
     assert_eq!(later.state, JobState::Paused);
-    assert!(later.bytes.done < 512 << 20);
+    assert!(later.bytes.done < LARGE);
     assert!(later.bytes.done >= paused.bytes.done);
     // The window can show the file that is on its way.
     let expected = world.engine().expected_in(&world.far(""));
     assert_eq!(expected.len(), 1);
     assert_eq!(expected[0].name, OsString::from("large"));
     assert_eq!((expected[0].job, expected[0].is_folder), (job, false));
-    assert_eq!(expected[0].bytes_total, 512 << 20);
+    assert_eq!(expected[0].bytes_total, LARGE);
     assert!(
         !exists(world.far("large")),
         "it has its name only when it is complete"
@@ -91,7 +103,7 @@ fn pause_stops_a_large_file_at_once_and_it_goes_on_where_it_was() {
 
     world.engine().resume(job);
     let done = world.done(job);
-    assert_eq!(done.bytes.done, 512 << 20);
+    assert_eq!(done.bytes.done, LARGE);
     assert!(fs::read(source).unwrap() == fs::read(world.far("large")).unwrap());
     assert!(world.engine().expected_in(&world.far("")).is_empty());
     world.assert_tidy();
@@ -149,12 +161,12 @@ fn watch(world: &World) -> (Vec<Pair>, Vec<(JobId, String)>) {
 #[test]
 fn one_disk_works_for_one_job_and_different_disks_at_the_same_time() {
     let _alone = alone();
-    let mut world = World::with_two_disks();
+    let mut world = slow_disks();
     world.restart_with(disk_by_folder);
     let start = |from: &str, to: &str| {
         let source = world.path(format!("a/{from}/large"));
         if !source.exists() {
-            large(&source, 200);
+            large(&source);
         }
         let to = world.far(to);
         fs::create_dir_all(&to).unwrap();
@@ -185,9 +197,9 @@ fn one_disk_works_for_one_job_and_different_disks_at_the_same_time() {
 #[test]
 fn a_waiting_job_can_start_now_or_be_cancelled_and_a_paused_one_makes_room() {
     let _alone = alone();
-    let mut world = World::with_two_disks();
+    let mut world = slow_disks();
     world.restart_with(disk_by_folder);
-    let source = large(&world.path("a/1/large"), 300);
+    let source = large(&world.path("a/1/large"));
     let start = |to: &str| {
         fs::create_dir_all(world.far(to)).unwrap();
         let plan = world.plan(TransferKind::Copy, slice::from_ref(&source), &world.far(to));
@@ -204,7 +216,7 @@ fn a_waiting_job_can_start_now_or_be_cancelled_and_a_paused_one_makes_room() {
     assert_eq!(expected.len(), 1);
     assert_eq!(
         (expected[0].bytes_total, expected[0].bytes_done),
-        (300 << 20, 0)
+        (LARGE, 0)
     );
 
     let asked = Instant::now();
@@ -232,8 +244,8 @@ fn a_waiting_job_can_start_now_or_be_cancelled_and_a_paused_one_makes_room() {
 #[test]
 fn small_jobs_do_not_wait_for_a_large_one() {
     let _alone = alone();
-    let world = World::with_two_disks();
-    let source = large(&world.path("a/large"), 512);
+    let world = slow_disks();
+    let source = large(&world.path("a/large"));
     let small = world.write("a/small", "small");
     let plan = world.plan(TransferKind::Copy, &[source], &world.far(""));
     world.ready(plan);
@@ -306,8 +318,8 @@ fn the_window_hears_about_the_end_but_not_too_often() {
 #[test]
 fn the_end_of_the_program_does_not_wait_for_a_large_file() {
     let _alone = alone();
-    let mut world = World::with_two_disks();
-    let source = large(&world.path("a/f/large"), 512);
+    let mut world = slow_disks();
+    let source = large(&world.path("a/f/large"));
     world.write("a/f/small", "small");
     let plan = world.plan(TransferKind::Copy, &[world.path("a/f")], &world.far(""));
     let job = world.engine().start(plan).unwrap();
