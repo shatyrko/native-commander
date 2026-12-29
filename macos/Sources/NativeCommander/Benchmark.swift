@@ -7,6 +7,8 @@ import QuartzCore
 final class Benchmark: NSObject {
     private static let rounds = 5
     private static let patience = Duration.seconds(60)
+    /// For a main thread that is blocked and cannot even give up.
+    private static let lastResort = DispatchTimeInterval.seconds(90)
 
     private let controller: MainWindowController
     private let arguments: Arguments
@@ -41,6 +43,12 @@ final class Benchmark: NSObject {
             try? await Task.sleep(for: Self.patience)
             printReport()
             fail("the screen asked for no frames; is it on, and is the window visible?")
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.lastResort) {
+            let message = "NativeCommander: the window is blocked, probably by a service of macOS\n"
+            FileHandle.standardError.write(Data(message.utf8))
+            // Without the usual cleaning up, which could wait for the blocked thread.
+            _exit(1)
         }
     }
 
