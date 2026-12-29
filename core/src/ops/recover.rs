@@ -35,15 +35,25 @@ struct Look<'a> {
     before: HashMap<PathBuf, Option<u64>>,
     /// The same for permissions.
     modes: HashMap<PathBuf, u32>,
+    /// Names whose owner went to the trash to make room.
+    made_room: HashSet<PathBuf>,
+    /// The beginning of the unfinished names of this job.
+    token: String,
 }
 
 impl<'a> Look<'a> {
-    fn new(worker: &'a Worker) -> Self {
+    fn new(worker: &'a Worker, record: &Record) -> Self {
+        let made_room = record.facts.iter().flatten().filter_map(|fact| match fact {
+            Fact::Trashed { from, .. } => Some(from.clone()),
+            _ => None,
+        });
         Self {
             worker,
             last: None,
             before: HashMap::new(),
             modes: HashMap::new(),
+            made_room: made_room.collect(),
+            token: record.header.token.clone(),
         }
     }
 
@@ -105,6 +115,28 @@ impl<'a> Look<'a> {
                 .is_some_and(|(here, _)| here.id() != there.id())
     }
 
+    /// The same for a copy, which waits under an unfinished name before it gets its own.
+    fn is_unfinished(&mut self, path: &Path, item: &Item) -> bool {
+        if self.before.contains_key(path) || !self.made_room.contains(path) {
+            return false;
+        }
+        let Some((there, false)) = self.on_disk(path) else {
+            return false;
+        };
+        let open = split(path).and_then(|(folder, _)| self.worker.open_folder(folder).ok());
+        let Some((folder, names)) = open.and_then(|open| {
+            let names = names_in(&open).ok()?;
+            Some((open, names))
+        }) else {
+            return false;
+        };
+        let mut unfinished = names
+            .iter()
+            .filter(|name| is_unfinished_of(name, &self.token))
+            .filter_map(|name| sys::info_at(&folder, name).ok());
+        unfinished.any(|here| here.id() != there.id() && is_same(&here.item, item, false))
+    }
+
     /// The same if only the number is known.
     fn has(&mut self, path: &Path, inode: u64) -> bool {
         match self.before.get(path) {
@@ -139,7 +171,10 @@ impl<'a> Look<'a> {
 
     fn has_happened(&mut self, fact: &Fact) -> bool {
         match fact {
-            Fact::Placed { path, item } | Fact::MadeFile { path, item } => self.is_file(path, item),
+            Fact::Placed { path, item } => {
+                self.is_file(path, item) && !self.is_unfinished(path, item)
+            }
+            Fact::MadeFile { path, item } => self.is_file(path, item),
             Fact::Moved { from, to, item } => {
                 self.is_file(to, item) && !self.is_left_behind(from, to, item)
             }
@@ -232,7 +267,7 @@ pub fn settle(worker: &mut Worker, record: &mut Record) {
         // The first of these facts is the folder itself. If it is not true, the folder never got its
         // name, and everything in it is removed below. Where files do not keep their numbers, that fact
         // looks true if any folder is there, but the unfinished one is still there as well.
-        let mut look = Look::new(worker);
+        let mut look = Look::new(worker, record);
         let is_waiting = matches!(look.on_disk(&unfinished), Some((_, false)));
         if is_waiting || matches!(record.facts.get(first), Some(None)) {
             for fact in &mut record.facts[first..] {
@@ -261,7 +296,7 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
         JobKind::Copy | JobKind::Move | JobKind::Unpack
     );
     let mut wrong = Vec::new();
-    let mut look = Look::new(worker);
+    let mut look = Look::new(worker, record);
     let mut is_newest = true;
     let mut moved_further = Vec::new();
     for index in (record.durable..record.facts.len()).rev() {

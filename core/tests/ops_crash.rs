@@ -812,6 +812,11 @@ fn what_came_back_is_not_taken_for_what_did_not_come() {
     die_twice_with("move", 1, 8, true);
 }
 
+#[test]
+fn what_came_back_is_not_taken_for_a_copy() {
+    die_twice_with("copy", 1, 8, true);
+}
+
 macro_rules! die_everywhere {
     ($($test:ident: $name:literal,)*) => {
         $(#[test]
