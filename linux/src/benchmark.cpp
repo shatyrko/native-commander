@@ -62,7 +62,7 @@ void Benchmark::onPainted() {
         measureSorting();
         measureFiltering();
         m_window.windowHandle()->installEventFilter(this);
-        startScroll(QStringLiteral("slow, like a wheel"), 2'000);
+        nextScroll();
     });
 }
 
@@ -156,14 +156,36 @@ void Benchmark::scrollStep() {
 
 void Benchmark::finishScroll() {
     m_phase = Phase::Commands;
-    if (m_scrolls.size() == 1) {
-        const double range = m_window.list()->verticalScrollBar()->maximum();
-        startScroll(QStringLiteral("fast, the whole list"), range / m_options.scrollSeconds);
-        return;
+    nextScroll();
+}
+
+/// Every view slowly and fast. In the grid the pictures are made and drawn on the way.
+void Benchmark::nextScroll() {
+    const auto view = [this](FileList::View wanted) {
+        m_window.active()->setView(wanted);
+        QCoreApplication::processEvents();
+    };
+    const auto whole = [this] {
+        return m_window.list()->verticalScrollBar()->maximum() / m_options.scrollSeconds;
+    };
+    switch (m_scrolls.size()) {
+    case 0:
+        return startScroll(QStringLiteral("slow, like a wheel"), 2'000);
+    case 1:
+        return startScroll(QStringLiteral("fast, the whole list"), whole());
+    case 2:
+        view(FileList::View::Grid);
+        return startScroll(QStringLiteral("the grid, slow"), 2'000);
+    case 3:
+        return startScroll(QStringLiteral("the grid, fast"), whole());
+    case 4:
+        view(FileList::View::Columns);
+        return startScroll(QStringLiteral("columns, slow"), 2'000);
+    default:
+        m_phase = Phase::Done;
+        print();
+        QCoreApplication::exit(0);
     }
-    m_phase = Phase::Done;
-    print();
-    QCoreApplication::exit(0);
 }
 
 double Benchmark::refreshRate() const {

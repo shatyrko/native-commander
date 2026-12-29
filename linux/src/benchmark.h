@@ -48,6 +48,7 @@ private:
     void onFrame();
     void scrollStep();
     void finishScroll();
+    void nextScroll();
     double refreshRate() const;
     void print() const;
     QString table() const;
