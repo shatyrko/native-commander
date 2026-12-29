@@ -19,7 +19,8 @@ use ops_common::*;
 /// What a person still calls "at once", with a reserve for a busy machine.
 const AT_ONCE: Duration = Duration::from_millis(200);
 
-/// One after the other, because these tests need much memory and measure time.
+/// One after the other, because these tests need much memory and measure time. `/dev/shm` needs 1 GiB;
+/// in a container it has only 64 MiB without `--shm-size`.
 fn alone() -> MutexGuard<'static, ()> {
     static ALONE: Mutex<()> = Mutex::new(());
     ALONE.lock().unwrap_or_else(PoisonError::into_inner)

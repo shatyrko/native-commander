@@ -47,7 +47,10 @@ jobs:
   linux:
     name: Linux window (Debian 13, Qt 6.8)
     runs-on: ubuntu-24.04
-    container: debian:trixie
+    container:
+      image: debian:trixie
+      # The tests of the file operations use /dev/shm as a second disk. A container gives it only 64 MiB.
+      options: --shm-size=4g
     timeout-minutes: 20
     env:
       LANG: C.UTF-8
@@ -72,7 +75,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: >-
             valgrind -q --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite
-        run: cargo test --locked --package nc-ffi --test interface
+        run: cargo test --locked --package nc-ffi --test interface --test ops
       - name: Tests with the address sanitizer
         run: |
           cmake -S linux -B build-sanitize -G Ninja -DNC_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
