@@ -21,11 +21,13 @@ QByteArray absolute(const QString &folder) {
 
 int main(int argc, char *argv[]) {
     const Stopwatch sinceStart;
-    QApplication app(argc, argv);
+    // Before the application itself: a platform theme may talk to the desktop as soon as there is
+    // one, and the desktop then remembers this program without its name.
     QApplication::setApplicationName(QStringLiteral("native-commander"));
     QApplication::setApplicationDisplayName(QStringLiteral("Native Commander"));
     QApplication::setApplicationVersion(QStringLiteral(NC_VERSION));
     QApplication::setDesktopFileName(QStringLiteral("native-commander"));
+    QApplication app(argc, argv);
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("A file manager with two panes."));
