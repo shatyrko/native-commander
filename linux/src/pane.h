@@ -80,6 +80,8 @@ public:
     bool isActive() const { return m_active; }
     /// Whether files go here from the active pane. It is shown when that is not obvious.
     void setDestination(bool destination);
+    /// The keys go to something that is no pane, for example the terminal.
+    void setKeysElsewhere(bool elsewhere);
     bool isDestination() const { return m_destination; }
     /// Colours the ground lightly; an invalid colour takes that away.
     void setTint(const QColor &tint);
@@ -192,6 +194,7 @@ private:
 
     bool m_active = false;
     bool m_destination = false;
+    bool m_keysElsewhere = false;
     QColor m_tint;
     bool m_stripAlways = false;
     bool m_archivesOpened = true;

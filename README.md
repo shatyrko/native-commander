@@ -6,7 +6,9 @@ The first version is nearly done on both systems and has not been released yet.
 
 ## What it does
 
-- **Two panes or one**, tabs, a path that can be typed, and Places with the disks.
+- **One to four panes**, side by side or below each other, with tabs, a path that can be typed, and Places with
+  the disks. An arrangement that works can be saved as a workspace.
+- **Every pane as a list, a grid or columns**, with a preview and an inspector beside them.
 - **Folders open in their place** in the list, below their own row.
 - **Everything has a key**: `F5` copies, `F6` moves, `F7` makes a folder, `Tab` goes to the other pane.
   `Ctrl+Shift+P` finds every command, `F1` lists all keys and changes them.
@@ -16,11 +18,16 @@ The first version is nearly done on both systems and has not been released yet.
   and try again only what did not work.
 - **Archives open like folders**: ZIP, 7z, RAR, TAR and many others. `F5` copies out of them, `Alt+F9`
   extracts, `Alt+F5` makes a new one, also with a password. On Linux; the Mac follows.
+- **Search** by name and by what is in the files, also with patterns. The hits are a list like any other.
+- **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
 - **Undo** for copying, moving, renaming and the trash.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
 - **Go to a folder by two or three letters** with `Ctrl+P`, or `Cmd+P` on macOS.
 - Nine themes on Linux, light and dark. The Mac version looks like macOS.
+
+Panes three and four, workspaces, the grid, columns, the preview in a pane, the inspector, the search and the
+terminal are on Linux so far. The Mac follows.
 
 Settings, tabs and the journal of the operations are in `~/.native-commander`.
 
@@ -33,15 +40,17 @@ Settings, tabs and the journal of the operations are in `~/.native-commander`.
                \                        /
              C interface: ffi/include/native_commander.h
                           |
-             core/   the core (Rust): folders, sorting, marks, copying, the trash, undo
+             core/   the core (Rust): folders, sorting, marks, copying, the trash, undo,
+                    archives, terminals
                           |
              bench/  nc-bench: test folder and measurements
 ```
 
 The windows hold no list of files. They ask the core for each row they draw.
 [docs/architecture.md](docs/architecture.md) explains the rules of the interface,
-[docs/operations.md](docs/operations.md) how files are copied, moved and thrown away, and
-[docs/archives.md](docs/archives.md) what may come out of an archive.
+[docs/operations.md](docs/operations.md) how files are copied, moved and thrown away,
+[docs/archives.md](docs/archives.md) what may come out of an archive, and
+[docs/terminal.md](docs/terminal.md) what a terminal may do.
 
 ## macOS
 

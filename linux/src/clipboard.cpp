@@ -29,6 +29,28 @@ QByteArray pathOf(const QByteArray &address) {
 
 } // namespace
 
+QList<QByteArray> pathsIn(const QMimeData *data) {
+    QList<QByteArray> paths;
+    if (data->hasFormat(ownFormat)) {
+        for (const QByteArray &path : data->data(ownFormat).split('\0'))
+            if (path.startsWith('/'))
+                paths.append(path);
+        return paths;
+    }
+    const bool gnome = data->hasFormat(gnomeFormat);
+    QByteArrayList addresses = data->data(gnome ? gnomeFormat : "text/uri-list"_L1).split('\n');
+    if (gnome)
+        addresses.removeFirst();
+    for (const QByteArray &address : std::as_const(addresses)) {
+        QByteArray path = pathOf(address.trimmed());
+        while (path.size() > 1 && path.endsWith('/'))
+            path.chop(1);
+        if (path.size() > 1)
+            paths.append(path);
+    }
+    return paths;
+}
+
 void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) {
     if (paths.isEmpty())
         return;
@@ -60,27 +82,10 @@ FilesOnClipboard filesOnClipboard() {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
     if (!data)
         return files;
-    QByteArrayList gnome;
-    if (data->hasFormat(gnomeFormat)) {
-        gnome = data->data(gnomeFormat).split('\n');
-        files.cut = gnome.takeFirst().trimmed() == "cut";
-    } else if (data->hasFormat(kdeFormat)) {
+    if (data->hasFormat(gnomeFormat))
+        files.cut = data->data(gnomeFormat).split('\n').constFirst().trimmed() == "cut";
+    else if (data->hasFormat(kdeFormat))
         files.cut = data->data(kdeFormat).startsWith('1');
-    }
-    if (data->hasFormat(ownFormat)) {
-        for (const QByteArray &path : data->data(ownFormat).split('\0'))
-            if (path.startsWith('/'))
-                files.paths.append(path);
-        return files;
-    }
-    const QByteArrayList addresses =
-        gnome.isEmpty() ? data->data("text/uri-list"_L1).split('\n') : gnome;
-    for (const QByteArray &address : addresses) {
-        QByteArray path = pathOf(address.trimmed());
-        while (path.size() > 1 && path.endsWith('/'))
-            path.chop(1);
-        if (path.size() > 1)
-            files.paths.append(path);
-    }
+    files.paths = pathsIn(data);
     return files;
 }

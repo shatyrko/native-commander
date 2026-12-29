@@ -15,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QWidget>
 
 class FileInfo;
@@ -23,6 +24,7 @@ class JobBar;
 class JobPanel;
 class Notice;
 class SideCard;
+class TerminalPanel;
 
 /// The window: places at the left, the toolbar, and two panes. It knows all commands.
 class MainWindow : public QWidget {
@@ -66,6 +68,8 @@ public:
     bool isPreviewShown() const { return m_previewShown; }
     FilePanel *preview() const { return m_preview; }
     FileInfo *inspector() const { return m_inspector; }
+    TerminalPanel *terminal() const { return m_terminal; }
+    bool isTerminalShown() const { return m_terminalShown; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -76,11 +80,12 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     /// What is below the pointer between the cards and at the border of the window.
-    enum class Grip { None, Panes, PlacesWidth, InspectorWidth, Border };
+    enum class Grip { None, Panes, PlacesWidth, InspectorWidth, TerminalHeight, Border };
 
     void addCommands();
     void addFileCommands();
@@ -109,6 +114,15 @@ private:
     void openPath(const QByteArray &path);
     void editFile(const QByteArray &path);
     void showQuickView();
+
+    void addTerminalCommands();
+    void setUpTerminal();
+    QByteArray folderForTerminal() const;
+    void setTerminalShown(bool shown, bool begin = true);
+    void setTerminalLarge(bool large);
+    void moveTerminal(const QVariant &away);
+    void goInTerminal();
+    bool askAboutTerminals();
 
     void addArchiveCommands();
     QList<QByteArray> chosenArchives() const;
@@ -170,6 +184,13 @@ private:
     SideCard *m_previewCard = nullptr;
     FilePanel *m_preview = nullptr;
     bool m_previewShown = false;
+    SideCard *m_terminalCard = nullptr;
+    TerminalPanel *m_terminal = nullptr;
+    bool m_terminalShown = false;
+    bool m_terminalLarge = false;
+    int m_terminalHeight = 260;
+    QRect m_terminalPlace;
+    QVariantAnimation m_terminalMotion;
     QTimer m_follow;
     QElapsedTimer m_cursorMoved;
     JobBar *m_jobBar;

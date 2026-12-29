@@ -67,6 +67,7 @@ enum class Icon {
     Sliders,
     Star,
     Swap,
+    Terminal,
     Text,
     Trash,
     TwoPanes,

@@ -2,11 +2,13 @@
 
 #include "format.h"
 #include "keys_list.h"
+#include "menu.h"
 #include "theme.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QFontDatabase>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -183,8 +185,9 @@ Label *caption(const QString &text) {
 SettingsWindow::SettingsWindow(QWidget *window, Store &store, Commands &commands, Page page)
     : Dialog(window, tr("Settings"), 860), m_store(store), m_commands(commands),
       m_tabs(new PageTabs(
-          {tr("Appearance"), tr("Files"), tr("Confirmations"), tr("Shortcuts"), tr("About")},
-          {Icon::Eye, Icon::Folder, Icon::Alert, Icon::Command, Icon::Info},
+          {tr("Appearance"), tr("Files"), tr("Confirmations"), tr("Terminal"), tr("Shortcuts"),
+           tr("About")},
+          {Icon::Eye, Icon::Folder, Icon::Alert, Icon::Terminal, Icon::Command, Icon::Info},
           [this](int index) { showPage(static_cast<Page>(index)); })),
       m_place(new QWidget) {
     auto *row = new QHBoxLayout;
@@ -219,6 +222,9 @@ void SettingsWindow::showPage(Page page) {
         break;
     case Page::Questions:
         m_page = questionsPage();
+        break;
+    case Page::Terminal:
+        m_page = terminalPage();
         break;
     case Page::Keys:
         m_page = keysPage();
@@ -377,6 +383,78 @@ QWidget *SettingsWindow::questionsPage() {
               tr("Ctrl+Z restores files from the trash."), &Settings::askBeforeTrash);
     addSwitch(all, tr("Show a message when something is done"),
               tr("At the bottom of the pane, with an Undo button."), &Settings::showDone);
+    all->addStretch(1);
+    return page;
+}
+
+QWidget *SettingsWindow::terminalPage() {
+    auto *page = new QWidget;
+    auto *all = new QVBoxLayout(page);
+    all->setContentsMargins(0, 0, 0, 0);
+    all->setSpacing(px(8));
+
+    all->addWidget(caption(tr("Shell")));
+    auto *shell = new TextField(m_store.settings.terminalShell);
+    const QString own = qEnvironmentVariable("SHELL", u"/bin/sh"_s);
+    shell->setPlaceholderText(tr("Your own: %1").arg(own));
+    connect(shell, &QLineEdit::textChanged, this, [this](const QString &text) {
+        m_store.settings.terminalShell = text.trimmed();
+        m_store.save();
+    });
+    all->addWidget(shell);
+    all->addWidget(new Label(tr("A path such as /usr/bin/fish. Works for the next terminal."), 12,
+                             Weight::Normal, Ink::Second));
+
+    all->addSpacing(px(12));
+    all->addWidget(caption(tr("Font")));
+    const auto nameOfFont = [this] {
+        const QString &font = m_store.settings.terminalFont;
+        return font.isEmpty() ? tr("System default") : font;
+    };
+    auto *font = new Button(nameOfFont());
+    font->setIcon(Icon::Text);
+    connect(font, &Button::clicked, this, [this, font, nameOfFont] {
+        auto *menu = new Menu(this, tr("Font"));
+        const auto add = [&](const QString &title, const QString &family) {
+            QAction *action = menu->addEntry(title, Icon::None, [this, font, family, nameOfFont] {
+                m_store.settings.terminalFont = family;
+                font->setText(nameOfFont());
+                save();
+            });
+            action->setCheckable(true);
+            action->setChecked(family == m_store.settings.terminalFont);
+        };
+        add(tr("System default"), {});
+        menu->addSeparator();
+        for (const QString &family : QFontDatabase::families())
+            if (QFontDatabase::isFixedPitch(family) && !QFontDatabase::isPrivateFamily(family))
+                add(family, family);
+        menu->openBelow(font);
+    });
+    auto *row = new QHBoxLayout;
+    row->addWidget(font);
+    row->addStretch(1);
+    all->addLayout(row);
+
+    const auto addNumbers = [&](const QString &title, const QList<int> &numbers,
+                                int Settings::*value) {
+        all->addSpacing(px(12));
+        all->addWidget(caption(title));
+        QStringList texts;
+        for (const int number : numbers)
+            texts << formatCount(number);
+        auto *choice =
+            new Choice(texts, static_cast<int>(numbers.indexOf(m_store.settings.*value)));
+        connect(choice, &Choice::chosen, this, [this, numbers, value](int index) {
+            m_store.settings.*value = numbers.at(index);
+            save();
+        });
+        all->addWidget(choice);
+    };
+    addNumbers(tr("Size of the letters"), {11, 12, 13, 14, 15, 16, 18, 20},
+               &Settings::terminalFontSize);
+    addNumbers(tr("Lines that can be scrolled back"), {1'000, 10'000, 100'000},
+               &Settings::terminalHistory);
     all->addStretch(1);
     return page;
 }

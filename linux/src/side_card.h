@@ -9,7 +9,13 @@ class SideCard : public QWidget {
 public:
     using QWidget::QWidget;
 
+    /// Something in it has the keys.
+    void setOn(bool on);
+
 protected:
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+
+private:
+    bool m_on = false;
 };

@@ -840,6 +840,11 @@ void Pane::setDestination(bool destination) {
     update();
 }
 
+void Pane::setKeysElsewhere(bool elsewhere) {
+    m_keysElsewhere = elsewhere;
+    update();
+}
+
 void Pane::looksChanged() {
     m_columns->updateLooks();
 }
@@ -951,7 +956,10 @@ void Pane::paintEvent(QPaintEvent *) {
     if (painted)
         painter.setPen(QPen(colors.tint(0.10), 1));
     else
-        painter.setPen(QPen(m_active ? colors.outline : withAlpha(colors.outline, 0.32), 1.5));
+        painter.setPen(QPen(withAlpha(colors.outline, !m_active         ? 0.32
+                                                      : m_keysElsewhere ? 0.6
+                                                                        : 1),
+                            1.5));
     painter.drawRoundedRect(card, px(radius), px(radius));
 
     const int top = topHeight();

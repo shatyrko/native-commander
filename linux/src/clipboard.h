@@ -3,6 +3,11 @@
 #include <QByteArray>
 #include <QList>
 
+class QMimeData;
+
+/// The local files that something dragged or copied consists of.
+QList<QByteArray> pathsIn(const QMimeData *data);
+
 /// Files in the clipboard, in the forms that the file managers of GNOME and KDE understand, too.
 struct FilesOnClipboard {
     QList<QByteArray> paths;

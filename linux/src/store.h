@@ -49,7 +49,11 @@ struct Settings {
     int packFormat = 0;
     int packLevel = 1;
     bool packToOther = false;
-    QString editor; ///< A command; empty for the program of the system.
+    QString terminalShell; ///< Empty for the one of the person.
+    QString terminalFont;  ///< A family; empty for the one of the system.
+    int terminalFontSize = 13;
+    int terminalHistory = 10'000; ///< Lines.
+    QString editor;               ///< A command; empty for the program of the system.
 
     QMap<QString, QStringList> keys;
 };

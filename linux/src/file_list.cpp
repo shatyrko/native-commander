@@ -1,6 +1,7 @@
 #include "file_list.h"
 
 #include "archives.h"
+#include "clipboard.h"
 #include "file_header.h"
 #include "format.h"
 #include "stopwatch.h"
@@ -55,20 +56,6 @@ size_t indexOf(Column column) {
 
 bool isRightAligned(Column column) {
     return column == Column::Size || column == Column::Modified;
-}
-
-QList<QByteArray> pathsIn(const QMimeData *data) {
-    QList<QByteArray> paths;
-    if (data->hasFormat(pathsMimeType)) {
-        for (const QByteArray &path : data->data(pathsMimeType).split('\0'))
-            if (!path.isEmpty())
-                paths.append(path);
-        return paths;
-    }
-    for (const QUrl &url : data->urls())
-        if (url.isLocalFile())
-            paths.append(url.toLocalFile().toUtf8());
-    return paths;
 }
 
 } // namespace

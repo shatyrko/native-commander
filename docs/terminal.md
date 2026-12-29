@@ -1,0 +1,55 @@
+# The terminal
+
+Below the panes is a real terminal: a shell, and every program that a terminal can run. The code is in
+`core/src/terminal`, and the contract with the windows in `ffi/include/native_commander_terminal.h`.
+
+## Who does what
+
+What the bytes of a program mean is known by `alacritty_terminal`, the library of the terminal Alacritty
+(Apache-2.0). The core adds what both windows need in the same way: which bytes belong to a key or a click,
+colours, selecting, searching, what runs, and in which folder.
+
+A thread reads what the programs write. When there is something new it makes a file descriptor readable, and
+the window asks for the screen when it wants to draw. So a program can write as much as it likes, and the
+window never draws more than one screen for each picture of the monitor. Printing 15 MB takes a little more than
+half a second on a laptop, and the thread of the window works for about 20 ms of it.
+
+The window compares the new screen with the last one and draws only the lines that differ. Frames, bars and
+blocks (`│`, `█`, `▒`) are drawn as shapes and not as letters, because the letters of most fonts do not touch.
+
+## The folder
+
+Nothing has to be set up in the shell. The system says which program has the keys and in which folder it is.
+
+- **To the terminal**: "Go to This Folder in the Terminal" writes a `cd` command with the path in quotes. If
+  something else than the shell runs, nothing is written, because that program would get the text.
+- **To the pane**: "Show the Terminal's Folder in the Pane".
+- **Paths** can be written into the command line with a key or by dropping files. Each path arrives as one word.
+  A name with control characters, for example a line break, is refused: a shell could take it for a command.
+
+## The keys
+
+Everything that is not in this list belongs to the program in the terminal, also `F5` and `Tab`.
+
+| Key | What |
+| --- | --- |
+| ``Ctrl+` `` | Show the terminal and give it the keys; hide it if it has them |
+| `Ctrl+Shift+J` | From the files to the terminal and back |
+| `Ctrl+Shift+G` | Go to the folder of the pane |
+| `Ctrl+Shift+E` | Show the folder of the terminal in the pane |
+| `Ctrl+Alt+Enter` | Write the paths of the chosen files into the command line |
+| `Ctrl+Shift+M` | Large, over the panes |
+| `Ctrl+Shift+C`, `V`, `A` | Copy, paste, select all |
+| `Ctrl+Shift+F` | Search |
+| `Ctrl+Shift+T`, `W`, `Ctrl+PageUp`, `PageDown` | New tab, close tab, change the tab |
+| `Shift+PageUp`, `PageDown`, `Home`, `End`, `Ctrl+Shift+Up`, `Down` | Scroll |
+
+Other commands of the window with `Ctrl+Shift` work in the terminal too, because programs in a terminal cannot
+tell these from `Ctrl` alone. The first six can be changed in Settings.
+
+## What programs may not do
+
+- Read the clipboard. They may write to it, up to 8 MB, which is how `vim` on another computer copies.
+- Pretend that pasted text was typed. A shell that knows the difference (bash, zsh and fish do) does not run
+  pasted lines before `Enter` is pressed.
+- Be ended by accident. Closing a tab or the window while something runs asks first.

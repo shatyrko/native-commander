@@ -1,5 +1,6 @@
 #include "places.h"
 
+#include "clipboard.h"
 #include "format.h"
 #include "theme.h"
 #include "thin_scroll_bar.h"
@@ -19,8 +20,6 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-
-constexpr auto pathsMimeType = "application/x-native-commander-paths"_L1;
 
 Icon iconFor(const QByteArray &path) {
     if (path == homeFolder())
@@ -45,20 +44,6 @@ QString titleFor(const QByteArray &path) {
     if (path == homeFolder())
         return Places::tr("Home");
     return path.size() <= 1 ? u"/"_s : readable(nameOf(path));
-}
-
-QList<QByteArray> pathsIn(const QMimeData *data) {
-    QList<QByteArray> paths;
-    if (data->hasFormat(pathsMimeType)) {
-        for (const QByteArray &path : data->data(pathsMimeType).split('\0'))
-            if (!path.isEmpty())
-                paths.append(path);
-        return paths;
-    }
-    for (const QUrl &url : data->urls())
-        if (url.isLocalFile())
-            paths.append(url.toLocalFile().toUtf8());
-    return paths;
 }
 
 } // namespace

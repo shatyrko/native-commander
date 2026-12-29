@@ -3,12 +3,14 @@
 #include "dialog.h"
 #include "format.h"
 #include "job_panel.h"
+#include "latin_key.h"
 #include "layout_menu.h"
 #include "menu.h"
 #include "notice.h"
 #include "palette.h"
 #include "quick_view.h"
 #include "side_card.h"
+#include "terminal_panel.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -30,6 +32,7 @@ namespace {
 constexpr int gap = 6;
 constexpr int border = 6;
 constexpr int paneLeast = 160;
+constexpr int terminalLeast = 96;
 constexpr qsizetype recentMost = 8;
 
 QByteArray visitsFile() {
@@ -57,6 +60,7 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
 
     addCommands();
     setUpBeside();
+    setUpTerminal();
     m_commands.setChangedKeys(store.settings.keys);
     m_toolbar = new Toolbar(m_commands, this);
     connect(m_toolbar, &Toolbar::closeWanted, this, &QWidget::close);
@@ -68,8 +72,10 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
         updateFilterCount();
     });
 
-    connect(m_places, &Places::folderWanted, this,
-            [this](const QByteArray &folder) { active()->open(folder); });
+    connect(m_places, &Places::folderWanted, this, [this](const QByteArray &folder) {
+        setTerminalLarge(false);
+        active()->open(folder);
+    });
     connect(m_places, &Places::keysReturned, this, [this] { list()->setFocus(); });
     connect(m_places, &Places::menuWanted, this, &MainWindow::showPlaceMenu);
 
@@ -167,6 +173,10 @@ void MainWindow::start(const QByteArray &left, const QByteArray &right) {
     m_previewShown = last > 0 && m_store.state.value("preview"_L1).toBool();
     m_destination = qBound(0, before.value("destination"_L1).toInt(1), last);
     activate(left.isEmpty() ? qBound(0, before.value("active"_L1).toInt(), last) : 0);
+    m_terminalHeight =
+        qBound(terminalLeast, m_store.state.value("terminalHeight"_L1).toInt(260), 2000);
+    if (m_store.state.value("terminal"_L1).toBool())
+        setTerminalShown(true);
     place();
     m_started = true;
     lookBeside();
@@ -180,6 +190,7 @@ void MainWindow::addCommands() {
     addNavigationCommands();
     addMarkCommands();
     addViewCommands();
+    addTerminalCommands();
 }
 
 void MainWindow::addNavigationCommands() {
@@ -550,6 +561,7 @@ void MainWindow::addViewCommands() {
 
 void MainWindow::activate(int index) {
     index = qBound(0, index, paneCount() - 1);
+    setTerminalLarge(false);
     if (index != m_active)
         m_destination = m_active;
     m_active = index;
@@ -769,6 +781,7 @@ void MainWindow::applySettings() {
         pane->setArchivesOpened(m_store.settings.archivesOpened);
     }
     m_places->rebuild();
+    m_terminal->applySettings();
     place();
     if (m_toolbar)
         m_toolbar->updateStates();
@@ -817,6 +830,8 @@ void MainWindow::saveState() {
         {u"placesWidth"_s, m_placesWidth},
         {u"inspectorWidth"_s, m_inspectorWidth},
         {u"preview"_s, m_previewShown},
+        {u"terminal"_s, m_terminalShown},
+        {u"terminalHeight"_s, m_terminalHeight},
         {u"recent"_s, recent},
         {u"size"_s, QJsonArray{width(), height()}},
     };
@@ -927,11 +942,22 @@ void MainWindow::place() {
         m_jobBar->setGeometry(left, bottom - tall, room, tall);
         bottom -= tall + space;
     }
+    const int most = qMax(px(terminalLeast), bottom - top - space - px(paneLeast));
+    const int tall = qBound(px(terminalLeast), px(m_terminalHeight), most);
+    const bool covered = m_terminalShown && m_terminalLarge;
+    m_terminalPlace =
+        covered ? QRect(left, top, room, bottom - top) : QRect(left, bottom - tall, room, tall);
+    m_terminalCard->resize(m_terminalPlace.size());
+    if (m_terminalShown) {
+        if (m_terminalMotion.state() != QAbstractAnimation::Running)
+            m_terminalCard->move(m_terminalPlace.topLeft());
+        bottom -= tall + space;
+    }
     m_notice->setBottom(height() - bottom);
     m_panesArea = QRect(left, top, room, bottom - top);
     for (Pane *pane : std::as_const(m_panes))
-        pane->setVisible(!m_onePane || pane == active());
-    const bool preview = m_previewShown && !m_onePane && paneCount() > 1;
+        pane->setVisible(!covered && (!m_onePane || pane == active()));
+    const bool preview = m_previewShown && !m_onePane && paneCount() > 1 && !covered;
     m_previewCard->setVisible(preview);
     if (m_onePane) {
         active()->setGeometry(m_panesArea);
@@ -993,6 +1019,12 @@ MainWindow::Grip MainWindow::gripAt(const QPoint &position, Qt::Edges *edges,
         if (position.x() < left && position.x() >= left - px(gap) - 1)
             return Grip::InspectorWidth;
     }
+    if (m_terminalShown && !m_terminalLarge) {
+        const int top = m_terminalPlace.top();
+        if (position.y() < top && position.y() >= top - px(gap) - 1 &&
+            position.x() >= m_terminalPlace.left() && position.x() <= m_terminalPlace.right())
+            return Grip::TerminalHeight;
+    }
     if (m_onePane)
         return Grip::None;
     for (const auto &one : m_arrangement.borders(m_panesArea, px(gap), px(paneLeast))) {
@@ -1031,6 +1063,11 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
             qRound((width() - px(border) - position.x()) * 100.0 / Theme::the().zoom());
         m_inspectorWidth = qBound(200, wanted, 640);
         place();
+    } else if (m_grip == Grip::TerminalHeight) {
+        const int wanted = m_terminalPlace.bottom() + 1 - position.y();
+        m_terminalHeight =
+            qBound(terminalLeast, qRound(wanted * 100.0 / Theme::the().zoom()), 2000);
+        place();
     } else {
         Qt::Edges edges;
         Arrangement::Border between;
@@ -1039,7 +1076,7 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
         if (grip == Grip::PlacesWidth || grip == Grip::InspectorWidth ||
             (grip == Grip::Panes && between.upright))
             shape = Qt::SplitHCursor;
-        else if (grip == Grip::Panes)
+        else if (grip == Grip::Panes || grip == Grip::TerminalHeight)
             shape = Qt::SplitVCursor;
         else if (grip == Grip::Border) {
             const bool across = edges & (Qt::LeftEdge | Qt::RightEdge);
@@ -1075,7 +1112,27 @@ void MainWindow::mouseDoubleClickEvent(QMouseEvent *event) {
         m_inspectorWidth = 290;
         place();
         saveState();
+    } else if (grip == Grip::TerminalHeight) {
+        m_terminalHeight = 260;
+        place();
+        saveState();
     }
+}
+
+/// Qt finds the commands by the character on the key. With another alphabet that is not always the
+/// one that is meant, so what nobody wanted is looked up once more by the place of the key.
+void MainWindow::keyPressEvent(QKeyEvent *event) {
+    const int key = latinKey(event);
+    if (key != event->key() && !Dialog::isAnyOpen()) {
+        const Qt::KeyboardModifiers held = event->modifiers() & ~Qt::KeypadModifier;
+        const Command *command =
+            m_commands.ownerOf(QKeySequence(QKeyCombination(held, static_cast<Qt::Key>(key))));
+        if (command) {
+            m_commands.run(command->id);
+            return;
+        }
+    }
+    QWidget::keyPressEvent(event);
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {

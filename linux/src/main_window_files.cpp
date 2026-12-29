@@ -481,8 +481,10 @@ void MainWindow::markFailed(const QList<QByteArray> &paths) {
 /// Before the window closes. True if nothing is going on, or the person wants to quit anyway.
 bool MainWindow::mayQuit() {
     m_operations.refresh();
-    if (m_quitAnyway || !m_operations.isAnythingRunning())
+    if (m_quitAnyway)
         return true;
+    if (!m_operations.isAnythingRunning())
+        return askAboutTerminals();
     int count = 0;
     for (const Operations::Job &job : m_operations.jobs())
         count += !job.isOver() && job.state != Operations::JobState::Interrupted;

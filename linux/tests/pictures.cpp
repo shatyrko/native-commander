@@ -5,6 +5,7 @@
 #include "menu.h"
 #include "quick_view.h"
 #include "search_bar.h"
+#include "terminal_panel.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -343,6 +344,87 @@ int main(int argc, char *argv[]) {
     window.pane(0)->open(QFile::encodeName(folder));
     window.pane(1)->open(QFile::encodeName(folder));
     wait();
+
+    // The same shell on every computer, and nothing of the person in its prompt.
+    const QString shell = home.filePath(u"shell"_s);
+    {
+        QFile file(shell);
+        if (file.open(QIODevice::WriteOnly))
+            file.write("#!/bin/sh\nunset ENV\nPS1='\033[1;34m\\W\033[0m \033[32m❯\033[0m ' "
+                       "exec bash --norc -i\n");
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    store.settings.terminalShell = shell;
+    const auto run = [&](const QByteArray &command) {
+        TerminalView *view = window.terminal()->current();
+        for (const char letter : command)
+            QTest::sendKeyEvent(QTest::Click, view, Qt::Key_unknown, QChar(QLatin1Char(letter)),
+                                {});
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::qWait(500);
+    };
+    picture(u"terminal"_s, [&] {
+        window.commands().run(u"terminal.toggle"_s);
+        QTest::qWait(500);
+        run("ls --color=always");
+        run("clear; ls --color=always -l | head -7");
+    });
+    picture(u"terminal-colors"_s, [&] {
+        window.commands().run(u"terminal.large"_s);
+        const QString page = home.filePath(u"page"_s);
+        QFile file(page);
+        if (file.open(QIODevice::WriteOnly)) {
+            for (int row = 0; row < 4; ++row) {
+                for (int color = 0; color < 8; ++color)
+                    file.write(
+                        "\033["_ba +
+                        QByteArray::number((row > 1 ? 90 : 30) + color + (row % 2 ? 10 : 0)) +
+                        "m colour " + QByteArray::number(color) + " \033[0m ");
+                file.write("\n");
+            }
+            file.write(
+                "\n\033[1mbold\033[0m \033[3mitalic\033[0m \033[2mdim\033[0m \033[4msingle\033[0m "
+                "\033[4:2mdouble\033[0m \033[4:3;58;5;196mcurly\033[0m \033[4:4mdotted\033[0m "
+                "\033[4:5mdashed\033[0m \033[9mstruck out\033[0m \033[7minverse\033[0m\n\n");
+            file.write("┌──┬──┐ ╔══╦══╗ ╓──╥──╖ ╒══╤══╕ ┏━━┳━━┓ ╭──╮ ┍━┑ ┎─┒ ╺━╸ ╶─╴\n"
+                       "│  │  │ ║  ║  ║ ║  ║  ║ │  │  │ ┃  ┃  ┃ │  │ │ │ ┃ ┃\n"
+                       "├──┼──┤ ╠══╬══╣ ╟──╫──╢ ╞══╪══╡ ┣━━╋━━┫ │  │ ├─┤ ┠─┨ ╽ ╿\n"
+                       "│  │  │ ║  ║  ║ ║  ║  ║ │  │  │ ┃  ┃  ┃ │  │ │ │ ┃ ┃\n"
+                       "└──┴──┘ ╚══╩══╝ ╙──╨──╜ ╘══╧══╛ ┗━━┻━━┛ ╰──╯ ┕━┙ ┖─┚\n\n"
+                       "▁▂▃▄▅▆▇█ ▏▎▍▌▋▊▉█ ▖▗▘▙▚▛▜▝▞▟ ░░▒▒▓▓██ ▀▄▀▄ ▐▌▐▌\n\n"
+                       "Ukrainian ґєії, Greek αβγ, 你好世界, 한국어, é e\xcc\x81, 🚀 😀 "
+                       "👨‍👩‍👧 → ⇒ ✓ ✗ \n");
+            for (int color = 16; color < 256; ++color)
+                file.write("\033[48;5;"_ba + QByteArray::number(color) + "m " +
+                           ((color - 15) % 60 == 0 ? "\033[0m\n"_ba : ""_ba));
+        }
+        file.close();
+        run("clear; cat " + QFile::encodeName(page));
+    });
+    picture(u"terminal-search"_s, [&] {
+        window.commands().run(u"terminal.large"_s);
+        run("clear; ls -l");
+        window.terminal()->startSearch();
+        QTest::keyClicks(window.focusWidget(), u"jpg"_s);
+        QTest::qWait(100);
+    });
+    picture(u"terminal-light"_s, [&] {
+        Theme::the().setMode(Theme::Mode::Light);
+        run("clear; cat " + QFile::encodeName(home.filePath(u"page"_s)) + " | head -7");
+    });
+    picture(u"terminal-painted"_s, [&] { Theme::the().setPaneStyle(Theme::PaneStyle::Painted); });
+    Theme::the().setPaneStyle(Theme::PaneStyle::Outline);
+    Theme::the().setMode(Theme::Mode::Dark);
+    picture(u"terminal-settings"_s, [&] {
+        window.commands().run(u"app.settings"_s);
+        for (int i = 0; i < 3; ++i)
+            key(Qt::Key_Down);
+    });
+    if (window.isTerminalShown()) {
+        window.terminal()->takeKeys();
+        window.commands().run(u"terminal.toggle"_s);
+        QTest::qWait(250);
+    }
     picture(u"pending"_s, [&] {
         window.other()->list()->setExpected(
             {{"holiday", true, 1}, {"IMG_0001.jpg", false, 0.6}, {"IMG_0002.jpg", false, 0}});

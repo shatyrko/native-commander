@@ -70,6 +70,7 @@ add_library(window STATIC
     src/main_window_archives.cpp
     src/main_window_beside.cpp
     src/main_window_files.cpp
+    src/main_window_terminal.cpp
     src/menu.cpp
     src/notice.cpp
     src/operations.cpp
@@ -87,6 +88,9 @@ add_library(window STATIC
     src/side_card.cpp
     src/store.cpp
     src/tab_strip.cpp
+    src/terminal_colors.cpp
+    src/terminal_panel.cpp
+    src/terminal_view.cpp
     src/theme.cpp
     src/thin_scroll_bar.cpp
     src/thumbnails.cpp
@@ -129,7 +133,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations search panes grid columns beside archive)
+    foreach(name window operations search panes grid columns beside archive terminal)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)
