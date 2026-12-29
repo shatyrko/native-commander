@@ -46,7 +46,9 @@ add_library(window STATIC
     src/file_list.cpp
     src/folder_watcher.cpp
     src/format.cpp
+    src/highlighter.cpp
     src/icons.cpp
+    src/keys_list.cpp
     src/listing.cpp
     src/main_window.cpp
     src/menu.cpp
@@ -54,7 +56,11 @@ add_library(window STATIC
     src/palette_list.h
     src/pane.cpp
     src/path_bar.cpp
+    src/picture_view.cpp
     src/places.cpp
+    src/preview.cpp
+    src/quick_view.cpp
+    src/settings_window.cpp
     src/store.cpp
     src/tab_strip.cpp
     src/theme.cpp
@@ -63,6 +69,14 @@ add_library(window STATIC
     src/visits.cpp)
 target_include_directories(window PUBLIC src)
 target_link_libraries(window PUBLIC Qt6::Widgets core)
+# Quick View shows PDF files if this module is there; everything else works without it.
+find_package(Qt6 6.8 QUIET COMPONENTS PdfWidgets)
+if(Qt6PdfWidgets_FOUND)
+    target_link_libraries(window PUBLIC Qt6::PdfWidgets)
+    target_compile_definitions(window PUBLIC NC_PDF)
+else()
+    message(STATUS "Qt PDF was not found, so Quick View will not show PDF files")
+endif()
 target_compile_options(window PUBLIC -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 target_compile_definitions(window PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII
     QT_DISABLE_DEPRECATED_UP_TO=0x060800)

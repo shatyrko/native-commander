@@ -4,6 +4,7 @@
 #include "listing.h"
 #include "pane.h"
 #include "places.h"
+#include "settings_window.h"
 #include "store.h"
 #include "toolbar.h"
 #include "visits.h"
@@ -50,6 +51,7 @@ private:
     enum class Grip { None, Split, PlacesWidth, Border };
 
     void addCommands();
+    void addFileCommands();
     void addNavigationCommands();
     void addMarkCommands();
     void addViewCommands();
@@ -62,6 +64,9 @@ private:
     void saveState();
     void applySettings();
     void openFile(const QByteArray &path);
+    void openPath(const QByteArray &path);
+    void editFile(const QByteArray &path);
+    void showQuickView();
 
     void showEntryMenu(const QPoint &at, bool onEntry);
     void showColumnMenu(const QPoint &at);
@@ -71,6 +76,7 @@ private:
     void showPlaceMenu(const QByteArray &folder, int favorite, const QPoint &at);
     void showTitleMenu(const QPoint &at);
     void showAppMenu();
+    void showSettings(SettingsWindow::Page page);
     void showPalette();
     void showGoTo();
     void askForPattern(bool mark);

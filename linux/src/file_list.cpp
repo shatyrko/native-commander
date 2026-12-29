@@ -316,6 +316,27 @@ void FileList::setCursorPath(const QByteArray &path) {
         setCursor(id);
 }
 
+bool FileList::moveCursor(int by) {
+    const int line = lineOf(m_cursor) + by;
+    if (!idAtLine(line))
+        return false;
+    setCursorLine(line);
+    return true;
+}
+
+QByteArray FileList::pathBeside(int by) const {
+    const auto id = idAtLine(lineOf(m_cursor) + by);
+    return id ? m_listing->path(*id) : QByteArray();
+}
+
+QRect FileList::cursorIconRect() const {
+    const auto row = m_cursor && m_listing ? m_listing->entry(*m_cursor) : std::nullopt;
+    if (!row)
+        return {};
+    const QRect rect = iconRect(lineOf(m_cursor), row->depth);
+    return viewport()->rect().intersects(rect) ? rect : QRect();
+}
+
 QList<QByteArray> FileList::chosenPaths() const {
     QList<QByteArray> paths;
     if (!m_listing)

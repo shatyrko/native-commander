@@ -63,6 +63,12 @@ public:
     QByteArray cursorPath() const;
     void setCursor(std::optional<uint32_t> id);
     void setCursorPath(const QByteArray &path);
+    /// To the next entry (1) or the one before (-1), never to ".."; false at the ends.
+    bool moveCursor(int by);
+    /// The path of the entry beside the cursor; empty at the ends.
+    QByteArray pathBeside(int by) const;
+    /// Where the icon under the cursor is in the viewport; not valid if it cannot be seen.
+    QRect cursorIconRect() const;
 
     /// The full paths of what an operation is about: the marks, or the entry under the cursor.
     QList<QByteArray> chosenPaths() const;

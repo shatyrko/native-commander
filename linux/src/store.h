@@ -34,6 +34,7 @@ struct Settings {
     bool askBeforeCopy = true;
     bool askBeforeTrash = true;
     bool showDone = true;
+    QString editor; ///< A command; empty for the program of the system.
 
     QMap<QString, QStringList> keys;
 };

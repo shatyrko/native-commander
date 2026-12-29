@@ -17,6 +17,7 @@ struct Command {
     QString title;
     Icon icon = Icon::None;
     QList<QKeySequence> usualKeys;
+    QString fixedKey; ///< A key of the list itself, which cannot be changed; only shown.
     std::function<void()> run;
     std::function<bool()> possible; ///< Empty if it always is.
     std::function<bool()> on;       ///< For something that can be on or off.

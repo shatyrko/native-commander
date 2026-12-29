@@ -1,6 +1,7 @@
 #include "dialog.h"
 #include "main_window.h"
 #include "menu.h"
+#include "quick_view.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -87,6 +88,22 @@ int main(int argc, char *argv[]) {
     picture(u"go"_s, [&] { window.commands().run(u"go.folder"_s); });
     if (QWidget *focus = window.focusWidget())
         QTest::keyClick(focus, Qt::Key_Escape);
+    for (const QString &name : QDir(folder).entryList(QDir::Files)) {
+        picture(u"view-"_s + name, [&] {
+            window.list()->setCursorPath(QFile::encodeName(name));
+            window.commands().run(u"file.view"_s);
+            QTest::qWait(700);
+        });
+        for (auto *view : window.findChildren<QuickView *>())
+            view->done();
+        QTest::qWait(200);
+    }
+    for (int page = 0; page < 5; ++page)
+        picture(u"settings-%1"_s.arg(page), [&] {
+            window.commands().run(u"app.settings"_s);
+            for (int i = 0; i < page; ++i)
+                key(Qt::Key_Down);
+        });
     picture(u"dialog"_s, [&] { window.commands().run(u"mark.pattern"_s); });
     picture(u"rename"_s, [&] { window.list()->startRename(); });
     key(Qt::Key_Escape);

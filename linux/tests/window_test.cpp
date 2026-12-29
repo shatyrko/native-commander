@@ -1,7 +1,9 @@
 #include "dialog.h"
 #include "format.h"
+#include "keys_list.h"
 #include "main_window.h"
 #include "palette.h"
+#include "quick_view.h"
 #include "theme.h"
 
 #include <QClipboard>
@@ -11,6 +13,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <sys/stat.h>
 
 using namespace Qt::StringLiterals;
 
@@ -482,6 +486,97 @@ private slots:
         QCOMPARE(QGuiApplication::clipboard()->text(), at(u"a file"_s));
         key(Qt::Key_Return, Qt::ControlModifier);
         QCOMPARE(QGuiApplication::clipboard()->text(), u"a file"_s);
+    }
+
+    void quickViewGoesFromFileToFile() {
+        QImage picture(300, 200, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(at(u"a.png"_s)));
+        QFile text(at(u"b.py"_s));
+        QVERIFY(text.open(QIODevice::WriteOnly));
+        text.write("# comment\nprint('Привіт')\n");
+        text.close();
+        QFile old(at(u"c.txt"_s));
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write("\xCF\xF0\xE8\xE2\xB3\xF2"); // "Привіт" in the old encoding of Windows
+        old.close();
+        QFile page(at(u"d.md"_s));
+        QVERIFY(page.open(QIODevice::WriteOnly));
+        page.write("# Title\n\nText with `code`.\n\n```\nblock\n```\n");
+        page.close();
+        write(u"e.bin"_s, 0);
+        QFile bytes(at(u"f.bin"_s));
+        QVERIFY(bytes.open(QIODevice::WriteOnly));
+        bytes.write(QByteArray(100, '\0'));
+        bytes.close();
+        open();
+        key(Qt::Key_Down);
+        key(Qt::Key_Space);
+        auto *view = m_window->findChild<QuickView *>();
+        QVERIFY(view);
+        const auto shows = [&](Preview::Kind kind) {
+            return view->shown() && view->shown()->kind == kind;
+        };
+        QTRY_VERIFY(shows(Preview::Kind::Picture));
+        QCOMPARE(view->shown()->pictureSize, QSize(300, 200));
+        key(Qt::Key_Right);
+        QTRY_VERIFY(shows(Preview::Kind::Text));
+        QCOMPARE(view->shown()->language, u"python"_s);
+        key(Qt::Key_Down);
+        QTRY_COMPARE(view->shown()->text, u"Привіт"_s);
+        // The cursor of the pane goes with it.
+        QCOMPARE(current(), u"c.txt"_s);
+        key(Qt::Key_Down);
+        QTRY_VERIFY(shows(Preview::Kind::Markdown));
+        key(Qt::Key_M);
+        key(Qt::Key_Down);
+        QTRY_VERIFY(shows(Preview::Kind::Text));
+        key(Qt::Key_Down);
+        QTRY_VERIFY(shows(Preview::Kind::Bytes));
+        key(Qt::Key_Down);
+        QCOMPARE(current(), u"f.bin"_s);
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!m_window->findChild<QuickView *>());
+        QVERIFY(list()->hasFocus());
+    }
+
+    void keysCanBeChanged() {
+        open();
+        Commands &commands = m_window->commands();
+        key(Qt::Key_F1);
+        auto *keys = m_window->findChild<KeysList *>();
+        QVERIFY(keys);
+        keys->setFilter(u"Show Hidden"_s);
+        // The line of the group, then the line of the command; the button for one more key at its
+        // end.
+        const QPoint more(keys->viewport()->width() - px(20) - px(10), px(40) + px(20));
+        QTest::mouseMove(keys->viewport(), more);
+        QTest::mouseClick(keys->viewport(), Qt::LeftButton, {}, more);
+        // A key that belongs to another command is taken only when it is pressed twice.
+        key(Qt::Key_T, Qt::ControlModifier);
+        QCOMPARE(commands.find(u"tab.new"_s)->keys().size(), 1);
+        key(Qt::Key_T, Qt::ControlModifier);
+        QVERIFY(commands.find(u"tab.new"_s)->keys().isEmpty());
+        QCOMPARE(commands.find(u"view.hidden"_s)->keys().size(), 3);
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(list()->hasFocus());
+        key(Qt::Key_T, Qt::ControlModifier);
+        QVERIFY(m_store->settings.hiddenShown);
+        QCOMPARE(m_window->active()->tabCount(), 1);
+        // It is still so after the next start.
+        m_window.reset();
+        m_store.reset();
+        m_store = std::make_unique<Store>();
+        open();
+        QCOMPARE(m_window->commands().find(u"view.hidden"_s)->keys().size(), 3);
+        QVERIFY(m_window->commands().find(u"tab.new"_s)->keys().isEmpty());
+    }
+
+    void quickViewDoesNotWaitForAPipe() {
+        QCOMPARE(::mkfifo(QFile::encodeName(at(u"pipe"_s)).constData(), 0600), 0);
+        const Preview preview = loadPreview(QFile::encodeName(at(u"pipe"_s)));
+        QCOMPARE(preview.kind, Preview::Kind::Problem);
+        QCOMPARE(loadPreview("/nowhere/at all").kind, Preview::Kind::Problem);
     }
 
     void aWindowMayCloseWhileItReads() {

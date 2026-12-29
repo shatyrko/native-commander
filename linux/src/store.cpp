@@ -109,6 +109,7 @@ void Store::load() {
     settings.askBeforeCopy = flag("askBeforeCopy", usual.askBeforeCopy);
     settings.askBeforeTrash = flag("askBeforeTrash", usual.askBeforeTrash);
     settings.showDone = flag("showDone", usual.showDone);
+    settings.editor = from.value("editor"_L1).toString();
     if (from.contains("favorites"_L1)) {
         for (const QJsonValue &value : from.value("favorites"_L1).toArray()) {
             const QJsonObject favorite = value.toObject();
@@ -165,6 +166,7 @@ void Store::saveNow() {
         {u"askBeforeCopy"_s, settings.askBeforeCopy},
         {u"askBeforeTrash"_s, settings.askBeforeTrash},
         {u"showDone"_s, settings.showDone},
+        {u"editor"_s, settings.editor},
         {u"favorites"_s, favorites},
         {u"keys"_s, keys},
     };

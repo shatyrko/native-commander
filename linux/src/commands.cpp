@@ -16,7 +16,7 @@ QString keyText(const QKeySequence &keys) {
 
 QString Command::keyText() const {
     const auto keys = action->shortcuts();
-    return keys.isEmpty() ? QString() : ::keyText(keys.constFirst());
+    return keys.isEmpty() ? fixedKey : ::keyText(keys.constFirst());
 }
 
 Commands::Commands(QWidget *window) : QObject(window), m_window(window) {}

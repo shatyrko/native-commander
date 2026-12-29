@@ -1,0 +1,232 @@
+#include "preview.h"
+
+#include "format.h"
+#include "highlighter.h"
+#include "listing.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QImageReader>
+#include <QSet>
+#include <QStringDecoder>
+
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr qint64 mostText = 2 * 1024 * 1024;
+constexpr qint64 mostBytes = 16 * 1024;
+constexpr qsizetype longestLine = 4000;
+/// Bigger pictures are first read at about this size.
+constexpr int reducedSide = 3000;
+
+QString translated(const char *text) {
+    return QCoreApplication::translate("QuickView", text);
+}
+
+QString extensionOf(const QByteArray &path) {
+    const QString name = readable(nameOf(path));
+    const qsizetype dot = name.lastIndexOf(u'.');
+    return dot < 0 ? QString() : name.sliced(dot + 1).toLower();
+}
+
+bool isPictureName(const QString &extension) {
+    static const QSet<QByteArray> formats = [] {
+        const QList<QByteArray> all = QImageReader::supportedImageFormats();
+        QSet<QByteArray> set(all.cbegin(), all.cend());
+        set.remove("pdf");
+        return set;
+    }();
+    return formats.contains(extension.toLatin1());
+}
+
+bool looksLikeText(QByteArrayView head) {
+    if (head.startsWith("\xFF\xFE") || head.startsWith("\xFE\xFF"))
+        return true;
+    int strange = 0;
+    for (const char byte : head) {
+        if (byte == '\0')
+            return false;
+        const auto code = static_cast<unsigned char>(byte);
+        strange +=
+            code < 32 && byte != '\n' && byte != '\r' && byte != '\t' && byte != '\f' && byte != 27;
+    }
+    return strange * 50 <= head.size();
+}
+
+/// UTF-8 or UTF-16; if it is neither, the old Cyrillic encoding of Windows when most letters would
+/// be Cyrillic, and Latin-1 otherwise.
+QString decoded(QByteArray bytes, bool isCut) {
+    if (const auto encoding = QStringConverter::encodingForData(bytes)) {
+        QStringDecoder decoder(*encoding);
+        return decoder(bytes);
+    }
+    if (isCut) {
+        // Do not judge a letter that was cut in half.
+        while (!bytes.isEmpty() && (static_cast<unsigned char>(bytes.back()) & 0xC0) == 0x80)
+            bytes.chop(1);
+        if (!bytes.isEmpty() && static_cast<unsigned char>(bytes.back()) >= 0xC0)
+            bytes.chop(1);
+    }
+    QStringDecoder utf8(QStringConverter::Utf8);
+    const QString text = utf8(bytes);
+    if (!utf8.hasError())
+        return text;
+    qsizetype high = 0;
+    qsizetype cyrillic = 0;
+    for (const char byte : std::as_const(bytes)) {
+        const auto code = static_cast<unsigned char>(byte);
+        high += code >= 0x80;
+        cyrillic += code >= 0xC0;
+    }
+    if (cyrillic * 10 >= high * 8) {
+        QStringDecoder windows("windows-1251");
+        if (windows.isValid())
+            return windows(bytes);
+    }
+    return QString::fromLatin1(bytes);
+}
+
+/// A line of a megabyte would take seconds to lay out.
+QString withoutEndlessLines(const QString &text) {
+    qsizetype start = 0;
+    bool any = false;
+    QString result;
+    while (start < text.size()) {
+        qsizetype end = text.indexOf(u'\n', start);
+        if (end < 0)
+            end = text.size();
+        if (end - start > longestLine) {
+            if (!any)
+                result = text.first(start);
+            any = true;
+            for (qsizetype at = start; at < end; at += longestLine)
+                result.append(QStringView(text).sliced(at, qMin(longestLine, end - at)))
+                    .append(u'\n');
+        } else if (any) {
+            result.append(QStringView(text).sliced(start, end - start)).append(u'\n');
+        }
+        start = end + 1;
+    }
+    return any ? result : text;
+}
+
+QString asBytes(const QByteArray &data) {
+    QString text;
+    for (qsizetype at = 0; at < data.size(); at += 16) {
+        const QByteArray line = data.sliced(at, qMin<qsizetype>(16, data.size() - at));
+        text += QString::number(at, 16).rightJustified(8, u'0') + "  "_L1;
+        text += QString::fromLatin1(line.toHex(' ')).leftJustified(50);
+        for (const char byte : line)
+            text += byte >= 32 && byte < 127 ? QLatin1Char(byte) : QLatin1Char('.');
+        text += u'\n';
+    }
+    return text;
+}
+
+bool readPicture(QFile &file, Preview &preview, bool whole) {
+    file.seek(0);
+    QImageReader reader(&file);
+    reader.setDecideFormatFromContent(true);
+    reader.setAutoTransform(true);
+    QImageReader::setAllocationLimit(1024);
+    QSize size = reader.size();
+    if (size.isValid() && !whole) {
+        const int side = qMax(size.width(), size.height());
+        const bool drawn = reader.format().startsWith("svg");
+        // A drawing is sharp at every size, so a small one is made bigger.
+        if (side > reducedSide * 3 / 2 || (drawn && side < reducedSide / 2))
+            reader.setScaledSize(size.scaled(QSize(reducedSide, reducedSide), Qt::KeepAspectRatio));
+        if (drawn)
+            size = size.scaled(QSize(reducedSide, reducedSide), Qt::KeepAspectRatio);
+    }
+    preview.picture = reader.read();
+    if (preview.picture.isNull())
+        return false;
+    if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+        size.transpose();
+    preview.pictureSize = size.isValid() ? size : preview.picture.size();
+    preview.kind = Preview::Kind::Picture;
+    return true;
+}
+
+} // namespace
+
+Preview loadPreview(const QByteArray &path, bool wholePicture) {
+    Preview preview;
+    preview.path = path;
+    const auto problem = [&](const QString &text) {
+        preview.kind = Preview::Kind::Problem;
+        preview.text = text;
+        return preview;
+    };
+
+    // O_NONBLOCK: opening a pipe would wait until somebody writes into it.
+    const int descriptor = ::open(path.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    struct stat info{};
+    if (descriptor < 0 || ::fstat(descriptor, &info) != 0) {
+        const int error = errno;
+        if (descriptor >= 0)
+            ::close(descriptor);
+        return problem(error == EACCES ? translated("You have no permission to read this file")
+                                       : QString::fromLocal8Bit(std::strerror(error)));
+    }
+    preview.size = info.st_size;
+    preview.modified = info.st_mtime;
+    QFile file;
+    if (!file.open(descriptor, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(descriptor);
+        return problem(file.errorString());
+    }
+    if (S_ISDIR(info.st_mode)) {
+        const Listing::Opened folder = Listing::open(path);
+        if (!folder.listing)
+            return problem(folder.error);
+        preview.kind = Preview::Kind::Folder;
+        preview.folders = folder.listing->totalFolders();
+        preview.files = folder.listing->total() - preview.folders;
+        return preview;
+    }
+    if (!S_ISREG(info.st_mode))
+        return problem(
+            translated("This is not a file with contents, but a device or a connection"));
+
+    const QByteArray head = file.peek(8192);
+    const QString extension = extensionOf(path);
+    if (head.startsWith("%PDF-")) {
+        preview.kind = Preview::Kind::Pdf;
+        return preview;
+    }
+    const bool isText = looksLikeText(head);
+    if ((isPictureName(extension) || !isText) && !head.isEmpty() &&
+        readPicture(file, preview, wholePicture))
+        return preview;
+
+    file.seek(0);
+    if (!isText) {
+        preview.kind = Preview::Kind::Bytes;
+        preview.text = asBytes(file.read(mostBytes));
+        preview.isCut = info.st_size > mostBytes;
+        return preview;
+    }
+    preview.isCut = info.st_size > mostText;
+    preview.text = decoded(file.read(mostText), preview.isCut);
+    preview.text.replace("\r\n"_L1, "\n"_L1);
+    preview.lines = preview.text.count(u'\n') + 1;
+    if (extension == "md"_L1 || extension == "markdown"_L1) {
+        preview.kind = Preview::Kind::Markdown;
+        preview.language = u"markdown"_s;
+    } else {
+        preview.kind = Preview::Kind::Text;
+        preview.language = Highlighter::languageOf(
+            readable(nameOf(path)), preview.text.first(qMin<qsizetype>(200, preview.text.size())));
+        preview.text = withoutEndlessLines(preview.text);
+    }
+    return preview;
+}

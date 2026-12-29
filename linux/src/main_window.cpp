@@ -4,6 +4,7 @@
 #include "format.h"
 #include "menu.h"
 #include "palette.h"
+#include "quick_view.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -11,8 +12,10 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QPainter>
+#include <QProcess>
 #include <QUrl>
 #include <QWindow>
 
@@ -154,6 +157,7 @@ void MainWindow::start(const QByteArray &left, const QByteArray &right) {
 // ---- Commands ----
 
 void MainWindow::addCommands() {
+    addFileCommands();
     addNavigationCommands();
     addMarkCommands();
     addViewCommands();
@@ -161,10 +165,13 @@ void MainWindow::addCommands() {
 
 void MainWindow::addNavigationCommands() {
     const QString go = tr("Go");
-    m_commands.add(u"go.open"_s, go, tr("Open"), Icon::FolderOpen, {}, [this] {
-        if (const auto id = list()->cursor())
-            emit list() -> activated(*id);
-    });
+    m_commands
+        .add(u"go.open"_s, go, tr("Open"), Icon::FolderOpen, {},
+             [this] {
+                 if (const auto id = list()->cursor())
+                     emit list() -> activated(*id);
+             })
+        .fixedKey = tr("Enter");
     m_commands
         .add(u"go.back"_s, go, tr("Back"), Icon::ArrowLeft, u"Alt+Left Ctrl+["_s,
              [this] { active()->goBack(); })
@@ -234,6 +241,23 @@ void MainWindow::addNavigationCommands() {
                    [this] { active()->nextTab(1); });
     m_commands.add(u"tab.previous"_s, tabs, tr("Previous Tab"), Icon::ArrowLeft,
                    u"Ctrl+Shift+Tab"_s, [this] { active()->nextTab(-1); });
+}
+
+void MainWindow::addFileCommands() {
+    const QString file = tr("File");
+    const auto onFile = [this] {
+        const auto row =
+            list()->cursor() ? list()->listing()->entry(*list()->cursor()) : std::nullopt;
+        return row && !isFolderLike(*row);
+    };
+    m_commands
+        .add(u"file.view"_s, file, tr("Quick View"), Icon::Eye, u"Space F3"_s,
+             [this] { showQuickView(); })
+        .possible = [this] { return list()->cursor().has_value(); };
+    m_commands
+        .add(u"file.edit"_s, file, tr("Edit in the Editor"), Icon::Pencil, u"F4"_s,
+             [this] { editFile(joined(active()->folder(), list()->cursorPath())); })
+        .possible = onFile;
 }
 
 void MainWindow::addMarkCommands() {
@@ -375,6 +399,10 @@ void MainWindow::addViewCommands() {
     const QString app = tr("Program");
     m_commands.add(u"app.palette"_s, app, tr("All Commands …"), Icon::Command, u"Ctrl+Shift+P"_s,
                    [this] { showPalette(); });
+    m_commands.add(u"app.settings"_s, app, tr("Settings …"), Icon::Sliders, u"Ctrl+,"_s,
+                   [this] { showSettings(SettingsWindow::Page::Looks); });
+    m_commands.add(u"app.keys"_s, app, tr("Keys …"), Icon::Command, u"F1"_s,
+                   [this] { showSettings(SettingsWindow::Page::Keys); });
     m_commands.add(u"app.menu"_s, app, tr("Menu"), Icon::Menu, u"F10"_s, [this] { showAppMenu(); });
     m_commands.add(u"app.quit"_s, app, tr("Quit"), Icon::X, u"Ctrl+Q"_s, [this] { close(); });
 }
@@ -484,6 +512,36 @@ void MainWindow::openFile(const QByteArray &path) {
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(readable(path)))) {
         showProblem(this, tr("No program opens this file"), readable(nameOf(path)));
     }
+}
+
+void MainWindow::showQuickView() {
+    if (!list()->cursor())
+        return;
+    auto *view = new QuickView(this, list());
+    connect(view, &QuickView::openWanted, this, &MainWindow::openPath);
+    connect(view, &QuickView::editWanted, this, &MainWindow::editFile);
+    view->open();
+}
+
+/// A folder opens in the pane, a file in its program.
+void MainWindow::openPath(const QByteArray &path) {
+    if (QFileInfo(readable(path)).isDir())
+        active()->open(path);
+    else
+        openFile(path);
+}
+
+/// In the editor from the settings, or in the program that the system opens the file with.
+void MainWindow::editFile(const QByteArray &path) {
+    QStringList command = QProcess::splitCommand(m_store.settings.editor);
+    if (command.isEmpty()) {
+        openFile(path);
+        return;
+    }
+    const QString program = command.takeFirst();
+    if (!QProcess::startDetached(program, command << readable(path), readable(parentOf(path))))
+        showProblem(this, tr("The editor did not start"),
+                    tr("%1 was not found. The editor is set in the settings.").arg(program));
 }
 
 void MainWindow::copyText(const QString &text) {
@@ -845,6 +903,13 @@ void MainWindow::showAppMenu() {
         menu->openBelow(button);
     else
         menu->openAt(m_toolbar->mapToGlobal(QPoint(m_toolbar->width() / 2, m_toolbar->height())));
+}
+
+void MainWindow::showSettings(SettingsWindow::Page page) {
+    auto *window = new SettingsWindow(this, m_store, m_commands, page);
+    connect(window, &SettingsWindow::changed, this, &MainWindow::applySettings);
+    connect(window, &SettingsWindow::reopenWanted, this, [this, page] { showSettings(page); });
+    window->open();
 }
 
 void MainWindow::showPalette() {
