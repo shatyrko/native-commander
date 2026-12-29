@@ -43,7 +43,25 @@ jobs:
       - name: Reading folders in both ways
         run: cargo test --locked --package nc-core --test read && cargo run --release --locked --package nc-bench | head -20
       - name: Tests
-        run: cd macos && swift test
+        run: |
+          (cd macos && swift test 2>&1) | grep -vE "@preconcurrency|^[0-9]* \\||^ +\\||Compiling" && exit "${PIPESTATUS[0]}"
+      - name: Why it crashed
+        if: failure()
+        run: |
+          sleep 5
+          python3 - <<'END'
+          import glob, json, os
+          for file in sorted(glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/*.ips")))[-3:]:
+              text = open(file).read()
+              report = json.loads(text[text.index("\n"):])
+              print("==", os.path.basename(file), report.get("exception"), report.get("asi"))
+              images = report["usedImages"]
+              for thread in report["threads"]:
+                  if thread.get("triggered"):
+                      for frame in thread["frames"][:40]:
+                          image = images[frame["imageIndex"]].get("name")
+                          print("  ", image, frame.get("symbol"), frame.get("sourceFile"), frame.get("sourceLine"))
+          END
       - name: How macOS shows the icon
         if: always()
         run: |
@@ -65,7 +83,39 @@ jobs:
           }
           END
           swift "$RUNNER_TEMP/icon.swift" macos/build/NativeCommander.app
-      - name: Measure
-        if: always()
-        timeout-minutes: 8
-        run: macos/test.sh
+  compare:
+    name: Compare (${{ matrix.system }})
+    needs: compile
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build both windows
+        run: |
+          git worktree add ../before origin/main
+          macos/build.sh
+          CARGO_TARGET_DIR="$PWD/target" ../before/macos/build.sh || (cp -R target ../before/ && ../before/macos/build.sh)
+      - name: Measure them in turn
+        run: |
+          folder="$(target/release/nc-bench --files 100000 --make-only)"
+          new=macos/build/NativeCommander.app/Contents/MacOS/NativeCommander
+          old=../before/$new
+          for round in 1 2; do
+            echo "== before, $round"; "$old" --bench "$folder" || true
+            echo "== now, $round"; "$new" --bench "$folder" || true
+          done
+          echo "== where the time goes"
+          "$new" --bench "$folder" --seconds 8 > /dev/null & window=$!
+          sleep 8
+          sample "$window" 8 1 -mayDie -file "$RUNNER_TEMP/sample.txt" > /dev/null || true
+          wait "$window" || true
+          grep -nE "^ +[+!:| ]*[0-9]+ " "$RUNNER_TEMP/sample.txt" | awk '{ n = $0; gsub(/[^0-9 ].*/, "", n) } 1' | head -150
+          sed -n '/Sort by top of stack/,/Binary Images/p' "$RUNNER_TEMP/sample.txt" | head -50

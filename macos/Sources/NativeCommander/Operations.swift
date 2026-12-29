@@ -213,7 +213,7 @@ final class Operations {
         let trash = Array((folder + "/trash").utf8)
         engine = nc_engine_new(
             state, state.count, trash, trash.count,
-            { _ in
+            { @Sendable _ in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { Operations.current?.look() }
                 }

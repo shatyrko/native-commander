@@ -704,7 +704,7 @@ enum Drops {
         for promise in promises {
             promise.receivePromisedFiles(
                 atDestination: URL(fileURLWithPath: folder), options: [:], operationQueue: OperationQueue()
-            ) { _, _ in }
+            ) { @Sendable _, _ in }
         }
         return !promises.isEmpty
     }

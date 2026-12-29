@@ -74,7 +74,8 @@ final class PathBar: NSView, NSTextFieldDelegate {
     }
 
     @objc private func clicked(_ sender: NSPathControl) {
-        if let folder = folder(of: control.clickedPathItem) {
+        let place = NSApplication.shared.currentEvent.map { control.convert($0.locationInWindow, from: nil) }
+        if let folder = folder(of: control.clickedPathItem) ?? place.flatMap(control.folder(at:)) {
             onOpen(folder)
         } else if NSApplication.shared.currentEvent?.clickCount == 2 {
             startEditing()
