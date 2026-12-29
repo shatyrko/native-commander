@@ -1,0 +1,73 @@
+# Ubuntu 22.04, on which the AppImage is built, has CMake 3.22.
+cmake_minimum_required(VERSION 3.22)
+project(native-commander VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+
+include(CTest)
+include(GNUInstallDirs)
+option(NC_SANITIZE "Build with the address and undefined behaviour sanitizers" OFF)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets)
+find_program(CARGO cargo REQUIRED)
+
+# The core. Cargo knows best whether there is something to build, so it is always asked.
+set(repository ${CMAKE_CURRENT_SOURCE_DIR}/..)
+set(core_target_dir ${CMAKE_CURRENT_BINARY_DIR}/core)
+set(core_library ${core_target_dir}/release/libnative_commander.a)
+add_custom_target(core_build
+    COMMAND ${CARGO} build --release --locked --package nc-ffi
+            --manifest-path ${repository}/Cargo.toml --target-dir ${core_target_dir}
+    BYPRODUCTS ${core_library}
+    USES_TERMINAL
+    COMMENT "Building the core")
+
+find_package(Threads REQUIRED)
+add_library(core STATIC IMPORTED)
+add_dependencies(core core_build)
+set_target_properties(core PROPERTIES IMPORTED_LOCATION ${core_library})
+target_include_directories(core INTERFACE ${repository}/ffi/include)
+target_link_libraries(core INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
+
+# Everything except main, so that the tests can use it too.
+add_library(window STATIC
+    src/benchmark.cpp
+    src/file_icons.cpp
+    src/file_model.cpp
+    src/file_view.cpp
+    src/listing.cpp
+    src/main_window.cpp)
+target_include_directories(window PUBLIC src)
+target_link_libraries(window PUBLIC Qt6::Widgets core)
+target_compile_options(window PUBLIC -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+target_compile_definitions(window PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII
+    QT_DISABLE_DEPRECATED_UP_TO=0x060800)
+if(NC_SANITIZE)
+    target_compile_options(window PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(window PUBLIC -fsanitize=address,undefined)
+endif()
+
+add_executable(native-commander src/main.cpp)
+target_compile_definitions(native-commander PRIVATE NC_VERSION="${PROJECT_VERSION}")
+target_link_libraries(native-commander PRIVATE window)
+target_link_options(native-commander PRIVATE -Wl,--gc-sections)
+install(TARGETS native-commander)
+install(FILES packaging/native-commander.desktop
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES packaging/native-commander.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+if(BUILD_TESTING)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+    add_executable(window-test tests/window_test.cpp)
+    target_link_libraries(window-test PRIVATE window Qt6::Test)
+    add_test(NAME window COMMAND window-test)
+    set_tests_properties(window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

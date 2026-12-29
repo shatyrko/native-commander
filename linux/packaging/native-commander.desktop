@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Native Commander
+Comment=File manager
+Exec=native-commander %f
+Icon=native-commander
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
