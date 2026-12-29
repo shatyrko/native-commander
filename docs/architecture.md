@@ -5,7 +5,7 @@
 | Folder | What | Language |
 | --- | --- | --- |
 | `core/` | Folders, sorting, marks, copying, the trash, undo. Knows nothing about windows or C. | Rust |
-| `ffi/` | The C interface of the core, a static library and one header. | Rust, C |
+| `ffi/` | The C interface of the core, a static library and two headers. | Rust, C |
 | `linux/` | The Linux window. | C++, Qt 6 Widgets |
 | `macos/` | The macOS window. | Swift, AppKit |
 | `bench/` | `nc-bench`: makes a test folder and measures the core. | Rust |
@@ -39,7 +39,8 @@ folder whose own name is not valid text cannot be opened yet.
 
 ## The C interface
 
-`ffi/include/native_commander.h` is the contract. In short:
+`ffi/include/native_commander.h` is the contract, and `native_commander_ops.h` next to it for everything that
+changes files. In short:
 
 - **Ownership.** `nc_listing_open` gives a listing, `nc_listing_free` ends it. Texts in a row belong to
   the listing and stay valid until it is freed, also after a sort or a filter. A window copies the
