@@ -27,12 +27,28 @@ Listing::Opened Listing::open(const QByteArray &path) {
     NcListing *handle = nc_listing_open(bytes(path), length(path), 0, &error);
     Opened opened;
     if (handle)
-        opened.listing = std::shared_ptr<Listing>(new Listing(handle));
+        opened.listing = adopt(handle);
     else
         opened.error = QString::fromUtf8(error.message);
     opened.code = static_cast<NcErrorCode>(error.code);
     opened.milliseconds = stopwatch.milliseconds();
     return opened;
+}
+
+std::shared_ptr<Listing> Listing::adopt(NcListing *handle) {
+    return handle ? std::shared_ptr<Listing>(new Listing(handle)) : nullptr;
+}
+
+Listing::Hit Listing::hit(uint32_t id) const {
+    NcFound found;
+    if (!nc_listing_found(m_handle.get(), id, &found))
+        return {};
+    const auto text = [](const uint8_t *data, size_t size) {
+        return QString::fromUtf8(reinterpret_cast<const char *>(data),
+                                 static_cast<qsizetype>(size));
+    };
+    return {text(found.place, found.place_length), text(found.line, found.line_length),
+            found.line_number, found.line_count};
 }
 
 bool Listing::sort(NcSortKey key, NcDirection direction) {

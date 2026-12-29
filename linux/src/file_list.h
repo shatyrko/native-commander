@@ -6,6 +6,7 @@
 #include <QAbstractScrollArea>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
 
@@ -43,7 +44,14 @@ class FileList : public QAbstractScrollArea {
     Q_OBJECT
 
 public:
+    /// What the rows are: a folder, what a search has found by name, or by contents, with the line.
+    enum class Rows { Folder, Found, FoundLines };
+
     explicit FileList(QWidget *parent = nullptr);
+
+    /// Before `setListing` when the rows are of another sort. `wanted` is painted in the lines.
+    void setRows(Rows rows, const QRegularExpression &wanted = {});
+    Rows rows() const { return m_rows; }
 
     /// Shows another folder. The cursor goes to the entry with this path, or to "..".
     void setListing(std::shared_ptr<Listing> listing, const QByteArray &folder,
@@ -79,6 +87,7 @@ public:
     void setFilter(const QString &text);
     const QString &filter() const { return m_filter; }
     void setHiddenShown(bool shown);
+    bool isHiddenShown() const { return m_hiddenShown; }
     void setColumns(const ColumnSetup &columns);
     const ColumnSetup &columns() const { return m_columns; }
     void setStriped(bool striped);
@@ -159,8 +168,11 @@ private:
     friend class FileHeader;
 
     struct Texts {
-        QString name, kind, size, modified;
+        QString name, kind, size, modified, place, line, lineRest;
         int nameWidth = 0;
+        /// The part of the line that was looked for, in pixels.
+        int wantedLeft = 0;
+        int wantedWidth = 0;
         Icon icon = Icon::Document;
     };
 
@@ -171,7 +183,8 @@ private:
         int width;
     };
 
-    bool hasParentLine() const { return m_folder.size() > 1; }
+    bool hasParentLine() const { return m_rows == Rows::Folder && m_folder.size() > 1; }
+    void addHit(Texts &texts, const NcRow &row, int width) const;
     int rowHeight() const;
     int listTop() const;
     int lineAt(int y) const;
@@ -202,6 +215,8 @@ private:
 
     std::shared_ptr<Listing> m_listing;
     QByteArray m_folder;
+    Rows m_rows = Rows::Folder;
+    QRegularExpression m_wanted;
     QString m_message;
     std::optional<uint32_t> m_cursor;
     /// Where a range of marks started; lines of the last range, to take it back when it shrinks.

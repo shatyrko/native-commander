@@ -68,7 +68,10 @@ fn finds_a_line_and_follows_a_new_name() {
         let (old, new) = ("a/b/one.txt", "a/b/1.txt");
         nc_search_renamed(search, old.as_ptr(), old.len(), new.as_ptr(), new.len());
         assert!(nc_search_progress(search).version > progress.version);
-        // It is not there under the new name.
+        // Nobody has renamed it on the disk, so the old name comes back and the new one goes.
+        nc_search_look_again(search);
+        assert_eq!(nc_search_progress(search).found, 1);
+        fs::remove_file(temp.path().join(old)).unwrap();
         nc_search_look_again(search);
         assert_eq!(nc_search_progress(search).found, 0);
         nc_search_free(search);

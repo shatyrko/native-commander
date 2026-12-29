@@ -211,13 +211,15 @@ void MainWindow::paste() {
 
 void MainWindow::rename(Pane *pane, const QByteArray &path, const QString &newName) {
     QString problem;
-    if (m_operations.rename(path, newName.toUtf8(), &problem) == 0) {
+    const Operations::JobId job = m_operations.rename(path, newName.toUtf8(), &problem);
+    if (job == 0) {
         showProblem(this, tr("Could not rename"), problem);
         return;
     }
     // The entry goes elsewhere in the order, and the cursor with it, unless the next name is
     // being changed already.
     const QByteArray after = joined(parentOf(path), newName.toUtf8());
+    m_renames.insert(job, {path, after});
     QMetaObject::invokeMethod(
         this,
         [pane, after] {
@@ -357,8 +359,9 @@ void MainWindow::operationsChanged() {
 void MainWindow::updateExpected() {
     for (Pane *pane : m_panes) {
         QList<ExpectedFile> files;
-        for (const Operations::Expected &one : m_operations.expectedIn(pane->folder()))
-            files.append({one.name, one.folder, one.done});
+        if (!pane->showsFound())
+            for (const Operations::Expected &one : m_operations.expectedIn(pane->folder()))
+                files.append({one.name, one.folder, one.done});
         pane->list()->setExpected(files);
     }
 }
@@ -369,6 +372,12 @@ void MainWindow::jobFinished(const Operations::Job &job) {
     const bool failed = job.state == State::DoneWithFailures;
     const Operations::Failure *first = job.failures.isEmpty() ? nullptr : &job.failures.first();
 
+    const auto [from, to] = m_renames.take(job.id);
+    for (Pane *pane : m_panes) {
+        if (!from.isEmpty() && !failed)
+            pane->renamed(from, to);
+        pane->lookAgain();
+    }
     if (failed)
         markFailed(job.failedSources);
     switch (job.kind) {

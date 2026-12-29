@@ -21,8 +21,18 @@ public:
         double milliseconds = 0;
     };
 
+    /// Where a search has found an entry.
+    struct Hit {
+        QString place; ///< Its folder, seen from the one that was searched.
+        QString line;  ///< The first line that fits; empty if nobody looked for contents.
+        quint64 lineNumber = 0;
+        quint64 lineCount = 0;
+    };
+
     /// May take long; call it on a background thread.
     static Opened open(const QByteArray &path);
+    /// Takes over a listing of the core; null stays null.
+    static std::shared_ptr<Listing> adopt(NcListing *handle);
 
     bool sort(NcSortKey key, NcDirection direction);
     bool filter(const QString &text);
@@ -37,6 +47,7 @@ public:
     std::optional<NcRow> row(size_t row) const;
     std::optional<NcRow> entry(uint32_t id) const;
     std::optional<size_t> rowOfId(uint32_t id) const;
+    Hit hit(uint32_t id) const;
     std::optional<uint32_t> parent(uint32_t id) const;
     /// The path of an entry inside of the folder, and the entry for such a path.
     QByteArray path(uint32_t id) const;

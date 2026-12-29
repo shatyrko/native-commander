@@ -240,7 +240,7 @@ fn a_wrong_expression_is_explained() {
     let error = Search::start(Path::new("/"), &query)
         .unwrap_err()
         .to_string();
-    assert_eq!(error, "this is no regular expression: unclosed group");
+    assert_eq!(error, "This is not a regular expression: unclosed group");
 }
 
 #[test]
@@ -354,6 +354,11 @@ fn the_list_follows_what_is_done_with_the_files() {
     search.renamed(Path::new("src/ui"), Path::new("src/view"));
     search.look_again();
     assert!(paths(&search).contains(&"src/view/Boat.PNG".to_owned()));
+    // And back again, as an undo does it.
+    fs::rename(path.join("src/view"), path.join("src/ui")).unwrap();
+    search.look_again();
+    assert!(paths(&search).contains(&"src/ui/Boat.PNG".to_owned()));
+    assert_eq!(paths(&search).len(), 3);
 }
 
 #[test]

@@ -3,6 +3,7 @@
 #include "main_window.h"
 #include "menu.h"
 #include "quick_view.h"
+#include "search_bar.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -114,6 +115,43 @@ int main(int argc, char *argv[]) {
         wait();
         window.active()->newTab("/");
     });
+    const auto search = [&](const QString &name, const QString &contents,
+                            const std::function<void(SearchQuery &)> &narrow = {}) {
+        window.active()->startSearch(!contents.isEmpty());
+        SearchBar *bar = window.active()->searchBar();
+        SearchQuery query = bar->query();
+        query.name = name;
+        query.contents = contents;
+        if (narrow)
+            narrow(query);
+        bar->setQuery(query);
+        emit bar->queryChanged(false);
+        QTest::qWait(400);
+    };
+    window.active()->open(QFile::encodeName(folder));
+    wait();
+    picture(u"search-empty"_s, [&] { window.active()->startSearch(false); });
+    picture(u"search"_s, [&] { search(u"list"_s, {}); });
+    picture(u"search-text"_s, [&] {
+        search({}, u"scroll"_s);
+        window.list()->setFocus();
+        key(Qt::Key_Down);
+        key(Qt::Key_Down);
+        key(Qt::Key_Insert);
+    });
+    picture(u"search-chips"_s, [&] {
+        search(u"li"_s, {}, [](SearchQuery &query) {
+            query.kinds = SearchQuery::Kinds::Files;
+            query.changed = SearchQuery::Changed::Month;
+            query.size = SearchQuery::Size::Small;
+            query.hidden = true;
+            query.caseSensitive = true;
+        });
+    });
+    picture(u"search-wrong"_s,
+            [&] { search(u"(li"_s, {}, [](SearchQuery &query) { query.regex = true; }); });
+    picture(u"search-nothing"_s, [&] { search(u"no such file"_s, {}); });
+    window.active()->closeSearch();
     // Copying, in folders of its own.
     const QTemporaryDir own;
     const auto put = [&own](const QString &name, qint64 size, int age) {

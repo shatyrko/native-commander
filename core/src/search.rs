@@ -2,6 +2,8 @@
 //! them. What is found becomes a [`Listing`] whose names are paths below the folder, so a pane shows it
 //! and works with it like with any folder.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -248,24 +250,35 @@ impl Search {
         }
     }
 
-    /// Something that was found has another name now. Both are paths below the folder.
+    /// Something that was found has another name now. Both are paths below the folder. The old one is
+    /// kept like something that is gone, so an undo brings it back.
     pub fn renamed(&self, old: &Path, new: &Path) {
-        let mut changed = false;
-        for found in self.shared.found().iter_mut() {
+        let mut found = self.shared.found();
+        let mut added = Vec::new();
+        for one in found.iter_mut().filter(|one| one.there) {
             // Also what lies in a folder that was renamed.
-            let Ok(rest) = Path::new(found.entry.name()).strip_prefix(old) else {
+            let Ok(rest) = Path::new(one.entry.name()).strip_prefix(old) else {
                 continue;
             };
             let path = match rest.as_os_str().is_empty() {
                 true => new.to_owned(),
                 false => new.join(rest),
             };
-            found.entry = found.entry.renamed(path.into_os_string());
-            changed = true;
+            one.there = false;
+            added.push(Found {
+                entry: one.entry.renamed(path.into_os_string()),
+                there: true,
+            });
         }
-        if changed {
-            self.shared.version.fetch_add(1, Ordering::Release);
+        if added.is_empty() {
+            return;
         }
+        let names: HashSet<&OsStr> = added.iter().map(|one| one.entry.name()).collect();
+        found.retain(|one| !names.contains(one.entry.name()));
+        drop(names);
+        found.append(&mut added);
+        drop(found);
+        self.shared.version.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -548,7 +561,7 @@ fn matcher(text: &str, query: &Query, lines: bool) -> io::Result<RegexMatcher> {
         let reason = reason.strip_prefix("error: ").unwrap_or(reason);
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("this is no regular expression: {reason}"),
+            format!("This is not a regular expression: {reason}"),
         )
     })
 }

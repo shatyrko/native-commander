@@ -136,4 +136,6 @@ private:
     bool m_canUndo = false;
     bool m_canRedo = false;
     bool m_quitAnyway = false;
+    /// The old and the new path of every rename that is under way.
+    QHash<Operations::JobId, std::pair<QByteArray, QByteArray>> m_renames;
 };

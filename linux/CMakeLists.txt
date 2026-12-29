@@ -67,6 +67,8 @@ add_library(window STATIC
     src/places.cpp
     src/preview.cpp
     src/quick_view.cpp
+    src/search.cpp
+    src/search_bar.cpp
     src/settings_window.cpp
     src/store.cpp
     src/tab_strip.cpp
@@ -111,7 +113,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations)
+    foreach(name window operations search)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

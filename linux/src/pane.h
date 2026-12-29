@@ -2,12 +2,14 @@
 
 #include "file_list.h"
 #include "folder_watcher.h"
+#include "search.h"
 
 #include <QJsonObject>
 #include <QTimer>
 #include <QWidget>
 
 class PathBar;
+class SearchBar;
 class TabStrip;
 
 /// One side of the window: tabs, the path, how much is marked, and the list.
@@ -36,6 +38,20 @@ public:
     bool canGoBack() const { return !tab().back.isEmpty(); }
     bool canGoForward() const { return !tab().forward.isEmpty(); }
     void editPath();
+
+    /// Opens the search bar, or goes back into it. `name` is put into the field for the name.
+    void startSearch(bool contents, const QString &name = {});
+    /// Back to the folder in which the search was started.
+    void closeSearch();
+    /// Whether the search bar is open; it may still be empty.
+    bool isSearching() const { return tab().searching; }
+    /// Whether the list shows what a search has found and not a folder.
+    bool showsFound() const { return tab().search != nullptr; }
+    SearchBar *searchBar() const { return m_searchBar; }
+    /// Files may have gone or come back since the search.
+    void lookAgain();
+    /// A file or folder has another name now.
+    void renamed(const QByteArray &from, const QByteArray &to);
 
     void newTab(const QByteArray &folder, bool goThere = true);
     void closeTab(int index = -1);
@@ -73,18 +89,39 @@ protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
 
 private:
+    /// Where a person has been: a folder, or what a search has found in it.
+    struct Spot {
+        QByteArray folder;
+        QByteArray cursor;
+        std::shared_ptr<Search> search;
+    };
     struct Tab {
         QByteArray folder;
         QByteArray cursor;
         int scroll = 0;
-        QList<QByteArray> back;
-        QList<QByteArray> forward;
+        QList<Spot> back;
+        QList<Spot> forward;
         Column sort = Column::Name;
         Qt::SortOrder order = Qt::AscendingOrder;
+        bool searching = false;
+        SearchQuery query;
+        /// Null as long as there is nothing to look for; then the list shows the folder.
+        std::shared_ptr<Search> search;
+        /// The folder of the pane when the search bar was opened.
+        QByteArray searchedFrom;
     };
 
     Tab &tab() { return m_tabs[m_current]; }
     const Tab &tab() const { return m_tabs.at(m_current); }
+    Spot spot() const { return {tab().folder, m_list->cursorPath(), tab().search}; }
+    static void remember(QList<Spot> &spots, const Spot &spot);
+    void goTo(const Spot &spot);
+    /// Shows what the current tab is about, after changing to another tab or going back.
+    void arrive(const QByteArray &cursor, int scroll = -1);
+    void searchIn(const QByteArray &folder);
+    void runSearch();
+    void presentFound(const std::shared_ptr<Listing> &listing);
+    static QString titleOf(const Tab &tab);
     void leaveTab();
     void enterTab(int index);
     void load(const QByteArray &folder, const QByteArray &cursor, int scroll = -1);
@@ -97,6 +134,7 @@ private:
     void updateCount();
     void place();
     int topHeight() const;
+    void giveUpReading();
     QRect countRect() const;
     QRect plusRect() const;
 
@@ -106,12 +144,18 @@ private:
 
     TabStrip *m_strip;
     PathBar *m_path;
+    SearchBar *m_searchBar;
     FileList *m_list;
     FolderWatcher m_watcher;
     QSet<QByteArray> m_changedWhileHeld;
     QSet<QByteArray> m_refreshing;
     QSet<QByteArray> m_refreshAgain;
     QTimer m_slow;
+    /// Waits for the end of a word in the search bar.
+    QTimer m_typing;
+    /// The search whose results are in the list now.
+    std::shared_ptr<Search> m_shown;
+    bool m_foundWhileHeld = false;
 
     bool m_active = false;
     bool m_stripAlways = false;

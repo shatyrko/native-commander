@@ -25,10 +25,13 @@ namespace {
 constexpr auto pathsMimeType = "application/x-native-commander-paths"_L1;
 
 constexpr int headerHeight = 36;
+constexpr int lineHeight = 34;
 constexpr int plateMargin = 8;
 constexpr int plateRadius = 8;
 constexpr int indentWidth = 17;
 constexpr int nameLeast = 150;
+/// With the folder behind it.
+constexpr int foundNameLeast = 240;
 /// After this pause, typed letters start a new name.
 constexpr int typingPause = 900;
 
@@ -113,6 +116,12 @@ void FileList::forgetTexts() {
 
 // ---- What is shown ----
 
+void FileList::setRows(Rows rows, const QRegularExpression &wanted) {
+    m_rows = rows;
+    m_wanted = wanted;
+    forgetTexts();
+}
+
 void FileList::setListing(std::shared_ptr<Listing> listing, const QByteArray &folder,
                           const QByteArray &cursor) {
     finishRename(false);
@@ -125,7 +134,8 @@ void FileList::setListing(std::shared_ptr<Listing> listing, const QByteArray &fo
     m_expected.clear();
     forgetTexts();
     if (m_listing) {
-        m_listing->showHidden(m_hiddenShown);
+        // What a search has found, the person wants to see.
+        m_listing->showHidden(m_hiddenShown || m_rows != Rows::Folder);
         m_listing->filter(m_filter);
         // A new listing is in name order already.
         if (m_sortColumn != Column::Name || m_sortOrder != Qt::AscendingOrder)
@@ -223,7 +233,7 @@ void FileList::setHiddenShown(bool shown) {
     if (shown == m_hiddenShown)
         return;
     m_hiddenShown = shown;
-    if (!m_listing)
+    if (!m_listing || m_rows != Rows::Folder)
         return;
     const int line = lineOf(m_cursor);
     m_listing->showHidden(shown);
@@ -400,7 +410,7 @@ void FileList::markToAnchor(int line) {
 // ---- Geometry ----
 
 int FileList::rowHeight() const {
-    return px(34);
+    return px(m_rows == Rows::FoundLines ? 54 : lineHeight);
 }
 
 int FileList::listTop() const {
@@ -476,9 +486,10 @@ QList<FileList::Place> FileList::places() const {
             sum += shown.at(i) ? px(m_columns.width.at(i)) : 0;
         return sum;
     };
+    const int least = px(m_rows == Rows::Folder ? nameLeast : foundNameLeast);
     // A narrow pane keeps the name readable first, and the size longest.
     for (const Column column : {Column::Kind, Column::Modified, Column::Size})
-        if (right - left - needed() < px(nameLeast))
+        if (right - left - needed() < least)
             shown[indexOf(column)] = false;
 
     QList<Place> places;
@@ -542,6 +553,8 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
     // The end of a name is often what tells two files apart.
     texts.name = metrics.elidedText(name, Qt::ElideMiddle, qMax(width, px(24)));
     texts.nameWidth = metrics.horizontalAdvance(texts.name);
+    if (m_rows != Rows::Folder && row.depth == 0)
+        addHit(texts, row, width);
     if (row.has_size)
         texts.size = formatSize(row.size);
     if (row.has_modified)
@@ -561,6 +574,50 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
     }
     texts.icon = iconForName(name);
     return *m_texts.insert(row.id, texts);
+}
+
+/// The folder of something that was found stands behind its name, and the line of a text below it.
+void FileList::addHit(Texts &texts, const NcRow &row, int width) const {
+    const Listing::Hit hit = m_listing->hit(row.id);
+    const QFontMetrics small(m_smallFont);
+    const int gap = px(12);
+    if (!hit.place.isEmpty()) {
+        // The name comes first, but a little of the folder is always there.
+        const int least = qMin(small.horizontalAdvance(hit.place), px(76));
+        if (texts.nameWidth > width - gap - least) {
+            const QFontMetrics metrics(isFolderLike(row) ? m_folderFont : m_font);
+            texts.name = metrics.elidedText(displayName(row), Qt::ElideMiddle, width - gap - least);
+            texts.nameWidth = metrics.horizontalAdvance(texts.name);
+        }
+        // The end of the way says more than its beginning.
+        texts.place = small.elidedText(hit.place, Qt::ElideLeft, width - texts.nameWidth - gap);
+    }
+    if (hit.line.isEmpty())
+        return;
+    if (hit.lineCount > 1)
+        texts.lineRest = tr("%1 lines").arg(formatCount(static_cast<qint64>(hit.lineCount)));
+    const Place last = places().constLast();
+    const int room = last.left + last.width - nameLeft(0) -
+                     (texts.lineRest.isEmpty() ? 0 : small.horizontalAdvance(texts.lineRest) + gap);
+
+    const QString number = QString::number(hit.lineNumber) + u"  "_s;
+    QString line = hit.line;
+    const QRegularExpressionMatch match = m_wanted.match(line);
+    const int start = static_cast<int>(match.capturedStart());
+    const int wanted = small.horizontalAdvance(match.captured());
+    if (match.hasMatch()) {
+        int before =
+            small.horizontalAdvance(number + line, static_cast<int>(number.size()) + start);
+        if (before + wanted > room * 3 / 4) {
+            // What was looked for must be seen, so the line begins shortly before it.
+            const QString lead = small.elidedText(line.first(start), Qt::ElideLeft, room / 3);
+            line = lead + line.sliced(start);
+            before = small.horizontalAdvance(number + lead);
+        }
+        texts.wantedLeft = before;
+        texts.wantedWidth = qMin(wanted, room - before);
+    }
+    texts.line = small.elidedText(number + line, Qt::ElideRight, room);
 }
 
 void FileList::paintEvent(QPaintEvent *event) {
@@ -696,9 +753,19 @@ void FileList::drawLine(QPainter &painter, int line, const QList<Place> &places)
             painter.setFont(folder ? m_folderFont : m_font);
             painter.setPen(row->target == NC_TARGET_BROKEN && !strong ? colors.danger : text);
             where.setLeft(nameLeft(row->depth));
+            if (!texts.line.isEmpty())
+                where.setHeight(px(lineHeight));
             painter.drawText(where, Qt::AlignVCenter | Qt::AlignLeft, texts.name);
+            if (!texts.place.isEmpty()) {
+                painter.setFont(m_smallFont);
+                painter.setPen(second);
+                painter.drawText(where.adjusted(texts.nameWidth + px(12), 0, 0, 0),
+                                 Qt::AlignVCenter | Qt::AlignLeft, texts.place);
+            }
             continue;
         }
+        if (!texts.line.isEmpty())
+            where.setHeight(px(lineHeight));
         const QString &value = place.column == Column::Kind   ? texts.kind
                                : place.column == Column::Size ? texts.size
                                                               : texts.modified;
@@ -708,6 +775,23 @@ void FileList::drawLine(QPainter &painter, int line, const QList<Place> &places)
                          Qt::AlignVCenter |
                              (isRightAligned(place.column) ? Qt::AlignRight : Qt::AlignLeft),
                          value);
+    }
+    if (!texts.line.isEmpty()) {
+        // The line has the whole width: it says more than a date.
+        painter.setFont(m_smallFont);
+        QRect where(nameLeft(0), rect.top() + px(lineHeight - 6), 0, px(20));
+        where.setRight(places.constLast().left + places.constLast().width);
+        if (texts.wantedWidth > 0) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(strong ? withAlpha(colors.onAccent, 0.24)
+                                    : withAlpha(colors.accent, 0.34));
+            painter.drawRoundedRect(QRect(where.left() + texts.wantedLeft - px(2), where.top(),
+                                          texts.wantedWidth + px(4), where.height()),
+                                    px(4), px(4));
+        }
+        painter.setPen(second);
+        painter.drawText(where, Qt::AlignVCenter | Qt::AlignLeft, texts.line);
+        painter.drawText(where, Qt::AlignVCenter | Qt::AlignRight, texts.lineRest);
     }
     painter.setOpacity(1);
 }
@@ -1212,8 +1296,8 @@ void FileList::placeRename() {
     const Place name = places().constFirst();
     const int left = nameLeft(row->depth) - px(6);
     m_rename->setGeometry(left, line.top() + px(3), name.left + name.width - left,
-                          line.height() - px(6));
-    m_renameProblem->move(left, line.bottom() + px(3));
+                          px(lineHeight - 6));
+    m_renameProblem->move(left, line.top() + px(lineHeight + 2));
 }
 
 /// Ends the change of a name. `go` opens the name of the next (1) or previous (-1) entry after it.

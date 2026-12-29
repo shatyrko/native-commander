@@ -2,6 +2,7 @@
 
 #include "format.h"
 #include "path_bar.h"
+#include "search_bar.h"
 #include "tab_strip.h"
 #include "theme.h"
 
@@ -21,6 +22,9 @@ constexpr int radius = 12;
 constexpr int pathHeight = 32;
 constexpr int countHeight = 24;
 constexpr qsizetype historyLength = 100;
+/// So many searches keep what they have found while the person is elsewhere.
+constexpr int searchesKept = 3;
+constexpr int typingPause = 120;
 
 /// Reads a folder on another thread; the answer comes on the thread of `context`, and not at all if
 /// that is gone by then.
@@ -45,13 +49,15 @@ QString tabTitle(const QByteArray &folder) {
 
 Pane::Pane(QWidget *parent)
     : QWidget(parent), m_tabs{Tab{}}, m_strip(new TabStrip(this)), m_path(new PathBar(this)),
-      m_list(new FileList(this)) {
+      m_searchBar(new SearchBar(this)), m_list(new FileList(this)) {
     m_strip->hide();
+    m_searchBar->hide();
     m_slow.setSingleShot(true);
     m_slow.setInterval(300);
     connect(&m_slow, &QTimer::timeout, this, [this] {
         // Only when it takes long: a text that flashes up says nothing.
-        if (m_reading && m_list->folder() != tab().folder) {
+        if (m_reading && !tab().search && m_list->folder() != tab().folder) {
+            m_list->setRows(FileList::Rows::Folder);
             m_list->setListing(nullptr, tab().folder);
             m_list->setMessage(tr("Reading folder…"));
         }
@@ -78,13 +84,39 @@ Pane::Pane(QWidget *parent)
     connect(m_list, &FileList::sortChanged, this, &Pane::stateChanged);
     connect(m_list, &FileList::columnsChanged, this, &Pane::stateChanged);
     connect(m_list, &FileList::released, this, [this] {
+        if (std::exchange(m_foundWhileHeld, false) && tab().search)
+            tab().search->list();
         const QSet<QByteArray> changed = std::exchange(m_changedWhileHeld, {});
         for (const QByteArray &folder : changed)
             folderChangedOnDisk(folder);
     });
 
-    connect(m_path, &PathBar::folderWanted, this,
-            [this](const QByteArray &folder) { open(folder); });
+    connect(m_path, &PathBar::folderWanted, this, [this](const QByteArray &folder) {
+        // The path says where to look while the search bar is open.
+        if (isSearching())
+            searchIn(folder);
+        else
+            open(folder);
+    });
+    m_typing.setSingleShot(true);
+    m_typing.setInterval(typingPause);
+    connect(&m_typing, &QTimer::timeout, this, &Pane::runSearch);
+    connect(m_searchBar, &SearchBar::activated, this, &Pane::activationWanted);
+    connect(m_searchBar, &SearchBar::closeWanted, this, &Pane::closeSearch);
+    connect(m_searchBar, &SearchBar::folderWanted, this, &Pane::searchIn);
+    connect(m_searchBar, &SearchBar::queryChanged, this, [this](bool typing) {
+        tab().query = m_searchBar->query();
+        if (typing)
+            m_typing.start();
+        else
+            runSearch();
+        place();
+    });
+    connect(m_searchBar, &SearchBar::listWanted, this, [this] {
+        if (m_typing.isActive())
+            runSearch();
+        m_list->setFocus();
+    });
     connect(m_path, &PathBar::menuWanted, this, &Pane::pathMenuWanted);
     connect(m_path, &PathBar::finished, this, [this] { m_list->setFocus(); });
 
@@ -119,13 +151,22 @@ void Pane::open(const QByteArray &folder, const QByteArray &cursor) {
     if (folder.isEmpty())
         return;
     Tab &now = tab();
-    if (!now.folder.isEmpty() && now.folder != folder) {
-        now.back.append(now.folder);
-        if (now.back.size() > historyLength)
-            now.back.removeFirst();
+    if (!now.folder.isEmpty() && (now.folder != folder || now.search)) {
+        remember(now.back, spot());
         now.forward.clear();
     }
+    now.searching = false;
     load(folder, cursor);
+}
+
+void Pane::remember(QList<Spot> &spots, const Spot &spot) {
+    spots.append(spot);
+    if (spots.size() > historyLength)
+        spots.removeFirst();
+    int searches = 0;
+    for (qsizetype i = spots.size() - 1; i >= 0; --i)
+        if (spots.at(i).search && ++searches > searchesKept)
+            spots[i].search.reset();
 }
 
 void Pane::reveal(const QByteArray &path) {
@@ -134,21 +175,14 @@ void Pane::reveal(const QByteArray &path) {
 
 void Pane::load(const QByteArray &folder, const QByteArray &cursor, int scroll) {
     tab().folder = folder;
+    tab().search.reset();
     m_wantedCursor = cursor;
     m_wantedScroll = scroll;
-    m_expectedCursor.clear();
-    m_changedWhileHeld.clear();
-    m_refreshing.clear();
-    m_refreshAgain.clear();
-    m_path->setPath(folder);
-    updateTabs();
-    place();
-
-    m_reading = true;
+    giveUpReading();
     m_slow.start();
     // Before reading, or a file that appears meanwhile would be missed.
     m_watcher.watch({folder});
-    const int request = ++m_request;
+    const int request = m_request;
     readFolder(this, folder, [this, request, folder](const Listing::Opened &result) {
         if (request == m_request)
             present(folder, result);
@@ -157,7 +191,28 @@ void Pane::load(const QByteArray &folder, const QByteArray &cursor, int scroll) 
     emit stateChanged();
 }
 
+/// Whatever was asked for before is about something else now.
+void Pane::giveUpReading() {
+    ++m_request;
+    m_expectedCursor.clear();
+    m_changedWhileHeld.clear();
+    m_foundWhileHeld = false;
+    m_refreshing.clear();
+    m_refreshAgain.clear();
+    m_typing.stop();
+    m_slow.stop();
+    m_reading = true;
+    if (!isSearching() && m_searchBar->hasKeys())
+        m_list->setFocus();
+    m_searchBar->setVisible(isSearching());
+    m_path->setPath(folder());
+    updateTabs();
+    place();
+}
+
 void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
+    m_shown.reset();
+    m_list->setRows(FileList::Rows::Folder);
     m_reading = false;
     m_slow.stop();
     m_readMilliseconds = result.milliseconds;
@@ -183,6 +238,10 @@ void Pane::present(const QByteArray &folder, const Listing::Opened &result) {
 }
 
 void Pane::reread() {
+    if (tab().search) {
+        runSearch();
+        return;
+    }
     if (!m_list->listing()) {
         load(folder(), m_wantedCursor);
         return;
@@ -272,7 +331,8 @@ void Pane::openInside(uint32_t id) {
 void Pane::watchFolders() {
     QSet<QByteArray> folders;
     if (const Listing *listing = m_list->listing()) {
-        folders.insert(folder());
+        if (!m_shown)
+            folders.insert(folder());
         for (const uint32_t id : listing->openedFolders())
             folders.insert(joined(folder(), listing->path(id)));
     }
@@ -280,6 +340,10 @@ void Pane::watchFolders() {
 }
 
 void Pane::goUp() {
+    if (showsFound()) {
+        closeSearch();
+        return;
+    }
     const QByteArray from = folder();
     if (from.size() > 1)
         open(parentOf(from), nameOf(from));
@@ -288,19 +352,190 @@ void Pane::goUp() {
 void Pane::goBack() {
     if (!canGoBack())
         return;
-    const QByteArray from = folder();
-    const QByteArray to = tab().back.takeLast();
-    tab().forward.append(from);
-    load(to, parentOf(from) == to ? nameOf(from) : QByteArray());
+    const Spot to = tab().back.takeLast();
+    remember(tab().forward, spot());
+    goTo(to);
 }
 
 void Pane::goForward() {
     if (!canGoForward())
         return;
-    const QByteArray from = folder();
-    const QByteArray to = tab().forward.takeLast();
-    tab().back.append(from);
-    load(to, parentOf(from) == to ? nameOf(from) : QByteArray());
+    const Spot to = tab().forward.takeLast();
+    remember(tab().back, spot());
+    goTo(to);
+}
+
+void Pane::goTo(const Spot &to) {
+    Tab &now = tab();
+    // From a folder up to its parent, the cursor goes to that folder.
+    const bool up = !now.search && !to.search && parentOf(now.folder) == to.folder;
+    const QByteArray cursor = up ? nameOf(now.folder) : to.cursor;
+    now.folder = to.folder;
+    now.search = to.search;
+    now.searching = to.search != nullptr;
+    if (to.search) {
+        now.query = to.search->query();
+        now.searchedFrom = to.folder;
+    }
+    arrive(cursor);
+}
+
+void Pane::arrive(const QByteArray &cursor, int scroll) {
+    const Tab &now = tab();
+    if (now.searching)
+        m_searchBar->setQuery(now.query);
+    if (!now.search) {
+        load(QByteArray(now.folder), cursor, scroll);
+        return;
+    }
+    m_wantedCursor = cursor;
+    m_wantedScroll = scroll;
+    m_shown.reset();
+    giveUpReading();
+    now.search->list();
+    now.search->lookAgain();
+    emit folderChanged();
+    emit stateChanged();
+}
+
+// ---- Searching ----
+
+void Pane::startSearch(bool contents, const QString &name) {
+    Tab &now = tab();
+    if (!now.searching) {
+        now.searching = true;
+        now.searchedFrom = now.folder;
+        now.query = SearchQuery();
+        now.query.name = name;
+        now.query.hidden = m_list->isHiddenShown();
+        m_searchBar->setQuery(now.query);
+        m_searchBar->show();
+        place();
+        if (!name.isEmpty())
+            runSearch();
+    }
+    m_searchBar->takeKeys(contents);
+}
+
+void Pane::closeSearch() {
+    Tab &now = tab();
+    if (!now.searching)
+        return;
+    now.searching = false;
+    if (now.search || now.folder != now.searchedFrom) {
+        load(QByteArray(now.searchedFrom), {});
+    } else {
+        m_typing.stop();
+        m_searchBar->hide();
+        place();
+    }
+    m_list->setFocus();
+}
+
+void Pane::searchIn(const QByteArray &folder) {
+    tab().folder = folder;
+    if (tab().query.isEmpty())
+        load(folder, {});
+    else
+        runSearch();
+}
+
+void Pane::runSearch() {
+    m_typing.stop();
+    Tab &now = tab();
+    m_searchBar->setProblem({});
+    if (now.query.isEmpty()) {
+        if (now.search)
+            load(QByteArray(now.folder), {});
+        return;
+    }
+    QString problem;
+    const std::shared_ptr<Search> search = Search::start(now.folder, now.query, &problem);
+    if (!search) {
+        m_searchBar->setProblem(problem);
+        place();
+        return;
+    }
+    if (now.search)
+        now.search->stop();
+    now.search = search;
+    // What was found before stays in the list until the first answer.
+    const Search *raw = search.get();
+    connect(raw, &Search::listed, this, [this, raw](const std::shared_ptr<Listing> &listing) {
+        if (tab().search.get() == raw)
+            presentFound(listing);
+    });
+    connect(raw, &Search::progressed, this, [this, raw] {
+        if (tab().search.get() == raw && m_shown.get() == raw)
+            updateCount();
+    });
+    m_wantedCursor.clear();
+    m_wantedScroll = -1;
+    giveUpReading();
+    m_watcher.watch({});
+    emit folderChanged();
+    emit stateChanged();
+}
+
+void Pane::presentFound(const std::shared_ptr<Listing> &listing) {
+    const std::shared_ptr<Search> &search = tab().search;
+    if (m_shown == search && m_list->listing()) {
+        if (m_list->isHeldStill()) {
+            m_foundWhileHeld = true;
+            return;
+        }
+        // Whoever has not moved yet stays on the first line while more comes in.
+        const Listing *before = m_list->listing();
+        const auto cursor = m_list->cursor();
+        const bool atStart = !cursor || before->rowOfId(*cursor) == 0;
+        m_list->refresh(listing);
+        if (atStart)
+            if (const auto first = listing->row(0))
+                m_list->setCursor(first->id);
+        if (!m_expectedCursor.isEmpty())
+            expectCursor(m_expectedCursor);
+    } else {
+        const SearchQuery &query = search->query();
+        QRegularExpression wanted;
+        if (!query.contents.isEmpty()) {
+            wanted.setPattern(query.regex ? query.contents
+                                          : QRegularExpression::escape(query.contents));
+            wanted.setPatternOptions(query.caseSensitive
+                                         ? QRegularExpression::NoPatternOption
+                                         : QRegularExpression::CaseInsensitiveOption);
+        }
+        m_shown = search;
+        m_reading = false;
+        m_list->setRows(
+            query.contents.isEmpty() ? FileList::Rows::Found : FileList::Rows::FoundLines, wanted);
+        m_list->setListing(listing, folder(), m_wantedCursor);
+        if (m_wantedScroll >= 0)
+            m_list->setScrollPosition(m_wantedScroll);
+        emit opened({});
+    }
+    watchFolders();
+    updateCount();
+}
+
+void Pane::lookAgain() {
+    if (tab().search)
+        tab().search->lookAgain();
+}
+
+void Pane::renamed(const QByteArray &from, const QByteArray &to) {
+    if (tab().search)
+        tab().search->renamed(from, to);
+}
+
+QString Pane::titleOf(const Tab &tab) {
+    if (!tab.search)
+        return tabTitle(tab.folder);
+    const SearchQuery &query = tab.search->query();
+    const QString name = query.name.trimmed();
+    return tr("Search: %1")
+        .arg(!name.isEmpty()             ? name
+             : !query.contents.isEmpty() ? query.contents
+                                         : tabTitle(tab.folder));
 }
 
 void Pane::editPath() {
@@ -324,7 +559,7 @@ void Pane::enterTab(int index) {
     leaveTab();
     m_current = index;
     m_list->sortBy(tab().sort, tab().order);
-    load(tab().folder, tab().cursor, tab().scroll);
+    arrive(tab().cursor, tab().scroll);
 }
 
 void Pane::newTab(const QByteArray &folder, bool goThere) {
@@ -350,13 +585,21 @@ void Pane::closeTab(int index) {
     m_closed.append(m_tabs.at(index));
     if (m_closed.size() > 20)
         m_closed.removeFirst();
+    // Only the folder comes back; the results could take much memory until then.
+    Tab &closed = m_closed.last();
+    if (closed.searching)
+        closed.folder = closed.searchedFrom;
+    closed.search.reset();
+    closed.searching = false;
+    closed.back.clear();
+    closed.forward.clear();
     const bool current = index == m_current;
     m_tabs.removeAt(index);
     if (index < m_current || m_current >= m_tabs.size())
         --m_current;
     if (current) {
         m_list->sortBy(tab().sort, tab().order);
-        load(tab().folder, tab().cursor, tab().scroll);
+        arrive(tab().cursor, tab().scroll);
     }
     updateTabs();
     place();
@@ -391,7 +634,7 @@ void Pane::setTabStripAlways(bool always) {
 void Pane::updateTabs() {
     QStringList titles;
     for (const Tab &tab : std::as_const(m_tabs))
-        titles << tabTitle(tab.folder);
+        titles << titleOf(tab);
     m_strip->setTabs(titles, m_current);
     m_strip->setVisible(m_stripAlways || m_tabs.size() > 1);
 }
@@ -406,7 +649,9 @@ QJsonObject Pane::state() const {
         const Column sort = current ? m_list->sortColumn() : tab.sort;
         const Qt::SortOrder order = current ? m_list->sortOrder() : tab.order;
         tabs.append(QJsonObject{
-            {u"folder"_s, QString::fromLatin1(tab.folder.toPercentEncoding("/ "))},
+            {u"folder"_s,
+             QString::fromLatin1(
+                 (tab.searching ? tab.searchedFrom : tab.folder).toPercentEncoding("/ "))},
             {u"sort"_s, static_cast<int>(sort)},
             {u"descending"_s, order == Qt::DescendingOrder},
         });
@@ -474,13 +719,33 @@ void Pane::updateCount() {
             if (marks.bytes > 0)
                 m_countRest = formatSize(marks.bytes) + u"  ·  "_s;
         }
+        const bool found = m_shown != nullptr;
         if (!m_list->filter().isEmpty())
-            m_countRest += tr("%1 of %2 items").arg(formatCount(shown), formatCount(total));
+            m_countRest += (found ? tr("%1 of %2 found") : tr("%1 of %2 items"))
+                               .arg(formatCount(shown), formatCount(total));
+        else if (found)
+            m_countRest += tr("%1 found").arg(formatCount(total));
         else
             m_countRest += total == 1 ? tr("1 item") : tr("%1 items").arg(formatCount(total));
         // Their rows are below the last one, which can be far away.
         if (const qsizetype expected = m_list->expectedCount(); expected > 0)
             m_countRest += u"  ·  "_s + tr("%1 arriving").arg(formatCount(expected));
+        if (found) {
+            const NcSearchProgress progress = m_shown->progress();
+            if (progress.running)
+                m_countRest +=
+                    u"  ·  "_s + tr("looking… %1 so far")
+                                     .arg(formatCount(static_cast<qint64>(progress.looked_at)));
+            if (progress.cut_off)
+                m_countRest += u"  ·  "_s + tr("there is more");
+            if (progress.unreadable > 0)
+                m_countRest +=
+                    u"  ·  "_s + tr("%1 could not be read")
+                                     .arg(formatCount(static_cast<qint64>(progress.unreadable)));
+            m_list->setMessage(total > 0          ? QString()
+                               : progress.running ? tr("Looking…")
+                                                  : tr("Nothing was found"));
+        }
         if (!listing->isComplete())
             m_countRest += u"  ·  "_s + tr("the folder could not be read completely");
     }
@@ -513,7 +778,13 @@ void Pane::place() {
     const int room = width() - 2 * margin - (m_strip->isHidden() ? px(34) : 0);
     m_path->setGeometry(margin, top, qMin(m_path->sizeHint().width(), room),
                         m_path->sizeHint().height());
-    const int listTop = topHeight();
+    int listTop = topHeight();
+    if (!m_searchBar->isHidden()) {
+        const int wide = width() - 2 * margin;
+        const int tall = m_searchBar->heightFor(wide);
+        m_searchBar->setGeometry(margin, listTop + px(8), wide, tall);
+        listTop += tall + px(10);
+    }
     m_list->setGeometry(2, listTop, width() - 4, height() - listTop - px(8));
 }
 

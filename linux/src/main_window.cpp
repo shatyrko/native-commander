@@ -110,7 +110,7 @@ void MainWindow::connectPane(int index) {
     connect(pane, &Pane::fileActivated, this, &MainWindow::openFile);
     connect(pane, &Pane::folderChanged, this, &MainWindow::updateFolder);
     connect(pane, &Pane::opened, this, [this, pane](const QString &error) {
-        if (error.isEmpty())
+        if (error.isEmpty() && !pane->showsFound())
             rememberFolder(pane->folder());
         updateExpected();
         updateFilterCount();
@@ -133,7 +133,12 @@ void MainWindow::connectPane(int index) {
     });
     connect(pane, &Pane::marksMenuWanted, this, &MainWindow::showMarksMenu);
     connect(pane->list(), &FileList::marksChanged, this, &MainWindow::updateFilterCount);
-    connect(pane->list(), &FileList::escaped, this, [this] { m_toolbar->filter()->clear(); });
+    connect(pane->list(), &FileList::escaped, this, [this, pane] {
+        if (filter()->text().isEmpty())
+            pane->closeSearch();
+        else
+            filter()->clear();
+    });
     connect(pane->list(), &FileList::dropped, this, &MainWindow::filesDropped);
     connect(
         pane->list(), &FileList::renameWanted, this,
@@ -216,6 +221,19 @@ void MainWindow::addNavigationCommands() {
                    [this] { showGoTo(); });
     m_commands.add(u"go.path"_s, go, tr("Edit Path"), Icon::Pencil, u"Ctrl+L Alt+D"_s,
                    [this] { active()->editPath(); });
+    m_commands.add(u"go.search"_s, go, tr("Search Files…"), Icon::Search, u"Ctrl+Shift+S Alt+F7"_s,
+                   [this] {
+                       // Whoever has filtered this folder now looks for the same thing below it.
+                       const QString wanted = filter()->text();
+                       filter()->clear();
+                       active()->startSearch(false, wanted);
+                   });
+    m_commands.add(u"go.searchText"_s, go, tr("Search Text in Files…"), Icon::Text,
+                   u"Ctrl+Shift+F"_s, [this] { active()->startSearch(true); });
+    m_commands
+        .add(u"go.reveal"_s, go, tr("Show in Its Folder"), Icon::Go, u"Ctrl+Shift+O"_s,
+             [this] { active()->reveal(joined(active()->folder(), list()->cursorPath())); })
+        .possible = [this] { return active()->showsFound() && list()->cursor(); };
     m_commands.add(u"go.refresh"_s, go, tr("Refresh"), Icon::Refresh, u"Ctrl+R"_s,
                    [this] { active()->reread(); });
     m_commands.add(u"go.inOther"_s, go, tr("Open in Other Pane"), Icon::TwoPanes,
@@ -356,8 +374,8 @@ void MainWindow::addViewCommands() {
                  applySettings();
              })
         .on = [this] { return m_store.settings.hiddenShown; };
-    m_commands.add(u"view.filter"_s, view, tr("Filter by Name"), Icon::Search,
-                   u"Ctrl+F Ctrl+S Alt+F7"_s, [this] {
+    m_commands.add(u"view.filter"_s, view, tr("Filter by Name"), Icon::Search, u"Ctrl+F Ctrl+S"_s,
+                   [this] {
                        m_toolbar->filter()->setFocus();
                        m_toolbar->filter()->selectAll();
                    });
@@ -434,7 +452,9 @@ void MainWindow::activate(int index) {
     pane(1 - index)->setActive(false);
     if (m_onePane)
         place();
-    if (!Dialog::isAnyOpen())
+    // A field of the pane that has the keys already keeps them.
+    const QWidget *keys = focusWidget();
+    if (!Dialog::isAnyOpen() && !(keys && active()->isAncestorOf(keys)))
         list()->setFocus();
     updateFolder();
     updateFilterCount();
@@ -619,6 +639,10 @@ void MainWindow::resizeEvent(QResizeEvent *) {
 void MainWindow::changeEvent(QEvent *event) {
     if (event->type() == QEvent::WindowStateChange)
         place();
+    // Other programs may have changed what a search had found. Folders are watched, this is not.
+    if (event->type() == QEvent::ActivationChange && isActiveWindow())
+        for (Pane *pane : m_panes)
+            pane->lookAgain();
     QWidget::changeEvent(event);
 }
 
@@ -768,7 +792,8 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
     };
     if (onEntry) {
         if (marks.count <= 1)
-            add({"go.open", "file.view", "file.edit", "tab.newFromFolder", "go.inOther"});
+            add({"go.open", "go.reveal", "file.view", "file.edit", "tab.newFromFolder",
+                 "go.inOther"});
         add({"edit.copy", "edit.cut", "edit.paste"});
         add({"file.copy", "file.move", "file.copyHere"});
         if (marks.count > 1)
@@ -779,7 +804,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         add({"file.trash"});
     } else {
         add({"file.newFolder", "file.newFile"});
-        add({"edit.paste", "go.refresh"});
+        add({"edit.paste", "go.refresh", "go.search"});
         add({"mark.all", "mark.opposite", "mark.pattern"});
         add({"tab.new", "edit.copyFolderPath"});
     }
