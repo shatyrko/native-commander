@@ -1,0 +1,47 @@
+# Builds and installs the newest state of the main branch:
+#   cd linux/packaging/arch && makepkg -si
+pkgname=native-commander-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A fast file manager with two panes"
+arch=(x86_64 aarch64)
+url="https://github.com/shatyrko/native-commander"
+# Not decided yet.
+license=(LicenseRef-none)
+# Quick View shows PDF files with a part of qt6-webengine.
+depends=(gcc-libs glibc hicolor-icon-theme qt6-base qt6-webengine)
+makedepends=(cargo cmake git ninja)
+optdepends=("qt6-svg: icons of the desktop's theme"
+            "qt6-wayland: windows on Wayland")
+provides=(native-commander)
+conflicts=(native-commander)
+# Without a second package for debugging.
+options=(!debug)
+source=("native-commander::git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+    cd native-commander
+    printf '%s.r%s.g%s' \
+        "$(sed -n 's/^project(native-commander VERSION \([0-9.]*\).*/\1/p' linux/CMakeLists.txt)" \
+        "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd native-commander
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cmake -S native-commander/linux -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+}

@@ -69,6 +69,8 @@ linux/build/native-commander [left [right]]        # open the window after that
 QT_QPA_PLATFORM=offscreen linux/test.sh            # without opening a window
 ```
 
+On Arch, `cd linux/packaging/arch && makepkg -si` builds and installs a package from the main branch.
+
 For systems with an older Qt there is an AppImage that brings its own. It is built in a container:
 
 ```
