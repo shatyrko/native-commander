@@ -694,6 +694,63 @@ impl Worker {
             .map_or(usize::MAX, |journal| journal.fact(fact))
     }
 
+    /// Makes a folder that did not exist and writes it down. `path` is the full path of `name`.
+    pub fn create_folder(
+        &mut self,
+        folder: &OwnedFd,
+        path: &Path,
+        name: &OsStr,
+        mode: u32,
+    ) -> sys::Result<sys::Info> {
+        self.makes(path);
+        let made = sys::create_folder(folder, name, mode).and_then(|()| sys::info_at(folder, name));
+        match &made {
+            Ok(info) => {
+                self.fact(&Fact::MadeFolder {
+                    path: path.to_owned(),
+                    inode: info.item.inode,
+                });
+            }
+            Err(_) => self.makes(Path::new("")),
+        }
+        made
+    }
+
+    /// The same for an empty file.
+    pub fn create_file(
+        &mut self,
+        folder: &OwnedFd,
+        path: &Path,
+        name: &OsStr,
+        mode: u32,
+    ) -> sys::Result<sys::Info> {
+        self.makes(path);
+        let made = sys::create_file(folder, name, mode).and_then(sys::info_of);
+        match &made {
+            Ok(info) => {
+                self.fact(&Fact::MadeFile {
+                    path: path.to_owned(),
+                    item: info.item,
+                });
+            }
+            Err(_) => self.makes(Path::new("")),
+        }
+        made
+    }
+
+    /// Something is about to come back from the trash.
+    pub fn restores(&mut self, path: &Path, place: &Place) {
+        if let Some(journal) = &mut self.journal {
+            journal.restores(path, place);
+        }
+    }
+
+    fn makes(&mut self, path: &Path) {
+        if let Some(journal) = &mut self.journal {
+            journal.makes(path);
+        }
+    }
+
     /// It did not happen.
     pub fn void(&mut self, fact: usize) {
         if let Some(journal) = &mut self.journal {

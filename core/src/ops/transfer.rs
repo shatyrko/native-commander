@@ -87,6 +87,25 @@ pub struct Options {
     pub is_shallow: bool,
 }
 
+/// What a person has decided, for the journal. The usual answers need not be written down.
+pub fn decisions(
+    comparison: &Comparison,
+    answers: &[Option<Answer>],
+    kind: TransferKind,
+) -> Vec<Decided> {
+    let pairs = comparison.taken.iter().zip(answers);
+    pairs
+        .filter(|(taken, answer)| **answer != default_answer(taken.conflict.relation, kind))
+        .filter_map(|(taken, answer)| {
+            Some(Decided {
+                target: taken.conflict.target.clone(),
+                answer: (*answer)?,
+                item: taken.item,
+            })
+        })
+        .collect()
+}
+
 /// Something that an earlier run of the same job made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ours {
@@ -347,7 +366,6 @@ impl<'w> Transfer<'w> {
             bytes: now.bytes + before.bytes,
         };
         self.worker.job.set_totals(total, false);
-        self.write_down(answers);
         self.worker.job.set_view(self.view.clone());
         self.take_turn(answers)?;
         for index in 0..self.tree.tops().len() {
@@ -368,26 +386,6 @@ impl<'w> Transfer<'w> {
         }
         self.remove_folders_around();
         self.confirm_the_rest()
-    }
-
-    /// What a person decided has to be known after a crash as well.
-    fn write_down(&mut self, answers: &[Option<Answer>]) {
-        let Some(journal) = &mut self.worker.journal else {
-            return;
-        };
-        if self.options.replace_for_good {
-            journal.replaces_for_good();
-        }
-        for (taken, answer) in self.comparison.taken.iter().zip(answers) {
-            let usual = default_answer(taken.conflict.relation, self.kind);
-            if let Some(answer) = answer.filter(|_| *answer != usual) {
-                journal.decided(&Decided {
-                    target: taken.conflict.target.clone(),
-                    answer,
-                    item: taken.item,
-                });
-            }
-        }
     }
 
     /// Small copies and everything that only renames start at once. Others take turns.
@@ -494,14 +492,21 @@ impl<'w> Transfer<'w> {
         Stop::Fail(Failure::system(self.target_path(node), error))
     }
 
-    /// The node gets another name than expected.
+    /// The node will get this name if it is free. If it is not the expected one, the journal has to know
+    /// before: after a crash nobody could tell whose file `photo (2).jpg` is.
+    fn try_name(&mut self, node: u32, name: &OsStr) {
+        if self.view.name(node) != name {
+            let target = self.target_folder_path(node).join(name);
+            if let Some(journal) = &mut self.worker.journal {
+                journal.alias(&self.tree.path(node), &target);
+            }
+        }
+    }
+
+    /// The node has got this name.
     fn rename_node(&mut self, node: u32, name: &OsStr) {
         if self.view.name(node) != name {
             lock(&self.view.names).insert(node, name.to_owned());
-            let (source, target) = (self.tree.path(node), self.target_path(node));
-            if let Some(journal) = &mut self.worker.journal {
-                journal.alias(&source, &target);
-            }
         }
     }
 
@@ -790,7 +795,7 @@ impl<'w> Transfer<'w> {
         }
         let folder = self.target_folder(node)?;
         let expected = self.view.name(node);
-        let name = match want {
+        let info = match want {
             Want::Replace(target) => {
                 let unfinished = self.unfinished_name(node);
                 sys::create_folder(&*folder, &unfinished, 0o700)
@@ -802,48 +807,53 @@ impl<'w> Transfer<'w> {
                     }
                     None => 0,
                 };
+                let info = sys::info_at(&*folder, &unfinished)
+                    .map_err(|error| self.target_failed(node, error))?;
                 self.whole = Some(Whole {
                     node,
-                    unfinished: unfinished.clone(),
+                    unfinished,
                     target,
                     first_fact,
                 });
-                unfinished
+                let path = self.target_path(node);
+                self.worker.fact(&Fact::MadeFolder {
+                    path,
+                    inode: info.item.inode,
+                });
+                info
             }
-            Want::Expected => match sys::create_folder(&*folder, &expected, 0o700) {
-                Ok(()) => expected,
-                Err(Errno::EXIST) => {
-                    return match self.meet(node, None)? {
-                        true => self.merge(node),
-                        false => Ok(Next::Past),
-                    };
+            Want::Expected => {
+                let path = self.target_folder_path(node).join(&expected);
+                match self.worker.create_folder(&folder, &path, &expected, 0o700) {
+                    Ok(info) => info,
+                    Err(Errno::EXIST) => {
+                        return match self.meet(node, None)? {
+                            true => self.merge(node),
+                            false => Ok(Next::Past),
+                        };
+                    }
+                    Err(error) => return Err(self.target_failed(node, error)),
                 }
-                Err(error) => return Err(self.target_failed(node, error)),
-            },
+            }
             Want::Free => {
                 let names = std::iter::once(expected.clone()).chain(free_names(&expected, true));
+                let around = self.target_folder_path(node);
                 let mut made = Err(Errno::EXIST);
                 for name in names {
-                    made = sys::create_folder(&*folder, &name, 0o700).map(|()| name);
+                    let path = around.join(&name);
+                    self.try_name(node, &name);
+                    made = self.worker.create_folder(&folder, &path, &name, 0o700);
                     if !matches!(made, Err(Errno::EXIST)) {
+                        self.rename_node(node, &name);
                         break;
                     }
                 }
-                let name = made.map_err(|error| self.target_failed(node, error))?;
-                self.rename_node(node, &name);
-                name
+                made.map_err(|error| self.target_failed(node, error))?
             }
         };
-        let info =
-            sys::info_at(&*folder, &name).map_err(|error| self.target_failed(node, error))?;
         self.made.insert(node);
         self.empty.insert(node);
         self.enter_target(node, info.id());
-        let path = self.target_path(node);
-        self.worker.fact(&Fact::MadeFolder {
-            path,
-            inode: info.item.inode,
-        });
         Ok(Next::Into)
     }
 
@@ -1122,6 +1132,7 @@ impl<'w> Transfer<'w> {
         let more = is_free.then(|| free_names(&expected, info.is_folder()));
         let names = std::iter::once(expected.clone()).chain(more.into_iter().flatten());
         for name in names {
+            self.try_name(node, &name);
             let target = self.target_folder_path(node).join(&name);
             let fact = self.worker.fact(&Fact::Moved {
                 from: source.clone(),
@@ -1668,6 +1679,7 @@ impl<'w> Transfer<'w> {
         let more = is_free.then(|| free_names(&expected, false));
         let names = std::iter::once(expected.clone()).chain(more.into_iter().flatten());
         for name in names {
+            self.try_name(node, &name);
             let number = self.worker.fact(&fact(&name));
             match sys::rename_new(&*folder, &file.unfinished, &*folder, &name) {
                 Ok(()) => {
