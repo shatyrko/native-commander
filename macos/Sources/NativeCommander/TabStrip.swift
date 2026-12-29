@@ -253,6 +253,7 @@ private final class TabElement: NSAccessibilityElement {
     var press: @MainActor () -> Void = {}
 
     override func accessibilityPerformPress() -> Bool {
+        let press = press
         MainActor.assumeIsolated { press() }
         return true
     }
