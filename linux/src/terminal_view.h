@@ -36,6 +36,19 @@ public:
         int exitCode = 0;
     };
 
+    /// An address, or a file that exists, somewhere in the text.
+    struct Link {
+        bool isFile = false;
+        QByteArray target; ///< The address or the path.
+        int firstColumn = 0;
+        int firstRow = 0;
+        int lastColumn = -1;
+        int lastRow = -1;
+
+        bool isThere() const { return !target.isEmpty(); }
+        bool covers(int column, int row) const;
+    };
+
     TerminalView(const QByteArray &folder, const TerminalChoice &choice, QWidget *parent = nullptr);
     ~TerminalView() override;
 
@@ -69,7 +82,9 @@ signals:
     /// Something new is on the screen.
     void changed();
     void keysTaken(bool taken);
-    void menuWanted(const QPoint &globalPosition);
+    /// With what is under the pointer, if it is a link.
+    void menuWanted(const QPoint &globalPosition, const TerminalView::Link &link);
+    void linkWanted(const TerminalView::Link &link);
     void findWanted();
     void newTabWanted();
     void closeWanted();
@@ -85,6 +100,8 @@ protected:
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
     bool focusNextPrevChild(bool) override { return false; }
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void leaveEvent(QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
@@ -124,6 +141,13 @@ private:
     Spot spotAt(const QPointF &position) const;
     bool tellMouse(NcMouseAct act, Qt::MouseButton button, const QMouseEvent *event);
     void dragSelection();
+    /// Finds out on another thread what is at a place of the screen. `found` gets a link or
+    /// nothing. False if there cannot be one; then `found` is never called.
+    bool askForLink(const Spot &at, std::function<void(const Link &)> found);
+    /// Shows a link under the pointer while Ctrl is held.
+    void lookForLink(const QPointF &position);
+    void showLink(const Link &link);
+    void dropLink();
 
     QRectF cellRect(int column, int row, int cells = 1) const;
     void updateRow(int row);
@@ -134,6 +158,7 @@ private:
                     QRgb ground) const;
     void paintLines(QPainter &painter, const QRectF &where, const NcCell &cell) const;
     void paintCursor(QPainter &painter);
+    void paintLink(QPainter &painter, int row) const;
     double aligned(double length) const;
     QRgb groundOf(const NcCell &cell) const;
 
@@ -162,6 +187,10 @@ private:
     bool m_selecting = false;
     bool m_told = false; ///< The program got the press, so it gets the release.
     Qt::MouseButton m_toldButton = Qt::NoButton;
+    Link m_link; ///< The one that is shown.
+    bool m_linkPressed = false;
+    int m_linkAsked = 0; ///< Answers to older questions do not count.
+    std::pair<int, int> m_askedAt{-1, -1};
     double m_wheel = 0;
     QString m_preedit;
     bool m_filling = false;

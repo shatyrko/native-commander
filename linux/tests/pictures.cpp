@@ -509,6 +509,23 @@ int main(int argc, char *argv[]) {
         file.close();
         run("clear; cat " + QFile::encodeName(page));
     });
+    picture(u"terminal-link"_s, [&] {
+        window.commands().run(u"terminal.large"_s);
+        run("clear; ls; echo 'see https://example.org/a/long/address for more'");
+        TerminalView *view = window.terminal()->current();
+        const QStringList lines = view->text().split(u'\n');
+        for (int row = static_cast<int>(lines.size()) - 1; row >= 0; --row) {
+            if (!lines.at(row).startsWith(u"see https"_s))
+                continue;
+            const QPointF at(px(10) + 20 * view->cellSize().width(),
+                             (row + 0.5) * view->cellSize().height());
+            QMouseEvent move(QEvent::MouseMove, at, view->viewport()->mapToGlobal(at), Qt::NoButton,
+                             Qt::NoButton, Qt::ControlModifier);
+            QCoreApplication::sendEvent(view->viewport(), &move);
+            break;
+        }
+        QTest::qWait(200);
+    });
     picture(u"terminal-search"_s, [&] {
         window.commands().run(u"terminal.large"_s);
         run("clear; ls -l");

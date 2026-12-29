@@ -1,4 +1,5 @@
 #include "dialog.h"
+#include "menu.h"
 #include "notice.h"
 #include "side_card.h"
 #include "terminal_colors.h"
@@ -6,8 +7,11 @@
 #include "window_fixture.h"
 
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QDropEvent>
 #include <QMimeData>
+#include <QScopeGuard>
+#include <QTimer>
 
 #include <type_traits>
 
@@ -53,6 +57,114 @@ private slots:
         open();
     }
     void cleanup() { end(); }
+
+    void itOpensLargeFromTheFiles() {
+        const auto shown = [this](int index) { return m_window->pane(index)->isVisible(); };
+        run("terminal.large");
+        QTRY_VERIFY(waits());
+        QVERIFY(!shown(0) && !shown(1));
+        QVERIFY(panel()->hasKeys());
+        QTRY_VERIFY(panel()->height() > m_window->height() * 3 / 4);
+        run("terminal.large");
+        QVERIFY(shown(0) && shown(1));
+        QVERIFY(panel()->hasKeys());
+        // Also when it is there already, and the files have the keys.
+        list()->setFocus();
+        run("terminal.large");
+        QVERIFY(!shown(0) && !shown(1) && panel()->hasKeys());
+        run("terminal.toggle");
+        QVERIFY(shown(0) && shown(1) && list()->hasFocus());
+    }
+
+private:
+    /// The middle of a letter on the screen.
+    QPoint pointAt(const QString &wanted) const {
+        const QStringList lines = text().split(u'\n');
+        for (qsizetype row = lines.size() - 1; row >= 0; --row)
+            if (const qsizetype column = lines.at(row).indexOf(wanted); column >= 0)
+                return QPointF(px(10) +
+                                   (static_cast<double>(column) + 0.5) * view()->cellSize().width(),
+                               (static_cast<double>(row) + 0.5) * view()->cellSize().height())
+                    .toPoint();
+        return {};
+    }
+    void click(const QString &wanted, Qt::KeyboardModifiers modifiers) const {
+        QTest::mouseClick(view()->viewport(), Qt::LeftButton, modifiers, pointAt(wanted));
+    }
+    void hover(const QString &wanted, Qt::KeyboardModifiers modifiers) const {
+        const QPointF at = pointAt(wanted);
+        QMouseEvent move(QEvent::MouseMove, at, view()->viewport()->mapToGlobal(at), Qt::NoButton,
+                         Qt::NoButton, modifiers);
+        QCoreApplication::sendEvent(view()->viewport(), &move);
+    }
+
+    QStringList m_visited;
+
+public slots:
+    void visit(const QUrl &url) { m_visited << url.toString(); }
+
+private slots:
+    void aClickWithControlShowsAFile() {
+        openTerminal();
+        enter(u"clear; ls -1; echo go"_s);
+        QTRY_VERIFY(text().contains(u"\ngo"_s) && waits());
+        const auto cursor = [this] { return view()->viewport()->cursor().shape(); };
+        hover(u"it's"_s, {});
+        QTest::qWait(50);
+        QCOMPARE(cursor(), Qt::IBeamCursor);
+        // The name has a blank in it.
+        hover(u"b.txt"_s, Qt::ControlModifier);
+        QTRY_COMPARE(cursor(), Qt::PointingHandCursor);
+        QTest::keyRelease(view(), Qt::Key_Control);
+        QCOMPARE(cursor(), Qt::IBeamCursor);
+        hover(u"b.txt"_s, Qt::ControlModifier);
+        QTRY_COMPARE(cursor(), Qt::PointingHandCursor);
+        click(u"it's"_s, Qt::ControlModifier);
+        QTRY_COMPARE(current(), u"it's b.txt"_s);
+        QVERIFY(list()->hasFocus());
+
+        // Without waiting for the answer, and a folder is opened.
+        click(u"with space"_s, Qt::ControlModifier);
+        QTRY_COMPARE(m_window->pane(0)->folder(), QFile::encodeName(at(u"with space"_s)));
+        // Nothing is there under these words.
+        click(u"go"_s, Qt::ControlModifier);
+        QTest::qWait(50);
+        QCOMPARE(m_window->pane(0)->folder(), QFile::encodeName(at(u"with space"_s)));
+    }
+
+    void aClickWithControlOpensAnAddress() {
+        QDesktopServices::setUrlHandler(u"https"_s, this, "visit");
+        const auto end = qScopeGuard([] { QDesktopServices::unsetUrlHandler(u"https"_s); });
+        openTerminal();
+        enter(u"clear; echo 'see https://example.org/a?b=c.'; echo go"_s);
+        QTRY_VERIFY(text().contains(u"\ngo"_s) && waits());
+        click(u"example"_s, {});
+        QTest::qWait(50);
+        QCOMPARE(m_visited, QStringList());
+        click(u"example"_s, Qt::ControlModifier);
+        QTRY_COMPARE(m_visited, QStringList(u"https://example.org/a?b=c"_s));
+
+        // The menu has it too.
+        const QPoint place = pointAt(u"example"_s);
+        QContextMenuEvent menu(QContextMenuEvent::Mouse, place,
+                               view()->viewport()->mapToGlobal(place));
+        QTimer choose;
+        connect(&choose, &QTimer::timeout, this, [&choose] {
+            auto *shown = qobject_cast<Menu *>(QApplication::activePopupWidget());
+            if (!shown)
+                return;
+            choose.stop();
+            for (QAction *action : shown->actions())
+                if (action->text().startsWith(u"Open Link"_s))
+                    shown->setActiveAction(action);
+            QTest::keyClick(shown, shown->activeAction() ? Qt::Key_Return : Qt::Key_Escape);
+        });
+        choose.start(10);
+        QCoreApplication::sendEvent(view()->viewport(), &menu);
+        // Who moves the mouse on does not lose the link.
+        hover(u"go"_s, {});
+        QTRY_COMPARE(m_visited.size(), 2);
+    }
 
     void itOpensBelowThePanesAndTakesTheKeys() {
         const int before = m_window->pane(0)->height();

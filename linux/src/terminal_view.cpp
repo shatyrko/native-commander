@@ -10,13 +10,18 @@
 #include <QClipboard>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFuture>
 #include <QGlyphRun>
 #include <QMimeData>
 #include <QPainterPath>
+#include <QPromise>
 #include <QScrollBar>
+#include <QThreadPool>
+#include <QToolTip>
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -25,6 +30,8 @@ namespace {
 /// Half a picture at 60 Hz: more often than any screen shows it is a waste.
 constexpr int pauseTime = 7;
 constexpr int sideSpace = 10;
+/// How long the menu waits for what is under the pointer.
+constexpr int menuPatience = 120;
 
 const quint8 *bytes(const QByteArray &text) {
     return reinterpret_cast<const quint8 *>(text.constData());
@@ -248,12 +255,14 @@ void TerminalView::refresh() {
     NcScreen screen;
     if (!m_terminal || !nc_terminal_screen(m_terminal.get(), &screen))
         return;
+    bool anythingNew = screen.scrolled != m_screen.scrolled;
     m_signal->setEnabled(false);
     m_pause.start();
     const auto count = static_cast<qsizetype>(screen.columns) * screen.rows;
     const bool same = screen.columns == m_screen.columns && screen.rows == m_screen.rows &&
                       screen.background == m_screen.background && m_cells.size() == count;
     if (!same) {
+        anythingNew = true;
         viewport()->update();
     } else {
         const auto columns = static_cast<qsizetype>(screen.columns);
@@ -266,6 +275,7 @@ void TerminalView::refresh() {
                             [](const NcCell &cell) { return cell.flags & NC_CELL_JOINED; });
             if (changed)
                 updateRow(row);
+            anythingNew = anythingNew || changed;
         }
         if (screen.cursor != m_screen.cursor || screen.cursor_row != m_screen.cursor_row ||
             screen.cursor_column != m_screen.cursor_column ||
@@ -286,7 +296,9 @@ void TerminalView::refresh() {
     bar->setRange(0, static_cast<int>(screen.history));
     bar->setValue(static_cast<int>(screen.history - screen.scrolled));
     m_filling = false;
-    viewport()->setCursor(screen.wants_mouse ? Qt::ArrowCursor : Qt::IBeamCursor);
+    // What is under the pointer may be something else now.
+    if (anythingNew)
+        dropLink();
 
     const QByteArray wanted = taken(nc_terminal_take_copied(m_terminal.get()));
     if (!wanted.isEmpty())
@@ -539,6 +551,7 @@ void TerminalView::focusInEvent(QFocusEvent *) {
 }
 
 void TerminalView::focusOutEvent(QFocusEvent *) {
+    dropLink();
     nc_terminal_set_focused(m_terminal.get(), false);
     updateRow(static_cast<int>(m_screen.cursor_row));
     emit keysTaken(false);
@@ -558,6 +571,18 @@ bool TerminalView::tellMouse(NcMouseAct act, Qt::MouseButton button, const QMous
 
 void TerminalView::mousePressEvent(QMouseEvent *event) {
     setFocus(Qt::MouseFocusReason);
+    if (event->button() == Qt::LeftButton && event->modifiers() == Qt::ControlModifier) {
+        const Spot at = spotAt(event->position());
+        if (m_link.covers(static_cast<int>(at.column), static_cast<int>(at.row))) {
+            m_linkPressed = true;
+            return;
+        }
+        // The click was faster than the answer. A program that wants the mouse is not kept waiting
+        // for it.
+        if (!m_screen.wants_mouse &&
+            askForLink(at, [this](const Link &link) { emit linkWanted(link); }))
+            return;
+    }
     // With Shift a person can always select.
     const bool shift = event->modifiers() & Qt::ShiftModifier;
     if (m_screen.wants_mouse && !shift && tellMouse(NC_MOUSE_PRESS, event->button(), event)) {
@@ -598,6 +623,12 @@ void TerminalView::mouseDoubleClickEvent(QMouseEvent *event) {
 }
 
 void TerminalView::mouseMoveEvent(QMouseEvent *event) {
+    if (event->buttons() == Qt::NoButton) {
+        if (event->modifiers() == Qt::ControlModifier)
+            lookForLink(event->position());
+        else
+            dropLink();
+    }
     if (m_selecting) {
         m_pointer = event->position();
         const bool outside = m_pointer.y() < 0 || m_pointer.y() >= viewport()->height();
@@ -623,6 +654,14 @@ void TerminalView::dragSelection() {
 }
 
 void TerminalView::mouseReleaseEvent(QMouseEvent *event) {
+    if (std::exchange(m_linkPressed, false)) {
+        const Spot at = spotAt(event->position());
+        const Link link = m_link;
+        dropLink();
+        if (link.covers(static_cast<int>(at.column), static_cast<int>(at.row)))
+            emit linkWanted(link);
+        return;
+    }
     if (m_told) {
         tellMouse(NC_MOUSE_RELEASE, event->button(), event);
         m_told = false;
@@ -653,8 +692,103 @@ void TerminalView::wheelEvent(QWheelEvent *event) {
 
 void TerminalView::contextMenuEvent(QContextMenuEvent *event) {
     const bool shift = event->modifiers() & Qt::ShiftModifier;
-    if (event->reason() == QContextMenuEvent::Keyboard || !m_screen.wants_mouse || shift)
-        emit menuWanted(event->globalPos());
+    if (event->reason() != QContextMenuEvent::Keyboard && m_screen.wants_mouse && !shift)
+        return;
+    // The menu comes at once, or without the link if a slow disk has to be asked for it.
+    const auto isOpen = std::make_shared<bool>(false);
+    const auto open = [this, isOpen, at = event->globalPos()](const Link &link) {
+        if (!std::exchange(*isOpen, true))
+            emit menuWanted(at, link);
+    };
+    const bool onText = event->reason() != QContextMenuEvent::Keyboard;
+    if (onText && askForLink(spotAt(viewport()->mapFromGlobal(event->globalPos())), open))
+        QTimer::singleShot(menuPatience, this, [open] { open({}); });
+    else
+        open({});
+}
+
+// ---- Links ----
+
+bool TerminalView::Link::covers(int column, int row) const {
+    return std::pair(row, column) >= std::pair(firstRow, firstColumn) &&
+           std::pair(row, column) <= std::pair(lastRow, lastColumn);
+}
+
+bool TerminalView::askForLink(const Spot &at, std::function<void(const Link &)> found) {
+    NcLinkGuess *guess = nc_terminal_guess_link(m_terminal.get(), at.column, at.row);
+    if (!guess)
+        return false;
+    auto promise = std::make_shared<QPromise<Link>>();
+    promise->start();
+    promise->future().then(this, std::move(found));
+    QThreadPool::globalInstance()->start([promise, guess] {
+        const NcLink answer = nc_link_guess_check(guess);
+        promise->addResult(Link{answer.kind == NC_LINK_FILE, taken(answer.target),
+                                static_cast<int>(answer.first_column), answer.first_row,
+                                static_cast<int>(answer.last_column), answer.last_row});
+        promise->finish();
+    });
+    return true;
+}
+
+void TerminalView::lookForLink(const QPointF &position) {
+    const Spot at = spotAt(position);
+    const std::pair place(static_cast<int>(at.column), static_cast<int>(at.row));
+    if (place == m_askedAt || m_link.covers(place.first, place.second))
+        return;
+    dropLink();
+    m_askedAt = place;
+    askForLink(at, [this, number = m_linkAsked](const Link &link) {
+        // Meanwhile the pointer or the text may have moved on.
+        if (number == m_linkAsked)
+            showLink(link);
+    });
+}
+
+void TerminalView::showLink(const Link &link) {
+    if (!link.isThere())
+        return;
+    m_link = link;
+    viewport()->setCursor(Qt::PointingHandCursor);
+    for (int row = link.firstRow; row <= link.lastRow; ++row)
+        updateRow(row);
+    // A program can write anything over an address of its own.
+    if (!link.isFile)
+        QToolTip::showText(QCursor::pos(), QString::fromUtf8(link.target).toHtmlEscaped(),
+                           viewport());
+}
+
+void TerminalView::dropLink() {
+    ++m_linkAsked;
+    m_askedAt = {-1, -1};
+    viewport()->setCursor(m_screen.wants_mouse ? Qt::ArrowCursor : Qt::IBeamCursor);
+    if (!m_link.isThere())
+        return;
+    for (int row = m_link.firstRow; row <= m_link.lastRow; ++row)
+        updateRow(row);
+    m_link = {};
+    QToolTip::hideText();
+}
+
+void TerminalView::paintLink(QPainter &painter, int row) const {
+    if (!m_link.isThere() || row < m_link.firstRow || row > m_link.lastRow)
+        return;
+    const int first = row == m_link.firstRow ? m_link.firstColumn : 0;
+    const int last = row == m_link.lastRow ? m_link.lastColumn : columns() - 1;
+    const QRectF where = cellRect(first, row, last - first + 1);
+    const double y = aligned(where.top() + qMin(m_baseline + 2 * m_line, m_cellHeight - m_line));
+    painter.fillRect(QRectF(where.left(), y, where.width(), m_line), Theme::the().colors().accent);
+}
+
+void TerminalView::keyReleaseEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Control)
+        dropLink();
+    QAbstractScrollArea::keyReleaseEvent(event);
+}
+
+void TerminalView::leaveEvent(QEvent *event) {
+    dropLink();
+    QAbstractScrollArea::leaveEvent(event);
 }
 
 // ---- Files that are dropped ----
@@ -709,8 +843,10 @@ void TerminalView::paintEvent(QPaintEvent *event) {
         if (wanted.at(row))
             paintRow(painter, row);
     for (int row = 0; row < rows; ++row)
-        if (wanted.at(row))
+        if (wanted.at(row)) {
             paintGlyphs(painter, row);
+            paintLink(painter, row);
+        }
     if (static_cast<int>(m_screen.cursor_row) < rows &&
         wanted.at(static_cast<int>(m_screen.cursor_row)))
         paintCursor(painter);

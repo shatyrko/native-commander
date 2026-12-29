@@ -16,7 +16,7 @@ ignore = "=0.4.29"
 # Only for sync_file_range, the local time and two questions to macOS, which rustix does not have.
 libc = "0.2.170"
 polling = "3"
-rustix = { version = "1.0", features = ["fs", "process", "termios"] }
+rustix = { version = "1.0", features = ["fs", "process", "system", "termios"] }
 unicode-normalization = "0.1.24"
 
 # The trash of macOS can only be filled by the system.

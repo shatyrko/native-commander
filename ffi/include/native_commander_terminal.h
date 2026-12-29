@@ -239,6 +239,34 @@ NcBytes nc_terminal_selected(const NcTerminal *terminal);
  * large ones. An empty text ends the search. false if the text is nowhere. */
 bool nc_terminal_find(NcTerminal *terminal, const uint8_t *text, size_t text_length, bool is_upwards);
 
+/* ---- Links ---- */
+
+typedef enum NcLinkKind {
+    NC_LINK_NONE = 0,
+    NC_LINK_ADDRESS = 1, /* For the browser or the mail program: http, https, ftp, mailto. */
+    NC_LINK_FILE = 2     /* A file or folder that exists. */
+} NcLinkKind;
+
+typedef struct NcLink {
+    NcBytes target;     /* The address, or the absolute path. Free it with nc_bytes_free. */
+    uint32_t line;      /* The line named after the file, as compilers do it, counted from 1. 0: none. */
+    uint32_t first_column;
+    uint32_t last_column;
+    int32_t first_row;  /* Like the rows of the screen, but it may begin above or end below it. */
+    int32_t last_row;
+    uint8_t kind;       /* NcLinkKind */
+} NcLink;
+
+/* What the text at a place could mean. */
+typedef struct NcLinkGuess NcLinkGuess;
+
+/* Reads the text at a cell of the screen. NULL if there cannot be a link. This is quick. */
+NcLinkGuess *nc_terminal_guess_link(const NcTerminal *terminal, uint32_t column, uint32_t row);
+
+/* Finds out whether the guess is right, and takes it. This asks the disk and can take long in a network folder,
+ * so it is best called on another thread; the terminal is not needed for it. */
+NcLink nc_link_guess_check(NcLinkGuess *guess);
+
 /* ---- Characters that a window draws itself ---- */
 
 typedef enum NcShapeKind {

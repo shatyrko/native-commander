@@ -41,6 +41,9 @@ signals:
     void emptied();
     void folderWanted(const QByteArray &folder);
     void goHereWanted();
+    void linkWanted(const TerminalView::Link &link);
+    /// For the application of the file.
+    void fileWanted(const QByteArray &path);
     void keysTaken(bool taken);
 
 protected:
@@ -62,7 +65,7 @@ private:
     void removeTab(int index);
     void endSearch();
     void search(bool upwards);
-    void showMenu(const QPoint &at);
+    void showMenu(const QPoint &at, const TerminalView::Link &link);
     void showTabMenu(int index, const QPoint &at);
     TerminalChoice choice() const;
 

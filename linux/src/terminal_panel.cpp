@@ -5,6 +5,8 @@
 #include "menu.h"
 #include "tab_strip.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QKeyEvent>
 
 using namespace Qt::StringLiterals;
@@ -90,6 +92,7 @@ void TerminalPanel::openTab(const QByteArray &folder) {
         emit keysTaken(taken);
     });
     connect(view, &TerminalView::menuWanted, this, &TerminalPanel::showMenu);
+    connect(view, &TerminalView::linkWanted, this, &TerminalPanel::linkWanted);
     connect(view, &TerminalView::findWanted, this, &TerminalPanel::startSearch);
     connect(view, &TerminalView::newTabWanted, this, &TerminalPanel::newTabWanted);
     connect(view, &TerminalView::closeWanted, this, [this] { closeTab(m_current); });
@@ -284,11 +287,27 @@ bool TerminalPanel::eventFilter(QObject *watched, QEvent *event) {
 
 // ---- Menus ----
 
-void TerminalPanel::showMenu(const QPoint &at) {
+void TerminalPanel::showMenu(const QPoint &at, const TerminalView::Link &link) {
     TerminalView *view = current();
     if (!view)
         return;
     auto *menu = new Menu(this, m_tabs.at(m_current).title);
+    if (link.isThere()) {
+        const auto open = [this, link] { emit linkWanted(link); };
+        if (link.isFile) {
+            menu->addEntry(tr("Show “%1” in the Pane").arg(readable(nameOf(link.target))),
+                           Icon::FolderOpen, open, tr("Ctrl+Click"));
+            menu->addEntry(tr("Open in Default Application"), Icon::Go,
+                           [this, link] { emit fileWanted(link.target); });
+        } else {
+            menu->addEntry(tr("Open Link"), Icon::Link, open, tr("Ctrl+Click"));
+        }
+        menu->addEntry(link.isFile ? tr("Copy Path") : tr("Copy Link"), Icon::Copy, [link] {
+            QGuiApplication::clipboard()->setText(link.isFile ? readable(link.target)
+                                                              : QString::fromUtf8(link.target));
+        });
+        menu->addSeparator();
+    }
     if (view->hasSelection())
         menu->addEntry(tr("Copy"), Icon::Copy, [view] { view->copy(); }, u"Ctrl+Shift+C"_s);
     menu->addEntry(tr("Paste"), Icon::Paste, [view] { view->paste(); }, u"Ctrl+Shift+V"_s);

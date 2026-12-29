@@ -10,6 +10,7 @@
 
 mod colors;
 mod keys;
+mod links;
 mod process;
 mod shapes;
 
@@ -17,6 +18,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::ops::Range;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
@@ -39,6 +41,7 @@ use polling::{PollMode, Poller};
 
 pub use colors::{Paint, Palette};
 pub use keys::{Held, Key, MouseAct, MouseButton};
+pub use links::Target as LinkTarget;
 pub use process::Foreground;
 pub use shapes::{Block, Shape, shape};
 
@@ -47,6 +50,9 @@ const LARGEST_COPY: usize = 8 << 20;
 
 /// Longer titles than this only cost time.
 const LONGEST_TITLE: usize = 400;
+
+/// A link may be wrapped, but not over more lines than this in each direction.
+const MOST_WRAPPED: i32 = 20;
 
 /// How large the screen is, in cells, and how large a cell is, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +225,38 @@ pub struct Spot {
     pub row: usize,
     /// The mouse is over the right half of the cell. Selecting begins between two letters.
     pub is_right_half: bool,
+}
+
+/// A link in the text, and the cells it covers: from the first to the last one, as column and row. The rows
+/// count from the top of the screen, but it may begin above and end below it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct Link {
+    pub target: LinkTarget,
+    pub first: (usize, i32),
+    pub last: (usize, i32),
+}
+
+/// What the text under the mouse could mean. It needs the terminal no longer, so another thread can find out
+/// whether it is right.
+#[derive(Clone, Debug)]
+pub struct LinkGuess {
+    guesses: links::Guesses,
+    /// Where each letter of the text is.
+    places: Vec<(usize, i32)>,
+}
+
+impl LinkGuess {
+    /// The link, if it leads somewhere. This asks the disk, and that can take long in a network folder.
+    pub fn check(self) -> Option<Link> {
+        let found = self.guesses.check()?;
+        let covered = self.places.get(found.letters)?;
+        Some(Link {
+            target: found.target,
+            first: *covered.first()?,
+            last: *covered.last()?,
+        })
+    }
 }
 
 /// Why a terminal cannot go to a folder.
@@ -744,6 +782,42 @@ impl Terminal {
         self.shared.tell();
     }
 
+    /// Reads the text at a cell of the screen. `None` if there cannot be a link.
+    pub fn guess_link(&self, column: usize, row: usize) -> Option<LinkGuess> {
+        let spot = Spot {
+            column,
+            row,
+            is_right_half: false,
+        };
+        let term = self.term.lock();
+        let (point, _) = place(&term, spot);
+        let text = wrapped_text(&term, point.line);
+        let scrolled = to_i32(term.grid().display_offset());
+        let marked = marked_link(&term, &text, point);
+        drop(term);
+
+        // The second half of a wide letter has no letter of its own.
+        let at = text.iter().rposition(|(_, place)| *place <= point)?;
+        let guesses = match marked {
+            Some((address, letters)) => links::Guesses::marked(&address, letters),
+            None => {
+                let letters: Vec<char> = text.iter().map(|(letter, _)| *letter).collect();
+                let home = std::env::var_os("HOME").unwrap_or_default();
+                let folder = self.status().foreground.and_then(|now| {
+                    // The names on another computer mean nothing here.
+                    let is_far = matches!(now.name.as_str(), "ssh" | "mosh-client" | "telnet");
+                    now.folder.filter(|_| !is_far)
+                });
+                links::Guesses::at(&letters, at, folder.as_deref(), Path::new(&home))
+            }
+        };
+        let place = |point: &Point| (point.column.0, point.line.0 + scrolled);
+        (!guesses.is_empty()).then(|| LinkGuess {
+            guesses,
+            places: text.iter().map(|(_, point)| place(point)).collect(),
+        })
+    }
+
     /// The selected text.
     pub fn selected(&self) -> Option<String> {
         let text = self.term.lock().selection_to_string()?;
@@ -851,6 +925,55 @@ fn place<T>(term: &Term<T>, spot: Spot) -> (Point, Side) {
     };
     let point = viewport_to_point(term.grid().display_offset(), Point::new(row, column));
     (point, side)
+}
+
+/// A line with those before and after it that are the same line for the program, letter by letter.
+fn wrapped_text<T>(term: &Term<T>, line: Line) -> Vec<(char, Point)> {
+    let grid = term.grid();
+    let goes_on = |line: Line| {
+        grid[line][term.last_column()]
+            .flags
+            .contains(Flags::WRAPLINE)
+    };
+    let (mut first, mut last) = (line, line);
+    while first > term.topmost_line() && line - first < MOST_WRAPPED && goes_on(first - 1) {
+        first -= 1;
+    }
+    while last < term.bottommost_line() && last - line < MOST_WRAPPED && goes_on(last) {
+        last += 1;
+    }
+    let is_rest = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+    let mut text = Vec::new();
+    let mut now = first;
+    while now <= last {
+        for column in 0..term.columns() {
+            let cell = &grid[now][Column(column)];
+            if cell.flags.intersects(is_rest) {
+                continue;
+            }
+            let point = Point::new(now, Column(column));
+            text.push((cell.c, point));
+            let more = cell.zerowidth().unwrap_or_default();
+            text.extend(more.iter().map(|&letter| (letter, point)));
+        }
+        now += 1;
+    }
+    text
+}
+
+/// A link that a program has marked at this place, and which letters belong to it.
+fn marked_link<T>(
+    term: &Term<T>,
+    text: &[(char, Point)],
+    at: Point,
+) -> Option<(String, Range<usize>)> {
+    let link_at = |point: Point| term.grid()[point].hyperlink();
+    let link = link_at(at)?;
+    let is_same = |place: &usize| link_at(text[*place].1).as_ref() == Some(&link);
+    let here = text.iter().rposition(|(_, place)| *place <= at)?;
+    let first = (0..=here).rev().take_while(is_same).last()?;
+    let last = (here..text.len()).take_while(is_same).last()?;
+    Some((link.uri().to_owned(), first..last + 1))
 }
 
 /// The place before this one. The first one is followed by the last one, so that a search goes around.

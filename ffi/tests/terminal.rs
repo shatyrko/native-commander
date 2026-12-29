@@ -1,6 +1,7 @@
 //! A shell through the C interface.
 
 use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::slice;
 use std::time::{Duration, Instant};
@@ -101,6 +102,44 @@ fn a_shell_runs_and_tells_what_it_does() {
 }
 
 #[test]
+fn a_link_is_checked_without_its_terminal() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("notes.txt"), "").unwrap();
+    let path = folder.path().canonicalize().unwrap();
+    let path = path.as_os_str().as_bytes();
+    let start = start(path, b"/bin/cat");
+    // SAFETY: every pointer comes from the library or points to a living value.
+    unsafe {
+        let terminal = nc_terminal_open(&start, null_mut());
+        assert!(!terminal.is_null());
+        let words = "notes.txt:12 https://example.org nothing";
+        nc_terminal_type(terminal, words.as_ptr(), words.len(), 0);
+        let begin = Instant::now();
+        let mut screen = MaybeUninit::uninit();
+        while !nc_terminal_screen(terminal, screen.as_mut_ptr())
+            || !text(&screen.assume_init()).contains("nothing")
+        {
+            assert!(begin.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let guesses = [2, 20, 35].map(|column| nc_terminal_guess_link(terminal, column, 0));
+        nc_terminal_free(terminal);
+        let [file, web, nothing] = guesses.map(|guess| nc_link_guess_check(guess));
+        let target = |link: &NcLink| slice::from_raw_parts(link.target.data, link.target.length);
+        assert_eq!((file.kind, file.line), (2, 12));
+        assert_eq!(target(&file), [path, b"/notes.txt"].concat());
+        assert_eq!((file.first_column, file.last_column), (0, 11));
+        assert_eq!((web.kind, web.line), (1, 0));
+        assert_eq!(target(&web), b"https://example.org");
+        assert_eq!((web.first_column, web.last_column), (13, 31));
+        assert_eq!((web.first_row, web.last_row), (0, 0));
+        assert_eq!((nothing.kind, nothing.target.length), (0, 0));
+        nc_bytes_free(file.target);
+        nc_bytes_free(web.target);
+    }
+}
+
+#[test]
 fn nothing_breaks_without_a_terminal() {
     let folder = b"/";
     // SAFETY: the header allows null for every pointer.
@@ -122,6 +161,8 @@ fn nothing_breaks_without_a_terminal() {
         nc_terminal_press(none, 255, 255);
         nc_terminal_set_palette(none, null());
         assert_eq!(nc_terminal_selected(none).length, 0);
+        assert!(nc_terminal_guess_link(none, 0, 0).is_null());
+        assert_eq!(nc_link_guess_check(null_mut()).kind, 0);
         assert_eq!(nc_terminal_take_copied(none).length, 0);
 
         let mut shape = NcShape::default();

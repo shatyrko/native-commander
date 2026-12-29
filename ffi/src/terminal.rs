@@ -4,13 +4,13 @@ use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
 use std::mem::{offset_of, size_of};
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr;
 
 use nc_core::terminal::{
-    CannotGo, Cursor, Foreground, Grab, Held, Key, MouseAct, MouseButton, Palette, ScreenCell,
-    Shape, Size, Spot, Start, Status, Terminal, flag, shape,
+    CannotGo, Cursor, Foreground, Grab, Held, Key, LinkGuess, LinkTarget, MouseAct, MouseButton,
+    Palette, ScreenCell, Shape, Size, Spot, Start, Status, Terminal, flag, shape,
 };
 
 use crate::guard::guarded;
@@ -666,6 +666,86 @@ pub unsafe extern "C" fn nc_terminal_selected(terminal: *const NcTerminal) -> Nc
     };
     guarded(NcBytes::empty(), || {
         NcBytes::new(shell.terminal.selected().unwrap_or_default().into_bytes())
+    })
+}
+
+/// A link in the text of a terminal.
+#[derive(Debug)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct NcLink {
+    pub target: NcBytes,
+    pub line: u32,
+    pub first_column: u32,
+    pub last_column: u32,
+    pub first_row: i32,
+    pub last_row: i32,
+    pub kind: u8,
+}
+
+/// What the text at a place could mean. C code sees only a pointer to it.
+pub struct NcLinkGuess(LinkGuess);
+
+/// Reads the text at a cell of the screen.
+///
+/// # Safety
+/// `terminal` is null or living.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_terminal_guess_link(
+    terminal: *const NcTerminal,
+    column: u32,
+    row: u32,
+) -> *mut NcLinkGuess {
+    // SAFETY: the same promise.
+    let Some(shell) = (unsafe { terminal.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    guarded(ptr::null_mut(), || {
+        let guess = shell.terminal.guess_link(column as usize, row as usize);
+        guess.map_or(ptr::null_mut(), |guess| {
+            Box::into_raw(Box::new(NcLinkGuess(guess)))
+        })
+    })
+}
+
+/// Finds out whether a guess is right, and takes it.
+///
+/// # Safety
+/// `guess` is null or comes from [`nc_terminal_guess_link`], and is not used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_link_guess_check(guess: *mut NcLinkGuess) -> NcLink {
+    let nothing = || NcLink {
+        target: NcBytes::empty(),
+        line: 0,
+        first_column: 0,
+        last_column: 0,
+        first_row: 0,
+        last_row: 0,
+        kind: 0,
+    };
+    if guess.is_null() {
+        return nothing();
+    }
+    // SAFETY: the caller promises that it comes from `Box::into_raw` and is given away here.
+    let guess = unsafe { Box::from_raw(guess) };
+    guarded(nothing(), || {
+        let Some(link) = guess.0.check() else {
+            return nothing();
+        };
+        let (kind, target, line) = match link.target {
+            LinkTarget::Address(address) => (1, address.into_bytes(), None),
+            LinkTarget::File { path, line } => (2, path.into_os_string().into_vec(), line),
+        };
+        let column = |column: usize| u32::try_from(column).unwrap_or(u32::MAX);
+        NcLink {
+            target: NcBytes::new(target),
+            line: line.unwrap_or(0),
+            first_column: column(link.first.0),
+            last_column: column(link.last.0),
+            first_row: link.first.1,
+            last_row: link.last.1,
+            kind,
+        }
     })
 }
 

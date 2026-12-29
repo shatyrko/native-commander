@@ -9,6 +9,10 @@
 #include "side_card.h"
 #include "terminal_panel.h"
 
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QUrl>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -92,6 +96,23 @@ void MainWindow::setUpTerminal() {
         for (Pane *pane : std::as_const(m_panes))
             pane->setKeysElsewhere(taken);
     });
+    connect(m_terminal, &TerminalPanel::fileWanted, this, &MainWindow::openFile);
+    connect(m_terminal, &TerminalPanel::linkWanted, this, [this](const TerminalView::Link &link) {
+        if (!link.isThere())
+            return;
+        if (!link.isFile) {
+            const QString address = QString::fromUtf8(link.target);
+            if (!QDesktopServices::openUrl(QUrl(address)))
+                showProblem(this, tr("No application can open this address"), address);
+            return;
+        }
+        setTerminalLarge(false);
+        if (QFileInfo(readable(link.target)).isDir())
+            active()->open(link.target);
+        else
+            active()->reveal(link.target);
+        list()->setFocus();
+    });
     m_terminalMotion.setDuration(motionTime);
     m_terminalMotion.setEasingCurve(QEasingCurve::OutCubic);
     connect(&m_terminalMotion, &QVariantAnimation::valueChanged, this, &MainWindow::moveTerminal);
@@ -144,6 +165,10 @@ void MainWindow::moveTerminal(const QVariant &away) {
 void MainWindow::setTerminalLarge(bool large) {
     if (m_terminalLarge == large)
         return;
+    // A pane that is hidden with the keys in it hands them to the next one, and that one wants to
+    // be seen.
+    if (large)
+        m_terminal->takeKeys();
     m_terminalLarge = large;
     m_terminal->setLarge(large);
     place();

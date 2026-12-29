@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nc_core::terminal::{
-    CannotGo, Cursor, Grab, Held, Key, MouseAct, MouseButton, Palette, Screen, Size, Spot, Start,
-    Terminal, flag,
+    CannotGo, Cursor, Grab, Held, Key, LinkTarget, MouseAct, MouseButton, Palette, Screen, Size,
+    Spot, Start, Terminal, flag,
 };
 use tempfile::TempDir;
 
@@ -527,4 +527,94 @@ fn much_output_does_not_pile_up() {
     }
     assert!(pictures < 60 * 60, "{pictures}");
     assert_eq!(shell.terminal.screen().history, 200);
+}
+
+/// The text that a link covers, and where it leads.
+fn link_at(shell: &mut Shell, text: &str) -> Option<(String, LinkTarget)> {
+    let screen = shell.terminal.screen().clone();
+    let (column, row) = find(&screen, text);
+    let link = shell.terminal.guess_link(column, row)?.check()?;
+    let place = |(column, row): (usize, i32)| row * screen.columns as i32 + column as i32;
+    let covered = place(link.first)..=place(link.last);
+    let letters = covered.filter_map(|place| {
+        let cell = usize::try_from(place).ok()?;
+        char::from_u32(screen.cells.get(cell)?.text).filter(|&letter| letter != '\0')
+    });
+    Some((letters.collect(), link.target))
+}
+
+#[test]
+fn links_are_found() {
+    let mut shell = Shell::open();
+    let folder = shell.folder.path().canonicalize().unwrap().join("work");
+    fs::write(folder.join("notes.txt"), "").unwrap();
+    fs::write(folder.join("東京 .txt"), "").unwrap();
+    let address = format!("https://example.org/{}", "long/".repeat(22));
+    shell.run(&format!("clear; echo {address} notes.txt:7; ls; echo go"));
+    shell.until_ready();
+
+    // It is wrapped, and the same from each of its lines.
+    let web = Some((address.clone(), LinkTarget::Address(address.clone())));
+    assert_eq!(link_at(&mut shell, "https"), web);
+    let screen = shell.terminal.screen().clone();
+    let (_, row) = find(&screen, "https://example.org/long");
+    assert!(address.len() > screen.columns * 2);
+    let last = shell.terminal.guess_link(0, row + 2).unwrap();
+    assert_eq!(last.check().unwrap().first.1, row as i32);
+
+    let file = |name: &str, line| LinkTarget::File {
+        path: folder.join(name),
+        line,
+    };
+    let notes = link_at(&mut shell, "notes.txt:7").unwrap();
+    assert_eq!(
+        notes,
+        ("notes.txt:7".to_owned(), file("notes.txt", Some(7)))
+    );
+    // Also from the second half of a wide letter.
+    let (column, row) = find(&screen, "東");
+    for column in column..column + 4 {
+        let link = shell.terminal.guess_link(column, row).unwrap().check();
+        assert_eq!(link.unwrap().target, file("東京 .txt", None), "{column}");
+    }
+    assert_eq!(link_at(&mut shell, "go"), None);
+}
+
+#[test]
+fn links_that_a_program_has_marked_are_found() {
+    let mut shell = Shell::open();
+    shell.run(
+        r"clear; printf 'see \033]8;;https://example.org/x\033\\the site\033]8;;\033\\ now\ngo\n'",
+    );
+    shell.until_ready();
+    let wanted = LinkTarget::Address("https://example.org/x".to_owned());
+    for text in ["the site", "ite now"] {
+        // Blanks have no letter on the screen.
+        assert_eq!(
+            link_at(&mut shell, text),
+            Some(("thesite".to_owned(), wanted.clone()))
+        );
+    }
+    assert_eq!(link_at(&mut shell, "now"), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_on_another_computer_are_no_links() {
+    let mut shell = Shell::open();
+    let program = shell.folder.path().join("ssh");
+    fs::write(shell.folder.path().join("work/notes.txt"), "").unwrap();
+    fs::write(
+        &program,
+        "#!/bin/sh\necho notes.txt https://example.org\necho go\nread x\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    shell.run("clear; ../ssh");
+    shell.until_ready();
+    assert_eq!(link_at(&mut shell, "notes.txt"), None);
+    assert!(link_at(&mut shell, "https").is_some());
+    shell.terminal.press(Key::Enter, NONE);
+    shell.until(|screen| all(screen).ends_with("$"));
+    assert!(link_at(&mut shell, "notes.txt").is_some());
 }

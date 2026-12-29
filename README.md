@@ -23,6 +23,7 @@ The first version is nearly done on both systems and has not been released yet.
   `Ctrl+Alt+F` shows the files of all folders below as one list.
 - **Paste makes a file** when a text or a picture is on the clipboard. On Linux; the Mac follows.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
+  `Ctrl+Click` on a name shows the file in the pane, and on an address opens it.
 - **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, and they are
   copied or moved from there all at once.
 - **Copies can be checked** by reading them back from the disk. When files move to another disk, that

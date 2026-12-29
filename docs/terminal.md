@@ -41,11 +41,25 @@ Everything that is not in this list belongs to the program in the terminal, also
 | `Ctrl+Shift+M` | Large, over the panes |
 | `Ctrl+Shift+C`, `V`, `A` | Copy, paste, select all |
 | `Ctrl+Shift+F` | Search |
+| `Ctrl+Click` | Open an address, or show a file in the pane |
 | `Ctrl+Shift+T`, `W`, `Ctrl+PageUp`, `PageDown` | New tab, close tab, change the tab |
 | `Shift+PageUp`, `PageDown`, `Home`, `End`, `Ctrl+Shift+Up`, `Down` | Scroll |
 
 Other commands of the window with `Ctrl+Shift` work in the terminal too, because programs in a terminal cannot
 tell these from `Ctrl` alone. The first six can be changed in Settings.
+
+## Links
+
+With `Ctrl` held, what is under the pointer is underlined if it leads somewhere: an address, or a file or
+folder that exists. Names are looked up in the folder of the program that runs, so `ls`, `git status` and the
+messages of a compiler work, also with a line number behind the name (`main.rs:12:5`), with blanks in the name,
+and when a long line is wrapped. A click opens an address in the browser and shows a file in the pane; it never
+opens the file itself. The menu has both too, and there a file can also be opened with its application.
+
+- Only `http`, `https`, `ftp` and `mailto` are addresses, and `file` if it means a file on this computer. A program can write any text over a link that it
+  marks itself, so the true address is shown beside the pointer.
+- While `ssh`, `mosh` or `telnet` runs, only addresses are links: the names are those of another computer.
+- The disk is asked on a thread of its own. A network folder that does not answer holds nothing up.
 
 ## What programs may not do
 
