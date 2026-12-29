@@ -37,7 +37,7 @@ final class Benchmark: NSObject {
         controller.window?.orderFrontRegardless()
 
         controller.onOpened = { [weak self] error in self?.opened(error) }
-        controller.openFolder(arguments.folder ?? NSHomeDirectory())
+        controller.start(folders: [arguments.folders.first ?? NSHomeDirectory(), "/"])
         Task {
             // On a screen that sleeps, the frames would be waited for forever.
             try? await Task.sleep(for: Self.patience)

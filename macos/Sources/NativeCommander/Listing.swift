@@ -8,7 +8,12 @@ import Foundation
 /// background, and from then on only the main thread knows it.
 final class Listing: @unchecked Sendable {
     struct Failure: Error {
+        enum Kind {
+            case notFound, notPermitted, notAFolder, other
+        }
+
         let message: String
+        var kind = Kind.other
     }
 
     struct Opened: Sendable {
@@ -16,7 +21,8 @@ final class Listing: @unchecked Sendable {
         let milliseconds: Double
     }
 
-    private let handle: OpaquePointer
+    /// Nothing after the listing was given to another one.
+    private var handle: OpaquePointer?
 
     /// Reads the folder on this thread, which may take long.
     init(path: String) throws {
@@ -26,7 +32,15 @@ final class Listing: @unchecked Sendable {
             let message = withUnsafeBytes(of: error.message) { bytes in
                 String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
             }
-            throw Failure(message: message)
+            let kind: Failure.Kind =
+                switch error.code {
+                case NC_ERROR_NOT_FOUND.rawValue: .notFound
+                case NC_ERROR_PERMISSION_DENIED.rawValue: .notPermitted
+                case NC_ERROR_NOT_A_FOLDER.rawValue: .notAFolder
+                // "Operation not permitted" is how macOS protects the folders of a person.
+                default: error.os_code == EPERM ? .notPermitted : .other
+                }
+            throw Failure(message: message, kind: kind)
         }
         self.handle = handle
     }
@@ -79,6 +93,151 @@ final class Listing: @unchecked Sendable {
         var row = 0
         return nc_listing_row_of_id(handle, id, &row) ? row : nil
     }
+
+    func entry(_ id: UInt32) -> FileRow? {
+        var raw = NcRow()
+        return nc_listing_entry(handle, id, &raw) ? FileRow(raw) : nil
+    }
+
+    func showHidden(_ shown: Bool) {
+        nc_listing_show_hidden(handle, shown)
+    }
+
+    // MARK: Folders opened inside of the listing
+
+    /// Shows the contents of a folder below its row.
+    func openFolder(_ id: UInt32, contents: Listing) -> Bool {
+        nc_listing_open_folder(handle, id, contents.giveAway())
+    }
+
+    /// Replaces the contents of an opened folder by what was read now.
+    func refreshFolder(_ id: UInt32, contents: Listing) -> Bool {
+        nc_listing_refresh_folder(handle, id, contents.giveAway())
+    }
+
+    func closeFolder(_ id: UInt32) {
+        _ = nc_listing_close_folder(handle, id)
+    }
+
+    /// Outer ones first.
+    var openedFolders: [UInt32] {
+        ids { nc_listing_opened_folders(handle, $0, $1) }
+    }
+
+    /// Takes the order, the filter, the marks and the opened folders of the same folder as it was before.
+    func takeOver(_ old: Listing) {
+        nc_listing_take_over(handle, old.giveAway())
+    }
+
+    /// The opened folder in which an entry lies; nothing for an entry of the folder itself.
+    func parent(of id: UInt32) -> UInt32? {
+        var parent: UInt32 = 0
+        return nc_listing_parent(handle, id, &parent) ? parent : nil
+    }
+
+    /// The path of an entry inside of the folder, for example "photos/2026/sea.jpg".
+    func path(of id: UInt32) -> String {
+        let bytes = nc_listing_path(handle, id)
+        defer { nc_bytes_free(bytes) }
+        return String(
+            decoding: UnsafeBufferPointer(start: bytes.data, count: bytes.length), as: UTF8.self)
+    }
+
+    /// Finds an entry by that path.
+    func find(_ path: String) -> UInt32? {
+        let bytes = Array(path.utf8)
+        var id: UInt32 = 0
+        return nc_listing_find(handle, bytes, bytes.count, &id) ? id : nil
+    }
+
+    /// The next row, from `row` on and round the end, whose name starts with the text.
+    func findStart(_ text: String, from row: Int) -> Int? {
+        let bytes = Array(text.utf8)
+        var found = 0
+        return nc_listing_find_start(handle, bytes, bytes.count, max(0, row), &found) ? found : nil
+    }
+
+    // MARK: Marks. On macOS they are the selection of the table.
+
+    struct Marks {
+        let count: Int
+        let bytes: UInt64
+    }
+
+    var marks: Marks {
+        let marks = nc_listing_marks(handle)
+        return Marks(count: marks.count, bytes: marks.bytes)
+    }
+
+    /// Exactly these rows, and nothing that the filter hides: a person works with what can be seen.
+    func mark(only rows: IndexSet) {
+        _ = nc_listing_mark_all(handle, NC_UNMARK_ALL.rawValue)
+        for range in rows.rangeView {
+            nc_listing_mark_rows(handle, range.lowerBound, range.upperBound - 1, true)
+        }
+    }
+
+    /// The rows that are marked and shown.
+    var markedRows: IndexSet {
+        var rows = IndexSet()
+        guard marks.count > 0 else { return rows }
+        var raw = NcRow()
+        for row in 0..<count where nc_listing_row(handle, row, &raw) && raw.marked {
+            rows.insert(row)
+        }
+        return rows
+    }
+
+    /// The marked entries, without those inside of a marked folder.
+    var chosen: [UInt32] {
+        ids { nc_listing_chosen(handle, $0, $1) }
+    }
+
+    enum MarkAll {
+        case all, none, opposite, again
+    }
+
+    func mark(_ id: UInt32, _ marked: Bool) {
+        _ = nc_listing_mark(handle, id, marked)
+    }
+
+    func markAll(_ how: MarkAll) {
+        let how =
+            switch how {
+            case .all: NC_MARK_ALL
+            case .none: NC_UNMARK_ALL
+            case .opposite: NC_MARK_OPPOSITE
+            case .again: NC_MARK_AGAIN
+            }
+        _ = nc_listing_mark_all(handle, how.rawValue)
+    }
+
+    func markPattern(_ pattern: String, marked: Bool) {
+        let bytes = Array(pattern.utf8)
+        _ = nc_listing_mark_pattern(handle, bytes, bytes.count, false, marked)
+    }
+
+    func markSameExtension(as id: UInt32, marked: Bool) {
+        _ = nc_listing_mark_same_extension(handle, id, marked)
+    }
+
+    /// Marks in each of the two what the other one does not have, or has in an older state.
+    static func markDifferences(_ one: Listing, _ other: Listing) -> Int {
+        nc_listing_mark_differences(one.handle, other.handle)
+    }
+
+    private func giveAway() -> OpaquePointer? {
+        defer { handle = nil }
+        return handle
+    }
+
+    private func ids(_ write: (UnsafeMutablePointer<UInt32>?, Int) -> Int) -> [UInt32] {
+        let count = write(nil, 0)
+        guard count > 0 else { return [] }
+        var ids = [UInt32](repeating: 0, count: count)
+        _ = write(&ids, count)
+        return ids
+    }
 }
 
 /// One row, copied out of the core because it is about to be drawn.
@@ -93,8 +252,27 @@ struct FileRow {
     /// A folder, or a link to one.
     let isFolderLike: Bool
     let isHidden: Bool
+    let isMarked: Bool
+    /// A folder whose contents are shown below it.
+    let isOpened: Bool
+    /// 0 in the folder itself, 1 in a folder opened in it, ...
+    let depth: Int
     let size: Int64?
     let modified: Date?
+
+    /// A file that is on its way.
+    init(expected: Operations.Expected) {
+        id = .max
+        name = expected.name
+        kind = expected.isFolder ? .folder : .file
+        isFolderLike = expected.isFolder
+        isHidden = false
+        isMarked = false
+        isOpened = false
+        depth = 0
+        size = nil
+        modified = nil
+    }
 
     init(_ raw: NcRow) {
         id = raw.id
@@ -110,6 +288,9 @@ struct FileRow {
         }
         isFolderLike = kind == .folder || UInt32(raw.target) == NC_TARGET_FOLDER.rawValue
         isHidden = raw.hidden
+        isMarked = raw.marked
+        isOpened = raw.opened
+        depth = Int(raw.depth)
         size = raw.has_size ? Int64(clamping: raw.size) : nil
         modified =
             raw.has_modified
@@ -121,10 +302,8 @@ struct FileRow {
 
     /// The part after the last dot, in small letters. A leading dot does not start an extension.
     var fileExtension: String? {
-        guard kind == .file, let dot = name.lastIndex(of: "."), dot > name.startIndex else {
-            return nil
-        }
-        let text = name[name.index(after: dot)...]
-        return text.isEmpty ? nil : text.lowercased()
+        guard kind == .file || kind == .folder else { return nil }
+        let ending = nameParts(name).ending
+        return ending.isEmpty ? nil : ending.lowercased()
     }
 }

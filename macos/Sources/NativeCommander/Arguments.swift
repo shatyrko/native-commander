@@ -12,7 +12,7 @@ struct Arguments {
     }
 
     static let help = """
-        Usage: NativeCommander [folder]
+        Usage: NativeCommander [folder for the left pane [folder for the right pane]]
 
           --bench FOLDER      measure the window with this folder, print the result and quit
           --json              print the result as JSON
@@ -23,7 +23,8 @@ struct Arguments {
         """
 
     private(set) var mode = Mode.window
-    private(set) var folder: String?
+    /// For the left pane and for the right one.
+    private(set) var folders: [String] = []
     private(set) var json = false
     private(set) var seconds = 3.0
 
@@ -38,7 +39,7 @@ struct Arguments {
         while let word = words.popFirst() {
             switch word {
             case "--bench":
-                folder = try value(word)
+                folders = [try value(word)]
                 mode = .benchmark
             case "--screenshot":
                 mode = .screenshot(file: try value(word))
@@ -53,10 +54,10 @@ struct Arguments {
                 mode = .help
             case _ where word.hasPrefix("--"):
                 throw Mistake(message: "unknown option \(word)")
-            case _ where folder == nil:
-                folder = word
+            case _ where folders.count < 2:
+                folders.append(word)
             default:
-                throw Mistake(message: "only one folder can be shown")
+                throw Mistake(message: "only two folders can be shown")
             }
         }
     }

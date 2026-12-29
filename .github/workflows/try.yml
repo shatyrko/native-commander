@@ -1,0 +1,26 @@
+# Only on this branch: compiles the Mac window quickly. It goes away before the branch is merged.
+name: Try
+on:
+  push:
+    branches: [mac-window]
+concurrency:
+  group: try
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  compile:
+    name: Compile (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - name: Compile without the core
+        run: cd macos && swift build --target NativeCommander

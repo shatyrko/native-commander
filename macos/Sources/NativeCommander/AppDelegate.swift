@@ -4,19 +4,20 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let arguments: Arguments
     private let sinceStart: Stopwatch
-    private var folder: String
+    private var folders: [String]
     private var controller: MainWindowController?
     private var benchmark: Benchmark?
 
     init(arguments: Arguments, sinceStart: Stopwatch) {
         self.arguments = arguments
         self.sinceStart = sinceStart
-        folder = arguments.folder ?? NSHomeDirectory()
+        folders = arguments.folders
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.mainMenu = MainMenu.make(appName: "Native Commander")
-        let controller = MainWindowController()
+        let store =
+            arguments.mode == .window ? Store() : Store(folder: "/nonexistent", isTemporary: true)
+        let controller = MainWindowController(store: store)
         self.controller = controller
         controller.showWindow(nil)
         NSApplication.shared.activate()
@@ -34,16 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task {
                     // The icon service of the system may not answer for minutes.
                     let waiting = Stopwatch()
-                    while controller.table.icons.isFetching, waiting.milliseconds < 10_000 {
-                        try? await Task.sleep(for: .milliseconds(20))
-                    }
+                    repeat {
+                        try? await Task.sleep(for: .milliseconds(500))
+                    } while controller.icons.isFetching && waiting.milliseconds < 10_000
                     self?.saveScreenshot(to: file)
                 }
             }
         case .window, .help:
             break
         }
-        controller.openFolder(folder)
+        controller.start(folders: folders)
     }
 
     /// A folder that was dropped on the icon or passed by `open -a`. At the start of the app this comes
@@ -52,8 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard arguments.mode == .window, let url = urls.first(where: \.hasDirectoryPath) else {
             return
         }
-        folder = url.path
-        controller?.openFolder(folder)
+        if let controller {
+            controller.active.newTab(Paths.of(url))
+        } else {
+            folders = [Paths.of(url)]
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller, arguments.mode == .window else { return .terminateNow }
+        guard controller.mayQuit() else { return .terminateCancel }
+        controller.end()
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

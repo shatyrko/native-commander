@@ -1,65 +1,79 @@
 import AppKit
 
-/// The menu bar. Without it an app has no Quit, no Close, and no Copy and Paste in text fields.
+/// The menu bar: what every program on the Mac has, with the commands of this one in it.
 @MainActor
 enum MainMenu {
-    static func make(appName: String) -> NSMenu {
+    static func make(appName: String, commands: Commands) -> NSMenu {
         let bar = NSMenu()
+        let app = NSApplication.shared
         bar.addItem(
             submenu(appName) { menu in
-                menu.addItem(
-                    withTitle: "About \(appName)",
-                    action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-                    keyEquivalent: "")
+                add("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), to: menu)
                 menu.addItem(.separator())
-                menu.addItem(
-                    withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)),
-                    keyEquivalent: "h")
-                let others = menu.addItem(
-                    withTitle: "Hide Others",
-                    action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
-                others.keyEquivalentModifierMask = [.command, .option]
-                menu.addItem(
-                    withTitle: "Show All",
-                    action: #selector(NSApplication.unhideAllApplications(_:)),
-                    keyEquivalent: "")
+                if let settings = commands["app.settings"] {
+                    menu.addItem(CommandItem(settings, in: commands, inMenuBar: true))
+                }
                 menu.addItem(.separator())
-                menu.addItem(
-                    withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)),
-                    keyEquivalent: "q")
-            })
-        bar.addItem(
-            submenu("File") { menu in
-                menu.addItem(
-                    withTitle: "Close", action: #selector(NSWindow.performClose(_:)),
-                    keyEquivalent: "w")
-            })
-        bar.addItem(
-            submenu("Edit") { menu in
-                menu.addItem(
-                    withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-                menu.addItem(
-                    withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-                menu.addItem(
-                    withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-                menu.addItem(
-                    withTitle: "Select All", action: #selector(NSText.selectAll(_:)),
-                    keyEquivalent: "a")
+                let services = submenu("Services") { _ in }
+                app.servicesMenu = services.submenu
+                menu.addItem(services)
                 menu.addItem(.separator())
-                menu.addItem(
-                    withTitle: "Filter", action: #selector(MainWindowController.focusFilter(_:)),
-                    keyEquivalent: "f")
+                add("Hide \(appName)", #selector(NSApplication.hide(_:)), "h", to: menu)
+                add(
+                    "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h",
+                    [.command, .option], to: menu)
+                add("Show All", #selector(NSApplication.unhideAllApplications(_:)), to: menu)
+                menu.addItem(.separator())
+                add("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q", to: menu)
             })
+        for group in commands.groups where group.title != appName {
+            bar.addItem(
+                submenu(group.title) { menu in
+                    for command in group.commands {
+                        guard let command else {
+                            menu.addItem(.separator())
+                            continue
+                        }
+                        menu.addItem(CommandItem(command, in: commands, inMenuBar: true))
+                    }
+                    if group.title == "View" {
+                        menu.addItem(.separator())
+                        add(
+                            "Customize Toolbar…",
+                            #selector(NSWindow.runToolbarCustomizationPalette(_:)), to: menu)
+                        add(
+                            "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f",
+                            [.command, .control], to: menu)
+                    }
+                })
+        }
         let window = submenu("Window") { menu in
-            menu.addItem(
-                withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)),
-                keyEquivalent: "m")
-            menu.addItem(
-                withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+            add("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", to: menu)
+            add("Zoom", #selector(NSWindow.performZoom(_:)), to: menu)
+            menu.addItem(.separator())
+            add("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), to: menu)
         }
         bar.addItem(window)
-        NSApplication.shared.windowsMenu = window.submenu
+        app.windowsMenu = window.submenu
+        // macOS puts a search for menu items at the top of this one.
+        let help = submenu("Help") { menu in
+            for id in ["app.palette", "app.keys"] {
+                if let command = commands[id] {
+                    menu.addItem(CommandItem(command, in: commands, inMenuBar: true))
+                }
+            }
+        }
+        bar.addItem(help)
+        app.helpMenu = help.submenu
         return bar
+    }
+
+    private static func add(
+        _ title: String, _ action: Selector, _ key: String = "",
+        _ modifiers: NSEvent.ModifierFlags = .command, to menu: NSMenu
+    ) {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
     }
 
     private static func submenu(_ title: String, fill: (NSMenu) -> Void) -> NSMenuItem {

@@ -4,6 +4,22 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Folder</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+                <string>public.volume</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleExecutable</key>
     <string>NativeCommander</string>
     <key>CFBundleIdentifier</key>
@@ -18,10 +34,22 @@
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Native Commander shows the files on your desktop and works with them when you ask it to.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Native Commander shows your documents and works with them when you ask it to.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Native Commander shows your downloads and works with them when you ask it to.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Native Commander shows the files on network folders and works with them when you ask it to.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Native Commander shows the files on sticks and other disks and works with them when you ask it to.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

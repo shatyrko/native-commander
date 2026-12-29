@@ -1,0 +1,185 @@
+import AppKit
+import Observation
+
+struct Favorite: Codable, Equatable {
+    var path: String
+    /// Empty for the name of the folder itself.
+    var name = ""
+}
+
+/// What the person has chosen. Everything here can be changed in the window of the settings.
+struct Settings: Codable, Equatable {
+    enum Mode: String, Codable, CaseIterable {
+        case auto, light, dark
+    }
+
+    /// How the pane that gets the keys is shown.
+    enum PaneStyle: String, Codable, CaseIterable {
+        case outline, painted
+    }
+
+    enum ReturnKey: String, Codable, CaseIterable {
+        case opens, renames
+    }
+
+    var mode = Mode.auto
+    var paneStyle = PaneStyle.outline
+    /// The size of the text in the lists, in points.
+    var textSize = 13.0
+    var hiddenShown = false
+    var striped = true
+    var tabStripAlways = false
+    var restoreTabs = true
+    var recentShown = true
+    var returnKey = ReturnKey.opens
+    var askBeforeCopy = true
+    var askBeforeTrash = false
+    var showDone = true
+    /// The path of a program; empty for the one that macOS uses for a file.
+    var editor = ""
+    var favorites = Settings.usualFavorites
+    /// The keys of a command that differ from the usual ones.
+    var keys: [String: [String]] = [:]
+
+    init() {}
+
+    /// Whatever is missing or makes no sense keeps its usual value.
+    init(from decoder: any Decoder) throws {
+        self.init()
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ into: inout T) {
+            if let value = try? from.decode(T.self, forKey: key) { into = value }
+        }
+        read(.mode, &mode)
+        read(.paneStyle, &paneStyle)
+        read(.textSize, &textSize)
+        textSize = min(max(textSize, Self.textSizes.lowerBound), Self.textSizes.upperBound)
+        read(.hiddenShown, &hiddenShown)
+        read(.striped, &striped)
+        read(.tabStripAlways, &tabStripAlways)
+        read(.restoreTabs, &restoreTabs)
+        read(.recentShown, &recentShown)
+        read(.returnKey, &returnKey)
+        read(.askBeforeCopy, &askBeforeCopy)
+        read(.askBeforeTrash, &askBeforeTrash)
+        read(.showDone, &showDone)
+        read(.editor, &editor)
+        read(.favorites, &favorites)
+        read(.keys, &keys)
+    }
+
+    static let textSizes = 10.0...24.0
+
+    static var usualFavorites: [Favorite] {
+        let home = NSHomeDirectory()
+        let folders = ["Desktop", "Documents", "Downloads", "Pictures"].map { joined(home, $0) }
+        return ["/Applications", home].map { Favorite(path: $0) }
+            + folders.map { Favorite(path: $0) }
+    }
+}
+
+/// What was open last time. It may be lost without harm.
+struct WindowState: Codable {
+    struct Tab: Codable {
+        var folder: String
+        var sort = Column.name.rawValue
+        var descending = false
+    }
+
+    struct Pane: Codable {
+        var tabs: [Tab] = []
+        var current = 0
+        var hiddenColumns: [String] = [Column.kind.rawValue]
+        var widths: [String: Double] = [:]
+    }
+
+    var panes: [Pane] = []
+    var active = 0
+    var onePane = false
+    /// The share of the left pane, from 0 to 1.
+    var split = 0.5
+    var frame = ""
+    var recent: [String] = []
+}
+
+/// Keeps the settings and what was open in one folder, ~/.native-commander. The variable
+/// NATIVE_COMMANDER_HOME names another one, which the tests need.
+@MainActor
+@Observable
+final class Store {
+    let folder: String
+
+    var settings: Settings {
+        didSet {
+            guard settings != oldValue else { return }
+            onSettingsChange(oldValue)
+            save()
+        }
+    }
+    @ObservationIgnored var state: WindowState
+    @ObservationIgnored var onSettingsChange: (Settings) -> Void = { _ in }
+    @ObservationIgnored private var later: Task<Void, Never>?
+
+    var isKept: Bool { !isTemporary }
+    /// Nothing is written, so that a measurement or a picture leaves nothing behind.
+    @ObservationIgnored private let isTemporary: Bool
+
+    init(folder: String? = nil, isTemporary: Bool = false) {
+        self.isTemporary = isTemporary
+        let own = ProcessInfo.processInfo.environment["NATIVE_COMMANDER_HOME"] ?? ""
+        let folder =
+            folder ?? (own.isEmpty ? joined(NSHomeDirectory(), ".native-commander") : own)
+        self.folder = folder
+        settings = Self.read(joined(folder, "settings.json")) ?? Settings()
+        state = Self.read(joined(folder, "state.json")) ?? WindowState()
+    }
+
+    /// Writes both a moment later, so that ten changes in a row are written once.
+    func save() {
+        guard !isTemporary else { return }
+        later?.cancel()
+        later = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { self?.saveNow() }
+        }
+    }
+
+    func saveNow() {
+        later?.cancel()
+        later = nil
+        guard !isTemporary else { return }
+        try? FileManager.default.createDirectory(
+            atPath: folder, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        write(settings, joined(folder, "settings.json"))
+        write(state, joined(folder, "state.json"))
+    }
+
+    private static func read<T: Decodable>(_ file: String) -> T? {
+        guard let data = FileManager.default.contents(atPath: file) else { return nil }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            // Keep what cannot be read: a person may have made a mistake in it while editing.
+            let aside = file + ".broken"
+            try? FileManager.default.removeItem(atPath: aside)
+            try? FileManager.default.moveItem(atPath: file, toPath: aside)
+            return nil
+        }
+    }
+
+    private func write(_ value: some Encodable, _ file: String) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value) else { return }
+        do {
+            // Either the old file or the whole new one, never a half.
+            try data.write(to: URL(fileURLWithPath: file), options: .atomic)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: file)
+        } catch {
+            let message = "NativeCommander: \(file): \(error.localizedDescription)\n"
+            FileHandle.standardError.write(Data(message.utf8))
+        }
+    }
+}

@@ -1,0 +1,545 @@
+import CNativeCommander
+import Foundation
+import Observation
+
+/// The engine of the core that copies, moves, renames and throws away, as the window sees it: commands go
+/// in, and pictures of what is happening come out. Nothing here waits for a disk.
+@MainActor
+@Observable
+final class Operations {
+    typealias PlanID = UInt64
+    typealias JobID = UInt64
+
+    enum Transfer: UInt32 {
+        case copy, move
+    }
+
+    enum Relation: UInt8 {
+        case identical, sourceNewer, sourceOlder, differentSameTime, folderOverFile, fileOverFolder
+        case bothFolders, sameItem
+    }
+
+    enum Answer: UInt8 {
+        case none, skip, replace, keepBoth, merge, replaceWhole
+    }
+
+    enum Contents: UInt8 {
+        case unknown, comparing, same, different, unreadable
+    }
+
+    struct Side {
+        let isFolder: Bool
+        let size: UInt64
+        let modified: Date
+    }
+
+    struct Conflict: Identifiable {
+        /// Its place in the plan, or the number of the question of a job.
+        let id: Int
+        let source: String
+        let target: String
+        let relation: Relation
+        let from: Side
+        let to: Side
+        let holdsSource: Bool
+        let answer: Answer
+        let contents: Contents
+        /// Files that would go away with the whole folder; nothing while they are counted.
+        let vanishing: UInt64?
+
+        func fits(_ answer: Answer) -> Bool {
+            switch answer {
+            case .none: false
+            case .skip, .keepBoth: true
+            case .replace: relation != .bothFolders && relation != .sameItem && !holdsSource
+            case .merge: relation == .bothFolders
+            case .replaceWhole: relation == .bothFolders && !holdsSource
+            }
+        }
+    }
+
+    enum Trouble: UInt8 {
+        case intoItself, alreadyThere, nameNotPossible, sameName, unreadable, tooLarge, notAFile
+        case missing, noTrash
+    }
+
+    struct Problem {
+        let kind: Trouble
+        let path: String
+    }
+
+    struct Disk {
+        let name: String
+        let free: UInt64
+    }
+
+    struct Plan {
+        enum State: UInt8 {
+            case counting, ready, failed
+        }
+
+        let state: State
+        let failure: String
+        let version: UInt64
+        let files: UInt64
+        let folders: UInt64
+        let bytes: UInt64
+        let bytesToDo: UInt64
+        let bytesNeeded: UInt64
+        let fits: Bool
+        let to: Disk?
+        let hasTrash: Bool
+        /// The first ones only.
+        let problems: [Problem]
+        let conflictCount: Int
+        /// Without an answer.
+        let openCount: Int
+    }
+
+    enum JobKind: UInt8 {
+        case copy, move, trash, delete, rename, makeFolder, makeFile, undo, redo
+    }
+
+    enum JobState: UInt8 {
+        case waiting, running, paused, finishing, needsAnswer, done, doneWithFailures, cancelled
+        case interrupted
+    }
+
+    struct Amount {
+        var total: UInt64 = 0
+        var done: UInt64 = 0
+        var skipped: UInt64 = 0
+        var failed: UInt64 = 0
+
+        init(_ raw: NcAmount) {
+            total = raw.total
+            done = raw.done
+            skipped = raw.skipped
+            failed = raw.failed
+        }
+
+        var share: Double {
+            total == 0 ? 0 : min(1, Double(done + skipped + failed) / Double(total))
+        }
+    }
+
+    struct Failure: Identifiable {
+        enum Kind: UInt8 {
+            case system, noTrash, changed, taken, notPossible, missing
+        }
+
+        let id: Int
+        let kind: Kind
+        let path: String
+        let reason: String
+    }
+
+    struct Job: Identifiable {
+        let id: JobID
+        let kind: JobKind
+        let state: JobState
+        /// The name of the disk.
+        let waitsFor: String
+        let isCounting: Bool
+        let folder: String
+        let firstName: String
+        let items: UInt64
+        let files: Amount
+        let bytes: Amount
+        let current: String
+        let speed: UInt64
+        let secondsLeft: UInt64?
+        let failures: [Failure]
+        let failureCount: Int
+        let failedSources: [String]
+        let notes: [String]
+        let questions: [Conflict]
+        let created: [String]
+        let canRetry: Bool
+
+        var isOver: Bool {
+            state == .done || state == .doneWithFailures || state == .cancelled
+        }
+
+        var isActive: Bool {
+            !isOver && state != .interrupted
+        }
+
+        /// From 0 to 1; nothing while it cannot be known.
+        var share: Double? {
+            if isCounting { return nil }
+            if bytes.total > 0 { return bytes.share }
+            return files.total > 0 ? files.share : nil
+        }
+    }
+
+    struct Expected {
+        let name: String
+        let isFolder: Bool
+        let share: Double
+    }
+
+    struct Label {
+        let kind: JobKind
+        let items: UInt64
+        let firstName: String
+    }
+
+    /// The oldest first.
+    private(set) var jobs: [Job] = []
+    private(set) var undoLabel: Label?
+    private(set) var redoLabel: Label?
+    /// Grows with every change of a plan or a job, so that a view that shows a plan looks again.
+    private(set) var changes = 0
+
+    /// Something about a plan or a job is different; at most about 20 times a second.
+    @ObservationIgnored var onChange: () -> Void = {}
+    /// Once for each job.
+    @ObservationIgnored var onFinish: (Job) -> Void = { _ in }
+
+    @ObservationIgnored private var engine: OpaquePointer?
+    @ObservationIgnored private var finished: Set<JobID> = []
+
+    /// Lists of problems and failures are shown, not worked with. Nobody reads more.
+    private static let mostShown = 200
+
+    /// The engine calls a plain function from its own threads. There is one engine in the program.
+    private static weak var current: Operations?
+
+    init(folder: String) {
+        var error = NcError()
+        let state = Array((folder + "/operations").utf8)
+        // Not used on macOS, but the engine wants a folder.
+        let trash = Array((folder + "/trash").utf8)
+        engine = nc_engine_new(
+            state, state.count, trash, trash.count,
+            { _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { Operations.current?.look() }
+                }
+            }, nil, &error)
+        Self.current = self
+        look()
+    }
+
+    /// Stops all jobs at the next safe point. Unfinished ones are offered again after the next start.
+    func close() {
+        nc_engine_free(engine)
+        engine = nil
+    }
+
+    // MARK: Copying and moving: first a plan, then a job
+
+    /// 0 if this is impossible; `problem` then says why.
+    func plan(
+        _ kind: Transfer, _ sources: [String], to destination: String, newName: String,
+        problem: inout String
+    ) -> PlanID {
+        var error = NcError()
+        let (list, there, name) = (bytes(sources), Array(destination.utf8), Array(newName.utf8))
+        let plan = nc_plan_new(
+            engine, kind.rawValue, list, list.count, there, there.count, name, name.count, &error)
+        problem = plan == 0 ? text(of: error) : ""
+        return plan
+    }
+
+    /// Another folder and name; the sources are not counted again. False if it is impossible.
+    func change(
+        _ plan: PlanID, destination: String, newName: String, problem: inout String
+    ) -> Bool {
+        var error = NcError()
+        let (there, name) = (Array(destination.utf8), Array(newName.utf8))
+        let done =
+            nc_plan_set_destination(engine, plan, there, there.count, &error)
+            && nc_plan_set_new_name(engine, plan, name, name.count, &error)
+        problem = done ? "" : text(of: error)
+        return done
+    }
+
+    func plan(_ id: PlanID) -> Plan? {
+        guard let view = nc_plan_view(engine, id) else { return nil }
+        defer { nc_plan_view_free(view) }
+        var raw = NcPlan()
+        guard nc_plan_view_plan(view, &raw), let state = Plan.State(rawValue: raw.state) else {
+            return nil
+        }
+        var volume = NcVolume()
+        let disk =
+            nc_plan_view_to(view, &volume)
+            ? Disk(name: text(volume.name), free: volume.free) : nil
+        var problems: [Problem] = []
+        for index in 0..<min(raw.problem_count, Self.mostShown) {
+            var problem = NcProblem()
+            guard nc_plan_view_problem(view, index, &problem),
+                let kind = Trouble(rawValue: problem.kind)
+            else { break }
+            problems.append(Problem(kind: kind, path: text(problem.path)))
+        }
+        return Plan(
+            state: state, failure: text(raw.failure.reason), version: raw.version,
+            files: raw.files, folders: raw.folders, bytes: raw.bytes, bytesToDo: raw.bytes_to_do,
+            bytesNeeded: raw.bytes_needed, fits: raw.fits, to: disk, hasTrash: raw.has_trash,
+            problems: problems, conflictCount: raw.conflict_count, openCount: raw.undecided_count)
+    }
+
+    func conflicts(of id: PlanID, from first: Int = 0, count: Int) -> [Conflict] {
+        guard count > 0, let view = nc_plan_view(engine, id) else { return [] }
+        defer { nc_plan_view_free(view) }
+        var raw = [NcConflict](repeating: NcConflict(), count: count)
+        let written = nc_plan_view_conflicts(view, first, count, &raw)
+        return raw.prefix(written).enumerated().map { conflict($1, id: first + $0) }
+    }
+
+    func answer(_ plan: PlanID, version: UInt64, conflict: Int, _ answer: Answer) {
+        _ = nc_plan_answer(engine, plan, version, conflict, UInt32(answer.rawValue))
+        changes += 1
+    }
+
+    /// Every conflict of this relation.
+    func answerAll(_ plan: PlanID, version: UInt64, _ relation: Relation, _ answer: Answer) {
+        _ = nc_plan_answer_relation(
+            engine, plan, version, UInt32(relation.rawValue), UInt32(answer.rawValue))
+        changes += 1
+    }
+
+    /// Every conflict for which the answer is possible.
+    func answerAll(_ plan: PlanID, version: UInt64, _ answer: Answer) {
+        _ = nc_plan_answer_all(engine, plan, version, UInt32(answer.rawValue))
+        changes += 1
+    }
+
+    /// The answers that nobody has to think about.
+    func giveUsualAnswers(_ plan: PlanID, version: UInt64, _ kind: Transfer) {
+        answerAll(plan, version: version, .identical, .skip)
+        answerAll(plan, version: version, .bothFolders, .merge)
+        if kind == .copy {
+            answerAll(plan, version: version, .sameItem, .keepBoth)
+        }
+    }
+
+    func compareContents(_ plan: PlanID, version: UInt64, conflict: Int) {
+        _ = nc_plan_compare_contents(engine, plan, version, conflict)
+    }
+
+    /// Where there is no trash, nothing can be replaced before the person has agreed to this.
+    func allowReplacingForGood(_ plan: PlanID) {
+        nc_plan_allow_replacing_for_good(engine, plan, true)
+    }
+
+    func drop(_ plan: PlanID) {
+        nc_plan_discard(engine, plan)
+    }
+
+    /// 0 if the plan cannot start.
+    func start(_ plan: PlanID) -> JobID {
+        nc_plan_start(engine, plan)
+    }
+
+    // MARK: Everything else is a job at once; 0 if it is impossible
+
+    @discardableResult
+    func trash(_ paths: [String]) -> JobID {
+        let list = bytes(paths)
+        return nc_engine_trash(engine, list, list.count, nil)
+    }
+
+    @discardableResult
+    func remove(_ paths: [String]) -> JobID {
+        let list = bytes(paths)
+        return nc_engine_delete_for_good(engine, list, list.count, nil)
+    }
+
+    /// Returns why it is impossible.
+    func rename(_ path: String, to newName: String) -> String? {
+        var error = NcError()
+        let (path, name) = (Array(path.utf8), Array(newName.utf8))
+        let job = nc_engine_rename(engine, path, path.count, name, name.count, &error)
+        return job == 0 ? text(of: error) : nil
+    }
+
+    /// `inside` may name folders in folders: a/b/c. Returns why it is impossible.
+    func makeFolder(in parent: String, _ inside: String) -> String? {
+        var error = NcError()
+        let (parent, inside) = (Array(parent.utf8), Array(inside.utf8))
+        let job = nc_engine_make_folder(
+            engine, parent, parent.count, inside, inside.count, &error)
+        return job == 0 ? text(of: error) : nil
+    }
+
+    func makeFile(in parent: String, _ name: String) -> String? {
+        var error = NcError()
+        let (parent, name) = (Array(parent.utf8), Array(name.utf8))
+        let job = nc_engine_make_file(engine, parent, parent.count, name, name.count, &error)
+        return job == 0 ? text(of: error) : nil
+    }
+
+    @discardableResult
+    func undo() -> JobID { nc_engine_undo(engine) }
+    @discardableResult
+    func redo() -> JobID { nc_engine_redo(engine) }
+
+    // MARK: Jobs
+
+    func pause(_ job: JobID) { nc_job_pause(engine, job) }
+    func resume(_ job: JobID) { nc_job_resume(engine, job) }
+    func startNow(_ job: JobID) { nc_job_start_now(engine, job) }
+
+    func cancel(_ job: Job) {
+        if job.state == .interrupted {
+            nc_job_clean_up(engine, job.id)
+        } else {
+            nc_job_cancel(engine, job.id)
+        }
+    }
+
+    func retryFailed(_ job: JobID) {
+        if nc_job_retry_failed(engine, job) != 0 {
+            dismiss(job)
+        }
+    }
+
+    func answer(_ job: JobID, question: Int, _ answer: Answer) {
+        _ = nc_job_answer(engine, job, UInt32(question), UInt32(answer.rawValue))
+    }
+
+    func answerAll(_ job: JobID, _ answer: Answer) {
+        _ = nc_job_answer_all(engine, job, UInt32(answer.rawValue))
+    }
+
+    /// Forgets a job that is over.
+    func dismiss(_ job: JobID) { nc_job_clear(engine, job) }
+    func dismissFinished() { nc_engine_clear_finished(engine) }
+
+    /// What jobs are going to create directly in this folder.
+    func expected(in folder: String) -> [Expected] {
+        let folder = Array(folder.utf8)
+        guard let view = nc_expected_view(engine, folder, folder.count) else { return [] }
+        defer { nc_expected_view_free(view) }
+        return (0..<nc_expected_view_count(view)).compactMap { index in
+            var raw = NcExpected()
+            guard nc_expected_view_item(view, index, &raw) else { return nil }
+            let share =
+                raw.bytes_total == 0 ? 0 : Double(raw.bytes_done) / Double(raw.bytes_total)
+            return Expected(name: text(raw.name), isFolder: raw.is_folder, share: share)
+        }
+    }
+
+    /// Reads all jobs again and says what is new.
+    func look() {
+        guard let view = nc_jobs_view(engine) else { return }
+        defer { nc_jobs_view_free(view) }
+        jobs = (0..<nc_jobs_view_count(view)).compactMap { job(at: $0, in: view) }
+        undoLabel = label { nc_jobs_view_undo(view, $0) }
+        redoLabel = label { nc_jobs_view_redo(view, $0) }
+        changes += 1
+
+        let over = jobs.filter(\.isOver)
+        let new = over.filter { finished.insert($0.id).inserted }
+        finished.formIntersection(over.map(\.id))
+        onChange()
+        for job in new {
+            // Names, new folders and what worked without trouble do not have to stay in the list.
+            if job.state == .done && job.kind != .copy && job.kind != .move && job.notes.isEmpty {
+                dismiss(job.id)
+            }
+            onFinish(job)
+        }
+    }
+
+    private func label(_ ask: (UnsafeMutablePointer<NcLabel>) -> Bool) -> Label? {
+        var raw = NcLabel()
+        guard ask(&raw), let kind = JobKind(rawValue: raw.kind) else { return nil }
+        return Label(kind: kind, items: raw.items, firstName: text(raw.first_name))
+    }
+
+    private func job(at place: Int, in view: OpaquePointer) -> Job? {
+        var raw = NcJob()
+        guard nc_jobs_view_job(view, place, &raw), let kind = JobKind(rawValue: raw.kind),
+            let state = JobState(rawValue: raw.state)
+        else { return nil }
+        func some<T>(_ count: Int, _ read: (Int) -> T?) -> [T] {
+            (0..<min(count, Self.mostShown)).compactMap(read)
+        }
+        let failures = some(raw.failure_count) { index in
+            var failure = NcFailure()
+            guard nc_jobs_view_failure(view, place, index, &failure) else { return Failure?.none }
+            return Failure(
+                id: index, kind: .init(rawValue: failure.kind) ?? .system,
+                path: text(failure.path), reason: text(failure.reason))
+        }
+        // All of them: they stay selected in the list.
+        let failedSources = (0..<raw.failed_source_count).compactMap { index in
+            var path = NcText()
+            return nc_jobs_view_failed_source(view, place, index, &path) ? text(path) : nil
+        }
+        let notes = some(raw.note_count) { index in
+            var note = NcNote()
+            return nc_jobs_view_note(view, place, index, &note) ? text(of: note) : nil
+        }
+        let questions = some(raw.question_count) { index in
+            var question = NcConflict()
+            guard nc_jobs_view_question(view, place, index, &question) else {
+                return Conflict?.none
+            }
+            return conflict(question, id: Int(question.question))
+        }
+        let created = some(raw.created_count) { index in
+            var path = NcText()
+            return nc_jobs_view_created(view, place, index, &path) ? text(path) : nil
+        }
+        return Job(
+            id: raw.id, kind: kind, state: state, waitsFor: text(raw.waits_for),
+            isCounting: raw.counting, folder: text(raw.folder), firstName: text(raw.first_name),
+            items: raw.items, files: Amount(raw.files), bytes: Amount(raw.bytes),
+            current: text(raw.current), speed: raw.speed,
+            secondsLeft: raw.has_remaining ? raw.remaining_seconds : nil, failures: failures,
+            failureCount: raw.failure_count, failedSources: failedSources, notes: notes,
+            questions: questions, created: created, canRetry: raw.can_retry)
+    }
+
+    private func conflict(_ raw: NcConflict, id: Int) -> Conflict {
+        func date(_ seconds: Int64, _ nanos: UInt32) -> Date {
+            Date(timeIntervalSince1970: Double(seconds) + Double(nanos) / 1e9)
+        }
+        let folder = UInt8(NC_KIND_FOLDER.rawValue)
+        return Conflict(
+            id: id, source: text(raw.source), target: text(raw.target),
+            relation: .init(rawValue: raw.relation) ?? .differentSameTime,
+            from: Side(
+                isFolder: raw.source_kind == folder, size: raw.source_size,
+                modified: date(raw.source_modified_seconds, raw.source_modified_nanos)),
+            to: Side(
+                isFolder: raw.target_kind == folder, size: raw.target_size,
+                modified: date(raw.target_modified_seconds, raw.target_modified_nanos)),
+            holdsSource: raw.holds_source, answer: .init(rawValue: raw.answer) ?? .none,
+            contents: .init(rawValue: raw.contents) ?? .unknown,
+            vanishing: raw.has_vanishing ? raw.vanishing : nil)
+    }
+
+    private func text(of note: NcNote) -> String {
+        let first = "“\((text(note.first) as NSString).lastPathComponent)”"
+        let who = note.count == 1 ? first : "\(first) and \(Texts.items(note.count - 1)) more"
+        return switch UInt32(note.kind) {
+        case NC_NOTE_DETAILS.rawValue: "\(who): permissions or dates could not be copied"
+        case NC_NOTE_CHANGED_MEANWHILE.rawValue: "\(who): changed while it was copied"
+        case NC_NOTE_NO_JOURNAL.rawValue: "This job cannot be undone"
+        default: "The disk did not confirm that everything is stored. Eject it before removing it"
+        }
+    }
+
+    private func text(_ raw: NcText) -> String {
+        String(decoding: UnsafeBufferPointer(start: raw.bytes, count: raw.length), as: UTF8.self)
+    }
+
+    /// A list of texts with a zero byte between two of them.
+    private func bytes(_ texts: [String]) -> [UInt8] {
+        Array(texts.map { Array($0.utf8) }.joined(separator: [0]))
+    }
+}
+
+/// The message of an error of the core.
+func text(of error: NcError) -> String {
+    withUnsafeBytes(of: error.message) { bytes in
+        String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
+}
