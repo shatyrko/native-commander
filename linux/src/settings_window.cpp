@@ -412,7 +412,7 @@ QWidget *SettingsWindow::filesPage() {
     all->addWidget(date);
 
     all->addSpacing(px(12));
-    all->addWidget(caption(tr("Editor for F4")));
+    all->addWidget(caption(tr("Text editor")));
     auto *editor = new TextField(m_store.settings.editor);
     editor->setPlaceholderText(tr("System default, or a command such as kate or code --wait"));
     connect(editor, &QLineEdit::textChanged, this, [this](const QString &text) {
@@ -430,10 +430,10 @@ QWidget *SettingsWindow::questionsPage() {
     all->setContentsMargins(0, 0, 0, 0);
     all->setSpacing(px(4));
     addSwitch(all, tr("Ask before copying and moving"),
-              tr("Shows the destination, the size and the free space. Press F5 again to start."),
+              tr("Shows the destination, the size and the free space. The same key again starts."),
               &Settings::askBeforeCopy);
-    addSwitch(all, tr("Ask before moving to the trash"),
-              tr("Ctrl+Z restores files from the trash."), &Settings::askBeforeTrash);
+    addSwitch(all, tr("Ask before moving to the trash"), tr("Undo restores files from the trash."),
+              &Settings::askBeforeTrash);
     addSwitch(all, tr("Show a message when something is done"),
               tr("At the bottom of the pane, with an Undo button."), &Settings::showDone);
     all->addSpacing(px(12));
@@ -534,6 +534,9 @@ QWidget *SettingsWindow::keysPage() {
     auto *reset = new Button(tr("Restore Defaults"));
     top->addWidget(search, 1);
     top->addWidget(reset);
+    auto *set =
+        new Choice({tr("Commander Keys"), tr("Desktop Keys")}, static_cast<int>(m_commands.set()));
+    all->addWidget(set);
     all->addLayout(top);
     auto *list = new KeysList(m_commands);
     all->addWidget(list, 1);
@@ -546,9 +549,15 @@ QWidget *SettingsWindow::keysPage() {
                                      : text);
     });
     const auto keep = [this] {
+        m_store.settings.keySet = m_commands.set();
         m_store.settings.keys = m_commands.changedKeys();
         save();
     };
+    connect(set, &Choice::chosen, this, [this, keep, list](int index) {
+        m_commands.useSet(static_cast<KeySet>(index));
+        keep();
+        list->viewport()->update();
+    });
     connect(list, &KeysList::changed, this, keep);
     connect(reset, &Button::clicked, this, [this, keep, list] {
         m_commands.resetKeys();

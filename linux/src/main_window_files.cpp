@@ -472,9 +472,12 @@ void MainWindow::jobFinished(const Operations::Job &job) {
             const QByteArray &file = job.created.constFirst();
             if (active()->folder() == parentOf(file) && !active()->showsFound())
                 active()->expectCursor(file);
-            m_notice->show(
-                tr("Pasted as “%1”. F2 gives it another name.").arg(readable(nameOf(file))),
-                tr("Undo"), [this] { m_operations.undo(); });
+            const QString key = m_commands.find(u"file.rename"_s)->keyText();
+            const QString name = readable(nameOf(file));
+            m_notice->show(key.isEmpty()
+                               ? tr("Pasted as “%1”.").arg(name)
+                               : tr("Pasted as “%1”. %2 gives it another name.").arg(name, key),
+                           tr("Undo"), [this] { m_operations.undo(); });
             return;
         }
         [[fallthrough]];

@@ -3,6 +3,7 @@
 #include "dialog.h"
 #include "format.h"
 #include "job_panel.h"
+#include "key_set_dialog.h"
 #include "latin_key.h"
 #include "layout_menu.h"
 #include "menu.h"
@@ -63,6 +64,7 @@ MainWindow::MainWindow(Store &store, QWidget *parent)
     addCommands();
     setUpBeside();
     setUpTerminal();
+    m_commands.useSet(store.settings.keySet);
     m_commands.setChangedKeys(store.settings.keys);
     m_toolbar = new Toolbar(m_commands, this);
     setUpShelf();
@@ -576,6 +578,8 @@ void MainWindow::addViewCommands() {
                    [this] { showSettings(SettingsWindow::Page::Looks); });
     m_commands.add(u"app.keys"_s, app, tr("Keyboard Shortcuts…"), Icon::Command, u"F1"_s,
                    [this] { showSettings(SettingsWindow::Page::Keys); });
+    m_commands.add(u"app.keySet"_s, app, tr("Choose a Set of Keys…"), Icon::Command, {},
+                   [this] { askForKeys(); });
     m_commands.add(u"app.menu"_s, app, tr("Menu"), Icon::Menu, u"F10"_s, [this] { showAppMenu(); });
     m_commands.add(u"app.quit"_s, app, tr("Quit"), Icon::X, u"Ctrl+Q"_s, [this] { close(); });
 }
@@ -1474,6 +1478,15 @@ void MainWindow::showToolbarMenu(const QString &item, const QPoint &at) {
                        });
     menu->addCommand(m_commands.find(u"view.toolbar"_s));
     menu->openAt(at);
+}
+
+void MainWindow::askForKeys() {
+    askForKeySet(this, m_commands, [this](KeySet set) {
+        m_commands.useSet(set);
+        m_store.settings.keySet = set;
+        m_store.settings.keys = m_commands.changedKeys();
+        m_store.save();
+    });
 }
 
 void MainWindow::showSettings(SettingsWindow::Page page) {

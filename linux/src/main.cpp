@@ -97,5 +97,7 @@ int main(int argc, char *argv[]) {
     const QStringList folders = parser.positionalArguments();
     window.start(folders.isEmpty() ? QByteArray() : absolute(folders.at(0)),
                  folders.size() < 2 ? QByteArray() : absolute(folders.at(1)));
+    if (store.isNew() && !parser.isSet(screenshot))
+        window.askForKeys();
     return QApplication::exec();
 }

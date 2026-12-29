@@ -1,5 +1,6 @@
 #pragma once
 
+#include "commands.h"
 #include "theme.h"
 
 #include <QJsonObject>
@@ -71,6 +72,7 @@ struct Settings {
     int terminalHistory = 10'000; ///< Lines.
     QString editor;               ///< A command; empty for the program of the system.
 
+    KeySet keySet = KeySet::Commander;
     QMap<QString, QStringList> keys;
 };
 
@@ -84,6 +86,8 @@ public:
     ~Store() override;
 
     static QString folder();
+    /// The program has never been used here before.
+    bool isNew() const { return m_isNew; }
 
     Settings settings;
     /// Panes, sizes and recent folders. It may be lost without harm.
@@ -101,4 +105,5 @@ private:
 
     QTimer m_later;
     bool m_unsaved = false;
+    bool m_isNew = false;
 };

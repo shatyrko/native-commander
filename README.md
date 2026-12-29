@@ -11,7 +11,8 @@ The first version is nearly done on both systems and has not been released yet.
 - **Every pane as a list, a grid or columns**, with a preview and an inspector beside them.
 - **Folders open in their place** in the list, below their own row.
 - **Everything has a key**: `F5` copies, `F6` moves, `F7` makes a folder, `Tab` goes to the other pane.
-  `Ctrl+Shift+P` finds every command, `F1` lists all keys and changes them.
+  `Ctrl+Shift+P` finds every command, `F1` lists all keys and changes them. On Linux the first start asks which keys
+  you know: those of Total Commander, or those of GNOME Files and Dolphin.
 - **Copying shows its plan first**: where to, how much, how much room is left. Names that are taken are
   asked about all at once and before the start. `F5` again starts.
 - **The progress is honest**: it counts what has reached the disk. Jobs can be paused, wait for a busy disk,

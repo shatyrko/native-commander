@@ -528,6 +528,8 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < 3; ++i)
             key(Qt::Key_Down);
     });
+    picture(u"keyset"_s, [&] { window.askForKeys(); });
+    picture(u"keys-page"_s, [&] { window.commands().run(u"app.keys"_s); });
     if (window.isTerminalShown()) {
         window.terminal()->takeKeys();
         window.commands().run(u"terminal.toggle"_s);

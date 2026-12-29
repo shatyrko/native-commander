@@ -53,6 +53,7 @@ add_library(window STATIC
     src/dialog.cpp
     src/disks.cpp
     src/eject_dialog.cpp
+    src/key_set_dialog.cpp
     src/file_drag.cpp
     src/file_facts.cpp
     src/file_grid.cpp
@@ -147,7 +148,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks
+    foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
         toolbar)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)

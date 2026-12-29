@@ -82,6 +82,8 @@ public:
     Places *places() const { return m_places; }
     /// Stores everything on a disk and lets go of it. If it is in use, a dialog says by whom.
     void eject(const QByteArray &mounted);
+    /// Which set of keys a person knows.
+    void askForKeys();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
