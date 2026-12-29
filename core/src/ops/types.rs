@@ -10,6 +10,7 @@ use std::time::Duration;
 use rustix::io::Errno;
 
 use super::volume::Volume;
+use crate::archive::Trouble;
 use crate::entry::{Kind, Timestamp};
 
 /// Names a plan for as long as the engine lives.
@@ -28,19 +29,80 @@ pub enum TransferKind {
     Copy = 0,
     /// They are gone afterwards.
     Move = 1,
+    /// The sources are archives. They stay, and what is in them comes out: a single file or folder as it is,
+    /// and several in a folder with the name of the archive.
+    Unpack = 2,
 }
 
 /// What a person wants to copy or move.
 #[derive(Clone, Debug)]
 pub struct Request {
-    /// Copy or move.
+    /// Copy, move or unpack.
     pub kind: TransferKind,
-    /// Full paths of files, links and folders.
+    /// Full paths of files, links and folders. A copy can also take them out of an archive, with paths like
+    /// `/home/me/photos.zip/beach.jpg`.
     pub sources: Vec<PathBuf>,
     /// The full path of the folder they go to. It must exist.
     pub destination: PathBuf,
     /// Another name there. Possible only for a single source.
     pub new_name: Option<OsString>,
+}
+
+/// The kinds of archives that can be made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+#[allow(missing_docs)] // The names say it.
+pub enum PackFormat {
+    Zip = 0,
+    SevenZip = 1,
+    TarGz = 2,
+    TarXz = 3,
+    TarZst = 4,
+    Tar = 5,
+}
+
+/// How much time to spend to make an archive small.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+#[allow(missing_docs)] // The names say it.
+pub enum PackLevel {
+    Fast = 0,
+    Normal = 1,
+    Best = 2,
+}
+
+/// An archive that a person wants to make.
+#[derive(Clone)]
+pub struct PackRequest {
+    /// Full paths of files, links and folders.
+    pub sources: Vec<PathBuf>,
+    /// The full path of the folder for the archive. It must exist.
+    pub folder: PathBuf,
+    /// The name of the archive, with its ending.
+    pub name: OsString,
+    /// What kind it is.
+    pub format: PackFormat,
+    /// How small it should be.
+    pub level: PackLevel,
+    /// Only for a zip archive. The names of the files can be read without it.
+    pub password: Option<String>,
+    /// Whether what has the name now goes to the trash. Otherwise the archive gets a free name.
+    pub replace: bool,
+}
+
+impl fmt::Debug for PackRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A password must never get into a log.
+        f.debug_struct("PackRequest")
+            .field("sources", &self.sources)
+            .field("folder", &self.folder)
+            .field("name", &self.name)
+            .field("format", &self.format)
+            .field("level", &self.level)
+            .field("has_password", &self.password.is_some())
+            .field("replace", &self.replace)
+            .finish()
+    }
 }
 
 /// Why something was refused at once, before anything was done.
@@ -54,6 +116,10 @@ pub enum Refused {
     BadName(OsString),
     /// A new name was given for more than one source.
     OneNameForMany,
+    /// What is in an archive can be copied, but nothing can be changed there.
+    InArchive(PathBuf),
+    /// Only a zip archive can have a password.
+    NoPasswordHere,
     /// The engine is being shut down.
     Stopping,
 }
@@ -65,6 +131,14 @@ impl fmt::Display for Refused {
             Self::BadPath(path) => write!(f, "not a full path: \"{}\"", path.display()),
             Self::BadName(name) => write!(f, "not a possible name: \"{}\"", name.to_string_lossy()),
             Self::OneNameForMany => f.write_str("a new name is possible only for one item"),
+            Self::InArchive(path) => {
+                write!(
+                    f,
+                    "nothing can be changed in an archive: \"{}\"",
+                    path.display()
+                )
+            }
+            Self::NoPasswordHere => f.write_str("only a zip archive can have a password"),
             Self::Stopping => f.write_str("the program is closing"),
         }
     }
@@ -202,6 +276,12 @@ pub enum ProblemKind {
     Missing = 7,
     /// The destination has no trash, so what is replaced would be deleted for good.
     NoTrash = 8,
+    /// It is in an archive and would lead out of the folder it goes to. It is left out.
+    LeadsOut = 9,
+    /// The archive needs a password that nobody has given yet.
+    Locked = 10,
+    /// It is not an archive, or it cannot be read.
+    NotAnArchive = 11,
 }
 
 /// One problem of a plan.
@@ -274,6 +354,8 @@ pub enum JobKind {
     MakeFile = 6,
     Undo = 7,
     Redo = 8,
+    Unpack = 9,
+    Pack = 10,
 }
 
 /// Where a job is.
@@ -338,6 +420,8 @@ pub enum FailureKind {
     NotPossible = 4,
     /// It is not there any more.
     Missing = 5,
+    /// It needs a password, or another one.
+    Locked = 6,
 }
 
 /// One thing that did not work.
@@ -383,6 +467,18 @@ impl Failure {
             reason,
             os_code: code,
         }
+    }
+
+    /// Something about an archive.
+    pub(super) fn archive(path: impl Into<PathBuf>, trouble: &Trouble) -> Self {
+        let kind = match trouble {
+            Trouble::Locked | Trouble::WrongPassword => FailureKind::Locked,
+            Trouble::Changed => FailureKind::Changed,
+            Trouble::Missing => FailureKind::Missing,
+            Trouble::System(..) => FailureKind::System,
+            _ => FailureKind::NotPossible,
+        };
+        Self::because(path, kind, &trouble.to_string())
     }
 
     pub(super) fn because(path: impl Into<PathBuf>, kind: FailureKind, reason: &str) -> Self {

@@ -664,6 +664,8 @@ impl Header {
                 6 => JobKind::MakeFile,
                 7 => JobKind::Undo,
                 8 => JobKind::Redo,
+                9 => JobKind::Unpack,
+                10 => JobKind::Pack,
                 _ => return None,
             },
             token: String::from_utf8(fields.bytes()?).ok()?,

@@ -4,8 +4,9 @@
 //! shown. [`Tree`] is what a pane shows: a listing, the folders opened inside of it, and the marks. A
 //! front end asks it for one row at a time.
 //!
-//! [`ops`] is everything that changes files.
+//! [`ops`] is everything that changes files. [`archive`] lets archives look like folders.
 
+pub mod archive;
 mod entry;
 mod listing;
 mod names;

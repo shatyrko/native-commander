@@ -21,10 +21,11 @@ use super::sys;
 use super::trash::{SystemTrash, Trashes};
 use super::tree::split;
 use super::types::{
-    Answer, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PlanId, PlanSnapshot, Refused,
-    Relation, Request, TransferKind,
+    Answer, Expected, JobId, JobKind, JobSnapshot, JobState, Label, PackFormat, PackRequest,
+    PlanId, PlanSnapshot, Refused, Relation, Request, TransferKind,
 };
 use super::volume::{SystemVolumes, Volumes};
+use crate::archive;
 
 /// How long turning back waits for small jobs that are about to end. It must not be felt, also when
 /// a disk hangs.
@@ -185,6 +186,10 @@ impl Engine {
     pub fn plan(&self, request: Request) -> Result<PlanId, Refused> {
         check_paths(&request.sources)?;
         check_folder(&request.destination)?;
+        refuse_archive(&request.destination)?;
+        if request.kind == TransferKind::Move {
+            refuse_archives(&request.sources)?;
+        }
         if let Some(name) = &request.new_name {
             if request.sources.len() > 1 {
                 return Err(Refused::OneNameForMany);
@@ -210,11 +215,20 @@ impl Engine {
     /// Another destination folder. The sources are not counted again. Answers are forgotten.
     pub fn set_destination(&self, plan: PlanId, folder: &Path) -> Result<(), Refused> {
         check_folder(folder)?;
+        refuse_archive(folder)?;
         if let Some(plan) = self.find_plan(plan) {
             plan.change(|destination, _| folder.clone_into(destination));
             self.shared.bell.ring();
         }
         Ok(())
+    }
+
+    /// Compares again, because something is different now: an archive got its password.
+    pub fn look_again(&self, plan: PlanId) {
+        if let Some(plan) = self.find_plan(plan) {
+            plan.change(|_, _| {});
+            self.shared.bell.ring();
+        }
     }
 
     /// Another name at the destination, for a plan with one source. `None`: the name of the source.
@@ -309,12 +323,14 @@ impl Engine {
     /// [`FailureKind::NoTrash`](super::FailureKind::NoTrash).
     pub fn trash(&self, paths: Vec<PathBuf>) -> Result<JobId, Refused> {
         check_paths(&paths)?;
+        refuse_archives(&paths)?;
         self.begin_with(JobKind::Trash, paths, Task::Trash)
     }
 
     /// Deletes things. There is no way back.
     pub fn delete_for_good(&self, paths: Vec<PathBuf>) -> Result<JobId, Refused> {
         check_paths(&paths)?;
+        refuse_archives(&paths)?;
         self.begin_with(JobKind::Delete, paths, Task::Delete)
     }
 
@@ -333,6 +349,7 @@ impl Engine {
     pub fn rename(&self, changes: Vec<(PathBuf, OsString)>) -> Result<JobId, Refused> {
         let paths: Vec<PathBuf> = changes.iter().map(|(path, _)| path.clone()).collect();
         check_paths(&paths)?;
+        refuse_archives(&paths)?;
         for (_, name) in &changes {
             check_name(name)?;
         }
@@ -348,6 +365,7 @@ impl Engine {
     /// Makes a folder, with all folders on the way: `a/b/c`.
     pub fn make_folder(&self, parent: &Path, inside: &Path) -> Result<JobId, Refused> {
         check_folder(parent)?;
+        refuse_archive(parent)?;
         let bad = || Refused::BadName(inside.as_os_str().to_owned());
         let mut names = inside.components();
         let all_plain = names.all(|name| matches!(name, Component::Normal(name) if is_plain(name)));
@@ -369,12 +387,32 @@ impl Engine {
     /// Makes an empty file.
     pub fn make_file(&self, parent: &Path, name: OsString) -> Result<JobId, Refused> {
         check_folder(parent)?;
+        refuse_archive(parent)?;
         check_name(&name)?;
         self.begin(
             JobKind::MakeFile,
             parent.to_owned(),
             vec![parent.join(&name)],
             Task::MakeFile(parent.to_owned(), name),
+        )
+        .ok_or(Refused::Stopping)
+    }
+
+    /// Makes an archive.
+    pub fn pack(&self, request: PackRequest) -> Result<JobId, Refused> {
+        check_paths(&request.sources)?;
+        refuse_archives(&request.sources)?;
+        check_folder(&request.folder)?;
+        refuse_archive(&request.folder)?;
+        check_name(&request.name)?;
+        if request.password.is_some() && request.format != PackFormat::Zip {
+            return Err(Refused::NoPasswordHere);
+        }
+        self.begin(
+            JobKind::Pack,
+            request.folder.clone(),
+            request.sources.clone(),
+            Task::Pack(Box::new(request)),
         )
         .ok_or(Refused::Stopping)
     }
@@ -655,6 +693,7 @@ fn job_kind(kind: TransferKind) -> JobKind {
     match kind {
         TransferKind::Copy => JobKind::Copy,
         TransferKind::Move => JobKind::Move,
+        TransferKind::Unpack => JobKind::Unpack,
     }
 }
 
@@ -691,6 +730,26 @@ fn check_folder(path: &Path) -> Result<(), Refused> {
     } else {
         Err(Refused::BadPath(path.to_owned()))
     }
+}
+
+/// Nothing can be changed in an archive. The archive itself is a file like any other, but no folder.
+fn refuse_archive(folder: &Path) -> Result<(), Refused> {
+    match archive::split(folder) {
+        Some(_) => Err(Refused::InArchive(folder.to_owned())),
+        None => Ok(()),
+    }
+}
+
+fn refuse_archives(paths: &[PathBuf]) -> Result<(), Refused> {
+    let mut last = None;
+    for folder in paths.iter().filter_map(|path| path.parent()) {
+        // Usually all are in one folder.
+        if last != Some(folder) {
+            refuse_archive(folder)?;
+            last = Some(folder);
+        }
+    }
+    Ok(())
 }
 
 fn check_name(name: &std::ffi::OsStr) -> Result<(), Refused> {

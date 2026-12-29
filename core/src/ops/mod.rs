@@ -13,6 +13,7 @@ mod journal;
 mod make;
 mod meter;
 mod names;
+mod pack;
 mod plan;
 mod queue;
 mod recover;
@@ -29,10 +30,12 @@ mod undo;
 mod volume;
 
 pub use engine::{Config, Engine};
+pub use pack::proposed_name;
 pub use trash::SystemTrash;
 pub use types::{
     Amount, Answer, Conflict, ConflictState, Contents, Expected, Failure, FailureKind, JobId,
-    JobKind, JobSnapshot, JobState, Label, Note, NoteKind, PlanId, PlanSnapshot, PlanState,
-    Problem, ProblemKind, Question, Refused, Relation, Request, Side, TransferKind,
+    JobKind, JobSnapshot, JobState, Label, Note, NoteKind, PackFormat, PackLevel, PackRequest,
+    PlanId, PlanSnapshot, PlanState, Problem, ProblemKind, Question, Refused, Relation, Request,
+    Side, TransferKind,
 };
 pub use volume::{Disk, NameRules, SystemVolumes, Volume, Volumes};

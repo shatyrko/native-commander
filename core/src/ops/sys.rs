@@ -189,6 +189,17 @@ pub fn create_folder(folder: impl AsFd, name: &OsStr, mode: u32) -> Result<()> {
     fs::mkdirat(folder, name, mode_bits(mode))
 }
 
+/// The permissions that new files do not get (the umask). There is no way to ask for it without changing it
+/// for a moment, but a new folder shows it. `folder` has to be a folder of this program.
+pub fn kept_from_others(folder: impl AsFd) -> Result<u32> {
+    let folder = folder.as_fd();
+    let probe = OsStr::new("permissions");
+    create_folder(folder, probe, 0o777)?;
+    let made = info_at(folder, probe);
+    remove_folder(folder, probe)?;
+    Ok(!made?.mode & 0o777)
+}
+
 #[allow(clippy::unnecessary_cast)] // The type is shorter on macOS.
 pub fn mode_bits(mode: u32) -> Mode {
     Mode::from_raw_mode(mode as fs::RawMode)

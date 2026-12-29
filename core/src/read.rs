@@ -43,7 +43,15 @@ pub fn read_folder(path: &Path, options: ReadOptions) -> io::Result<Folder> {
     }
     let mut found = Vec::new();
     let mut complete = true;
-    for item in fs::read_dir(path)? {
+    let items = match fs::read_dir(path) {
+        // A file is on the way: this may be a folder in an archive.
+        Err(error) if error.raw_os_error() == Some(libc::ENOTDIR) => {
+            let entries = crate::archive::list(path).unwrap_or(Err(error))?;
+            return Ok(Folder { entries, complete });
+        }
+        items => items?,
+    };
+    for item in items {
         match item {
             Ok(item) => found.push(item),
             Err(_) => {

@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +22,7 @@ use super::types::{
     Answer, Conflict, Failure, FailureKind, Problem, ProblemKind, Relation, Side, TransferKind,
 };
 use super::volume::{Volume, Volumes};
+use crate::archive::{self, Index, stays_inside};
 use crate::entry::{Kind, Timestamp};
 use crate::names::fold;
 
@@ -115,7 +117,32 @@ pub type Named<'a> = (&'a OwnedFd, &'a OsStr, &'a Info);
 
 /// How two things compare, of which one wants the name of the other.
 pub fn relate(from: Named<'_>, to: Named<'_>, volumes: (&Volume, &Volume)) -> Relation {
-    let (source, target) = (from.2, to.2);
+    relate_with(from.2, to.2, volumes, || {
+        let read = |side: Named<'_>| readlinkat(side.0, side.1, Vec::new());
+        matches!((read(from), read(to)), (Ok(a), Ok(b)) if a == b)
+    })
+}
+
+/// The same for something in an archive.
+pub fn relate_packed(
+    (index, id): (&Index, u32),
+    source: &Info,
+    to: Named<'_>,
+    volumes: (&Volume, &Volume),
+) -> Relation {
+    relate_with(source, to.2, volumes, || {
+        let there = readlinkat(to.0, to.1, Vec::new());
+        let link = index.node(id).link.as_deref();
+        there.is_ok_and(|there| link.map(OsStr::as_bytes) == Some(there.as_bytes()))
+    })
+}
+
+fn relate_with(
+    source: &Info,
+    target: &Info,
+    volumes: (&Volume, &Volume),
+    are_same_links: impl FnOnce() -> bool,
+) -> Relation {
     if source.id() == target.id() {
         return Relation::SameItem;
     }
@@ -129,10 +156,7 @@ pub fn relate(from: Named<'_>, to: Named<'_>, volumes: (&Volume, &Volume)) -> Re
     let same = same_time(new, old, common_step(volumes.0, volumes.1));
     let equal = match (source.kind, target.kind) {
         (Kind::File, Kind::File) => same && source.item.size == target.item.size,
-        (Kind::Symlink, Kind::Symlink) => {
-            let read = |side: Named<'_>| readlinkat(side.0, side.1, Vec::new());
-            matches!((read(from), read(to)), (Ok(a), Ok(b)) if a == b)
-        }
+        (Kind::Symlink, Kind::Symlink) => are_same_links(),
         _ => false,
     };
     if equal {
@@ -228,6 +252,7 @@ pub fn compare(
         problems: Vec::new(),
         above_destination: Vec::new(),
         above_source: Vec::new(),
+        locked: HashSet::new(),
         go_on,
     };
     work.find_places(volumes, trashes)?;
@@ -261,7 +286,18 @@ struct Work<'a> {
     above_destination: Vec<Vec<(u64, u64)>>,
     /// The numbers of the folders in which the sources are, and of all above them.
     above_source: Vec<(u64, u64)>,
+    /// Archives with something in them that needs a password.
+    locked: HashSet<PathBuf>,
     go_on: &'a mut dyn FnMut() -> bool,
+}
+
+/// The place of an archive, for what is in it: nothing there has a number, and times are not exact.
+fn of_archive(volume: Volume) -> Volume {
+    Volume {
+        stable_ids: false,
+        time_step: Some(Duration::from_secs(2)),
+        ..volume
+    }
 }
 
 impl Work<'_> {
@@ -301,21 +337,29 @@ impl Work<'_> {
             let index = match outside.get(path) {
                 Some(&index) => index,
                 None => {
-                    let volume = match sys::open_folder(path) {
+                    let packed = self.tree.packed(top);
+                    let archive = packed.and_then(|index| index.as_ref().ok());
+                    let real = archive.and_then(|index| index.path.parent());
+                    let real = real.unwrap_or(path);
+                    let volume = match sys::open_folder(real) {
                         Ok(folder) => {
                             self.above_source.extend(folders_above(&folder));
-                            volumes.of(folder.as_fd(), path)
+                            let volume = volumes.of(folder.as_fd(), real);
+                            if packed.is_some() {
+                                of_archive(volume)
+                            } else {
+                                volume
+                            }
                         }
                         // The sources in it cannot be read either and are problems themselves.
                         Err(_) => self.result.destinations[self.result.destination_of[top]]
                             .volume
                             .clone(),
                     };
-                    let known = self
-                        .result
-                        .volumes
-                        .iter()
-                        .position(|v| (v.mount, v.device) == (volume.mount, volume.device));
+                    let known = self.result.volumes.iter().position(|v| {
+                        (v.mount, v.device, v.stable_ids)
+                            == (volume.mount, volume.device, volume.stable_ids)
+                    });
                     let index = known.unwrap_or_else(|| {
                         self.result.volumes.push(volume);
                         self.result.volumes.len() - 1
@@ -416,8 +460,19 @@ impl Work<'_> {
             return true;
         }
         if node.trouble().is_some() {
-            self.problem(ProblemKind::Unreadable, index);
+            let is_archive = matches!(tree.packed(top), Some(Err(_)));
+            self.problem(
+                if is_archive {
+                    ProblemKind::NotAnArchive
+                } else {
+                    ProblemKind::Unreadable
+                },
+                index,
+            );
             return true;
+        }
+        if !self.check_packed(index) {
+            return false;
         }
         let (ignores_case, rules, largest) = {
             let volume = &self.result.destinations[place].volume;
@@ -459,6 +514,50 @@ impl Work<'_> {
                 }
             }
             _ => {}
+        }
+        true
+    }
+
+    /// Somebody else has made the archive. Nothing in it may lead out of the folder that a person has chosen.
+    fn check_packed(&mut self, node: u32) -> bool {
+        let tree = self.tree;
+        let Some((archive, id)) = tree.packed_node(node) else {
+            return true;
+        };
+        if id == archive::ROOT {
+            for name in &archive.refused {
+                self.problems.push(Problem {
+                    kind: ProblemKind::LeadsOut,
+                    path: archive
+                        .path
+                        .join(Path::new(name).strip_prefix("/").unwrap_or(name.as_ref())),
+                });
+            }
+        }
+        let packed = archive.node(id);
+        if packed.is_locked
+            && self.locked.insert(archive.path.clone())
+            && archive::password(&archive.path).is_none()
+        {
+            self.problems.push(Problem {
+                kind: ProblemKind::Locked,
+                path: archive.path.clone(),
+            });
+        }
+        if let (Kind::Symlink, Some(link)) = (packed.kind, &packed.link) {
+            let top = tree.tops()[tree.top_of(node)];
+            let is_whole = tree
+                .packed_node(top)
+                .is_some_and(|(_, id)| id == archive::ROOT);
+            if !stays_inside(link, tree.depth(node) - usize::from(is_whole)) {
+                self.block(
+                    node,
+                    ProblemKind::LeadsOut,
+                    FailureKind::NotPossible,
+                    "a link in the archive that leads out of the folder",
+                );
+                return false;
+            }
         }
         true
     }
@@ -546,7 +645,9 @@ impl Work<'_> {
         );
         let target = (folder, name, info);
         // Only two links are compared by their contents, and then the folder of the source is needed.
-        let both_links = node.kind == Kind::Symlink && info.kind == Kind::Symlink;
+        let packed = tree.packed_node(index);
+        let both_links =
+            node.kind == Kind::Symlink && info.kind == Kind::Symlink && packed.is_none();
         let path = tree.path(index);
         let outside = both_links
             .then(|| path.parent().map(sys::open_folder))
@@ -557,7 +658,10 @@ impl Work<'_> {
             tree.name(index),
             &source,
         );
-        let relation = relate(from, target, volumes);
+        let relation = match packed {
+            Some((archive, id)) => relate_packed((archive, id), &source, target, volumes),
+            None => relate(from, target, volumes),
+        };
         let parent = match parent_of(tree, index) {
             Key::Outside(top) => self.order.goals[top].folder.clone(),
             Key::Node(parent) => target_path(tree, &self.order.goals, parent),

@@ -18,9 +18,11 @@ use super::plan::{Outcome, Plan, Ready};
 use super::sys::{self, Item};
 use super::transfer::{Options, Transfer, decisions};
 use super::tree::{Depth, Found, Tree, split};
-use super::types::{Answer, Failure, FailureKind, JobKind, JobState, NoteKind};
+use super::types::{
+    Answer, Failure, FailureKind, JobKind, JobState, NoteKind, PackRequest, TransferKind,
+};
 use super::undo::{Handled, undo};
-use super::{delete, make, recover, rename};
+use super::{delete, make, pack, recover, rename};
 
 /// What a job is about.
 pub enum Task {
@@ -35,6 +37,7 @@ pub enum Task {
     Rename(Vec<(PathBuf, OsString)>),
     MakeFolder(PathBuf, PathBuf),
     MakeFile(PathBuf, OsString),
+    Pack(Box<PackRequest>),
     TurnBack(Way, Entry),
     /// An interrupted job, by the number of its journal.
     Resume(u64),
@@ -165,6 +168,14 @@ fn selected_by(task: &Task, job: &Job) -> Vec<Selected> {
             goal: Some((parent.clone(), name.clone())),
             item: None,
         }],
+        Task::Pack(request) => {
+            let goal = |path: &PathBuf| Selected {
+                path: path.clone(),
+                goal: Some((request.folder.clone(), request.name.clone())),
+                item: None,
+            };
+            request.sources.iter().map(goal).collect()
+        }
         Task::TurnBack(..) | Task::Resume(_) | Task::CleanUp(_) => job
             .selected
             .iter()
@@ -217,6 +228,7 @@ fn work(worker: &mut Worker, task: Task) -> Result<(), Halt> {
             make::make_file(worker, &parent, &name);
             Ok(())
         }
+        Task::Pack(request) => pack::pack(worker, &request),
         Task::TurnBack(_, entry) => turn_back(worker, &entry, &[]),
         Task::Planned(_) | Task::Resume(_) | Task::CleanUp(_) => Ok(()),
     }
@@ -317,7 +329,8 @@ fn transfer(
 ) -> Result<(), Halt> {
     let job = worker.job.clone();
     let before = options.before;
-    let tree = Tree::read(&order.sources, Depth::All, &mut |found| {
+    let unpack = order.kind == TransferKind::Unpack;
+    let tree = Tree::read_with(&order.sources, unpack, Depth::All, &mut |found| {
         let sum = Found {
             files: before.files + found.files,
             folders: before.folders + found.folders,
@@ -412,7 +425,10 @@ fn again(shared: &Arc<Shared>, job: &Arc<Job>, number: u64, go_on: bool) {
     let result = if go_on {
         rest(&mut worker, &record)
     } else {
-        if matches!(record.header.kind, JobKind::Copy | JobKind::Move) {
+        if matches!(
+            record.header.kind,
+            JobKind::Copy | JobKind::Move | JobKind::Unpack
+        ) {
             recover::finish_folders(&record);
         }
         Err(Halt::Cancelled)
@@ -431,7 +447,7 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
     let first = record.selected.first();
     let goal = first.and_then(|selected| selected.goal.clone());
     match (record.header.kind, goal) {
-        (JobKind::Copy | JobKind::Move, _) => {
+        (JobKind::Copy | JobKind::Move | JobKind::Unpack, _) => {
             let (order, options) = recover::rest_of_transfer(record);
             if order.sources.is_empty() {
                 return Ok(());
@@ -482,6 +498,16 @@ fn rest(worker: &mut Worker, record: &Record) -> Result<(), Halt> {
                     Ok(())
                 }
             }
+        }
+        (JobKind::Pack, _) => {
+            // The end of an archive is written last, and the password was never stored.
+            let failure = Failure::because(
+                &job.folder,
+                FailureKind::NotPossible,
+                "an archive cannot be continued, please make it again",
+            );
+            job.fail(failure, 0);
+            Ok(())
         }
         (JobKind::MakeFolder | JobKind::MakeFile, None) => Ok(()),
     }

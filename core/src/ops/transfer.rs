@@ -9,11 +9,15 @@
 //! 4. If it is a move, it waits with others until the disk has confirmed everything. Only then, and
 //!    only if the source has not changed, the source is removed.
 //!
-//! Folders wait in the same lines behind their contents.
+//! Folders wait in the same lines behind their contents. What comes out of an archive has already done the
+//! first two steps in [`unpack`] when its turn comes.
+
+mod unpack;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -25,7 +29,8 @@ use rustix::fs::{readlinkat, symlinkat};
 use rustix::io::Errno;
 
 use super::compare::{
-    Comparison, Goal, Order, default_answer, folders_above, is_only_another_case, relate, side_of,
+    Comparison, Goal, Named, Order, default_answer, folders_above, is_only_another_case, relate,
+    relate_packed, side_of,
 };
 use super::copy::{Contents, Pace, copy_details, copy_link_details};
 use super::delete::remove_tree;
@@ -40,6 +45,7 @@ use super::types::{
     Answer, Conflict, Failure, FailureKind, JobState, NoteKind, Relation, TransferKind,
 };
 use crate::entry::Kind;
+use unpack::Unpacked;
 
 /// A copy that needs less than this may start while others use the disk.
 const SMALL_BYTES: u64 = 64 << 20;
@@ -260,6 +266,8 @@ pub struct Transfer<'w> {
     again_ours: HashMap<PathBuf, Ours>,
     again_around: BTreeSet<PathBuf>,
     left: Vec<usize>,
+    /// What came out of archives.
+    unpacked: Unpacked,
     /// Folders that the journal knows as places with something unfinished.
     known_places: HashSet<Place>,
 }
@@ -330,6 +338,7 @@ impl<'w> Transfer<'w> {
             again_ours: HashMap::new(),
             again_around: BTreeSet::new(),
             left: Vec::new(),
+            unpacked: Unpacked::default(),
             known_places: HashSet::new(),
             tree,
             comparison,
@@ -342,6 +351,9 @@ impl<'w> Transfer<'w> {
         let result = self.run_all(answers);
         if let Err(halt) = result {
             self.wind_down(halt);
+        }
+        if !matches!(result, Err(Halt::Quitting)) {
+            self.remove_unpacked();
         }
         let again = std::mem::take(&mut self.again);
         if !again.is_empty() && !self.options.never_ask {
@@ -368,6 +380,7 @@ impl<'w> Transfer<'w> {
         self.worker.job.set_totals(total, false);
         self.worker.job.set_view(self.view.clone());
         self.take_turn(answers)?;
+        self.unpack_archives()?;
         for index in 0..self.tree.tops().len() {
             self.walk(self.tree.tops()[index])?;
         }
@@ -385,6 +398,7 @@ impl<'w> Transfer<'w> {
             self.settle()?;
         }
         self.remove_folders_around();
+        self.report_refused();
         self.confirm_the_rest()
     }
 
@@ -420,6 +434,7 @@ impl<'w> Transfer<'w> {
 
     /// The folder in which the source of a node is.
     fn source_folder(&mut self, node: u32) -> Step<Rc<OwnedFd>> {
+        debug_assert!(!self.is_packed(node), "it is in an archive");
         let way = SourceWay {
             tree: &self.tree,
             stable_ids: &self.stable_from,
@@ -522,6 +537,9 @@ impl<'w> Transfer<'w> {
 
     /// The node with everything in it is left out.
     fn skip(&mut self, node: u32) {
+        if self.is_packed(node) {
+            self.forget_bytes(node);
+        }
         let found = self.tree.node(node);
         self.worker
             .job
@@ -535,6 +553,9 @@ impl<'w> Transfer<'w> {
 
     /// The node with everything in it did not work.
     fn fail(&mut self, node: u32, failure: Failure) {
+        if self.is_packed(node) {
+            self.forget_bytes(node);
+        }
         let found = self.tree.node(node);
         self.view.take_back(node);
         self.worker.job.files.failed.fetch_add(found.files, Relaxed);
@@ -615,6 +636,9 @@ impl<'w> Transfer<'w> {
                 blocked.kind,
                 blocked.reason,
             )));
+        }
+        if let Some(failure) = self.unpack_failure(node) {
+            return Err(Stop::Fail(failure));
         }
         if let Some(error) = self.tree.node(node).trouble() {
             let is_folder = self.tree.node(node).is_folder();
@@ -705,15 +729,8 @@ impl<'w> Transfer<'w> {
                 }
             }
             Ours::File(item) => {
-                let source_folder = self.source_folder(node)?;
-                let source = sys::info_at(&*source_folder, self.tree.name(node))
-                    .map_err(|error| self.source_failed(node, error))?;
                 let name = self.view.name(node);
-                let relation = relate(
-                    (&source_folder, self.tree.name(node), &source),
-                    (&folder, &name, &there),
-                    self.volumes(node),
-                );
+                let (source, relation) = self.relate_source(node, (&folder, &name, &there))?;
                 let is_ours = is_same(&there.item, &item, stable);
                 if self.options.doubtful.contains(&path) && self.is_damaged(node, &path, is_ours)? {
                     if stable && there.item.inode == item.inode {
@@ -728,7 +745,7 @@ impl<'w> Transfer<'w> {
                     self.worker.job.files.done.fetch_add(1, Relaxed);
                     self.add_bytes(node, self.tree.node(node).size);
                     self.finished(node);
-                    self.leave(Leaving::File(node, source.item), source.item.size);
+                    self.leave(Leaving::File(node, source), source.size);
                     return Ok(Some(Next::Past));
                 }
             }
@@ -741,9 +758,13 @@ impl<'w> Transfer<'w> {
         if !looks_right || self.tree.node(node).kind != Kind::File {
             return Ok(!looks_right);
         }
-        let source = self.tree.path(node);
         let job = self.worker.job.clone();
-        let same = same_contents(&source, copy, &mut || job.halt().is_none());
+        let go_on = &mut || job.halt().is_none();
+        let same = if self.is_packed(node) {
+            self.is_like_unpacked(node, copy, go_on)
+        } else {
+            same_contents(&self.tree.path(node), copy, go_on)
+        };
         self.worker.check()?;
         Ok(!same.unwrap_or(false))
     }
@@ -895,6 +916,10 @@ impl<'w> Transfer<'w> {
 
     fn finish_details(&mut self, node: u32) {
         let done = (|| {
+            if self.is_packed(node) {
+                let to = self.target_of(Key::Node(node)).ok()?;
+                return Some(self.finish_unpacked_folder(node, &to));
+            }
             let outside = self.source_folder(node).ok()?;
             let from = sys::open_folder_at(&*outside, self.tree.name(node)).ok()?;
             let info = sys::info_of(&from).ok()?;
@@ -1005,11 +1030,22 @@ impl<'w> Transfer<'w> {
         name: &OsStr,
         target: &Info,
     ) -> Step<Relation> {
-        let source_folder = self.source_folder(node)?;
-        let source = sys::info_at(&*source_folder, self.tree.name(node))
-            .map_err(|error| self.source_failed(node, error))?;
-        let from = (&*source_folder, self.tree.name(node), &source);
-        Ok(relate(from, (folder, name, target), self.volumes(node)))
+        let related = self.relate_source(node, (folder, name, target))?;
+        Ok(related.1)
+    }
+
+    /// How the source of a node compares to something at the destination, and what the source is now.
+    fn relate_source(&mut self, node: u32, to: Named<'_>) -> Step<(Item, Relation)> {
+        if let (Some(info), Some(packed)) = (self.packed_info(node), self.tree.packed_node(node)) {
+            let relation = relate_packed((packed.0, packed.1), &info, to, self.volumes(node));
+            return Ok((info.item, relation));
+        }
+        let folder = self.source_folder(node)?;
+        let name = self.tree.name(node);
+        let source =
+            sys::info_at(&*folder, name).map_err(|error| self.source_failed(node, error))?;
+        let relation = relate((&folder, name, &source), to, self.volumes(node));
+        Ok((source.item, relation))
     }
 
     /// Puts a question to the person. Everything else goes on.
@@ -1044,7 +1080,7 @@ impl<'w> Transfer<'w> {
             )));
         }
         let relation = self.relation(node, &folder, &name, &target)?;
-        let source_folder = self.source_folder(node)?;
+        let source_folder = self.real_folder(node)?;
         let holds_source =
             target.is_folder() && folders_above(&*source_folder).contains(&target.id());
         let found = self.tree.node(node);
@@ -1249,8 +1285,7 @@ impl<'w> Transfer<'w> {
     /// until the new one is there.
     fn take_away(&mut self, node: u32, folder: &OwnedFd, path: &Path, name: &OsStr) -> Step<Aside> {
         let info = sys::info_at(folder, name).map_err(|error| self.target_failed(node, error))?;
-        let source = self.source_folder(node)?;
-        if info.is_folder() && folders_above(&*source).contains(&info.id()) {
+        if info.is_folder() && folders_above(&*self.real_folder(node)?).contains(&info.id()) {
             return Err(Stop::Fail(Failure::because(
                 path.join(name),
                 FailureKind::NotPossible,
@@ -1408,15 +1443,27 @@ impl<'w> Transfer<'w> {
         if !self.looks_free(node, &folder, &want)? {
             return Ok(());
         }
-        let outside = self.source_folder(node)?;
-        let name = self.tree.name(node);
-        let from = |error| self.source_failed(node, error);
-        let info = sys::info_at(&*outside, name).map_err(from)?;
-        let text = readlinkat(&*outside, name, Vec::new()).map_err(from)?;
+        let (info, text) = match (self.packed_info(node), self.tree.packed_node(node)) {
+            (Some(info), Some((archive, id))) => {
+                let link = archive.node(id).link.clone().unwrap_or_default();
+                let link = CString::new(link.into_vec());
+                (
+                    info,
+                    link.map_err(|_| self.source_failed(node, Errno::INVAL))?,
+                )
+            }
+            _ => {
+                let outside = self.source_folder(node)?;
+                let name = self.tree.name(node);
+                let from = |error| self.source_failed(node, error);
+                let info = sys::info_at(&*outside, name).map_err(from)?;
+                (info, readlinkat(&*outside, name, Vec::new()).map_err(from)?)
+            }
+        };
         let unfinished = self.unfinished_name(node);
         symlinkat(text.as_c_str(), &*folder, &unfinished)
             .map_err(|error| self.target_failed(node, error))?;
-        if !copy_link_details(&*folder, &unfinished, &info) {
+        if !self.is_packed(node) && !copy_link_details(&*folder, &unfinished, &info) {
             self.details_lost(node);
         }
         let item = match sys::info_at(&*folder, &unfinished) {
@@ -1437,14 +1484,31 @@ impl<'w> Transfer<'w> {
         if !self.looks_free(node, &folder, &want)? {
             return Ok(());
         }
-        let outside = self.source_folder(node)?;
-        let from = sys::open_to_read(&*outside, self.tree.name(node))
-            .map_err(|error| self.source_failed(node, error))?;
-        let info = sys::info_of(&from).map_err(|error| self.source_failed(node, error))?;
         self.view.current.store(node, Relaxed);
-        self.correct_total(self.tree.node(node).size, info.item.size);
-
         let unfinished = self.unfinished_name(node);
+        let (outside, name) = if self.is_packed(node) {
+            if self.take_unpacked(node, &folder, &unfinished)? {
+                let made = sys::info_at(&*folder, &unfinished);
+                let item = made.map_err(|error| self.target_failed(node, error))?.item;
+                return self.send(Finished {
+                    node,
+                    unfinished,
+                    item,
+                    source: item,
+                    want,
+                });
+            }
+            self.forget_bytes(node);
+            self.unpacked_file(node)?
+        } else {
+            (self.source_folder(node)?, self.tree.name(node).to_owned())
+        };
+        let from =
+            sys::open_to_read(&*outside, &name).map_err(|error| self.source_failed(node, error))?;
+        let info = sys::info_of(&from).map_err(|error| self.source_failed(node, error))?;
+        if !self.is_packed(node) {
+            self.correct_total(self.tree.node(node).size, info.item.size);
+        }
         let to = sys::create_file(&*folder, &unfinished, 0o600)
             .map_err(|error| self.target_failed(node, error))?;
         let to = Rc::new(to);
@@ -1751,7 +1815,7 @@ impl<'w> Transfer<'w> {
     /// Between two files of a large job: lets the sources of what is safe go. A copy only marks how far
     /// it is safe, for the case that the power fails.
     fn settle_if_much(&mut self) -> Result<(), Halt> {
-        if self.kind == TransferKind::Copy {
+        if self.kind != TransferKind::Move {
             let much = self.unmarked.0 >= MARK_FILES || self.unmarked.1 >= MARK_BYTES;
             if much && self.whole.is_none() {
                 self.unmarked = (0, 0);

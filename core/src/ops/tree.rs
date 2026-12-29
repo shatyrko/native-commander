@@ -9,16 +9,21 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::vec;
 
 use rustix::fs::{Dir, SeekFrom, seek};
 use rustix::io::Errno;
 
 use super::sys::{self, Info, Item, Result};
+use crate::archive::{self, Index, Trouble};
 use crate::entry::{Kind, Timestamp};
 
 /// The parent of the items that a person selected.
 pub const OUTSIDE: u32 = u32::MAX;
+
+/// The number of the disk for everything in an archive. No real disk has it.
+const IN_ARCHIVE: u64 = u64::MAX;
 
 /// One file, link or folder.
 #[derive(Clone, Debug)]
@@ -76,6 +81,8 @@ pub struct Tree {
     outside: Vec<PathBuf>,
     /// The nodes of the sources, in the same order.
     tops: Vec<u32>,
+    /// By source: the archive it is in, if it is in one.
+    packed: Vec<Option<std::result::Result<Arc<Index>, Trouble>>>,
 }
 
 /// How much was found so far.
@@ -121,6 +128,16 @@ impl Tree {
         depth: Depth,
         go_on: &mut dyn FnMut(Found) -> bool,
     ) -> Option<Self> {
+        Self::read_with(sources, false, depth, go_on)
+    }
+
+    /// The same, but a source that is an archive can stand for what is in it.
+    pub fn read_with(
+        sources: &[PathBuf],
+        unpack: bool,
+        depth: Depth,
+        go_on: &mut dyn FnMut(Found) -> bool,
+    ) -> Option<Self> {
         let mut tree = Self::default();
         let mut found = Found::default();
         // Usually all sources are in one folder.
@@ -134,6 +151,19 @@ impl Tree {
                 Some((path, folder)) if *path == outside => folder,
                 last => &last.insert((outside, sys::open_folder(outside))).1,
             };
+            if unpack || matches!(folder, Err(Errno::NOTDIR)) {
+                if let Some((archive, inside)) = archive::split(source) {
+                    let index = archive::index(&archive, &mut |_| go_on(found));
+                    if matches!(index, Err(Trouble::Stopped)) {
+                        return None;
+                    }
+                    if !tree.add_packed(name, index, &inside, depth, &mut found, go_on) {
+                        return None;
+                    }
+                    continue;
+                }
+            }
+            tree.packed.push(None);
             let folder = match folder {
                 Ok(folder) => folder,
                 Err(error) => {
@@ -160,6 +190,7 @@ impl Tree {
         let mut tree = Self::default();
         tree.outside.push(PathBuf::new());
         tree.tops.push(0);
+        tree.packed.push(None);
         tree.add(OUTSIDE, name, sys::info_at(folder, name), None);
         tree.read_inside(
             0,
@@ -169,6 +200,72 @@ impl Tree {
             &mut |_| true,
         );
         tree
+    }
+
+    /// Adds a source that is in an archive, with everything in it. `false` if `go_on` said no.
+    fn add_packed(
+        &mut self,
+        name: &OsStr,
+        index: std::result::Result<Arc<Index>, Trouble>,
+        inside: &Path,
+        depth: Depth,
+        found: &mut Found,
+        go_on: &mut dyn FnMut(Found) -> bool,
+    ) -> bool {
+        let id = index.as_ref().ok().map(|index| index.find(inside));
+        let (index, id) = match (index, id) {
+            (Ok(index), Some(Some(id))) => (index, id),
+            (other, _) => {
+                let error = if other.is_ok() {
+                    Errno::NOENT
+                } else {
+                    Errno::IO
+                };
+                self.add(OUTSIDE, name, Err(error), None);
+                self.packed.push(Some(other));
+                return true;
+            }
+        };
+        self.packed.push(Some(Ok(index.clone())));
+        let top = self.add_from(&index, OUTSIDE, name, id);
+        if depth == Depth::Sources {
+            self.nodes[top as usize].files = 1;
+            return true;
+        }
+        self.count(top, found);
+        let mut levels = vec![(top, index.children(id).iter())];
+        let mut seen = 0_usize;
+        while let Some((parent, left)) = levels.last_mut() {
+            let parent = *parent;
+            let Some(&id) = left.next() else {
+                levels.pop();
+                if self.node(parent).is_folder() {
+                    self.close(parent);
+                }
+                continue;
+            };
+            seen += 1;
+            if seen % PATIENCE == 0 && !go_on(*found) {
+                return false;
+            }
+            let node = self.add_from(&index, parent, &index.node(id).name, id);
+            self.count(node, found);
+            if self.node(node).is_folder() {
+                levels.push((node, index.children(id).iter()));
+            }
+        }
+        true
+    }
+
+    fn add_from(&mut self, index: &Index, parent: u32, name: &OsStr, id: u32) -> u32 {
+        let packed = index.node(id);
+        let info = info_of_packed(index, id);
+        // Permissions are not asked for, because the archive itself could be read.
+        let node = self.add(parent, name, Ok(info), None);
+        if packed.kind == Kind::File && packed.entry.is_none() {
+            self.nodes[node as usize].trouble = Errno::NOENT.raw_os_error();
+        }
+        node
     }
 
     fn read_inside(
@@ -386,6 +483,32 @@ impl Tree {
         self.tops.partition_point(|&top| top <= node) - 1
     }
 
+    /// The archive in which a source is, or why it cannot be read.
+    pub fn packed(&self, top: usize) -> Option<&std::result::Result<Arc<Index>, Trouble>> {
+        self.packed[top].as_ref()
+    }
+
+    /// The same for a node, with its number in the archive.
+    pub fn packed_node(&self, node: u32) -> Option<(&Arc<Index>, u32)> {
+        let found = self.node(node);
+        if found.device != IN_ARCHIVE {
+            return None;
+        }
+        let index = self.packed(self.top_of(node))?.as_ref().ok()?;
+        Some((index, u32::try_from(found.inode - 1).ok()?))
+    }
+
+    /// How many folders of the tree a node is in.
+    pub fn depth(&self, node: u32) -> usize {
+        let mut depth = 0;
+        let mut above = self.node(node).parent;
+        while above != OUTSIDE {
+            depth += 1;
+            above = self.node(above).parent;
+        }
+        depth
+    }
+
     /// The folder in which a source is.
     pub fn outside(&self, top: usize) -> &Path {
         &self.outside[top]
@@ -425,6 +548,31 @@ impl Tree {
                 bytes: sum.bytes + node.size,
             }
         })
+    }
+}
+
+/// What the system would say about something in an archive if it were a file.
+pub fn info_of_packed(index: &Index, id: u32) -> Info {
+    let packed = index.node(id);
+    let size = packed.size.unwrap_or(0);
+    let modified = packed.modified.unwrap_or(Timestamp {
+        seconds: 0,
+        nanos: 0,
+    });
+    Info {
+        kind: packed.kind,
+        mode: packed.mode,
+        owner: 0,
+        group: 0,
+        on_disk: size,
+        accessed: modified,
+        device: IN_ARCHIVE,
+        item: Item {
+            // Zero is for what has no number at all.
+            inode: u64::from(id) + 1,
+            size,
+            modified,
+        },
     }
 }
 

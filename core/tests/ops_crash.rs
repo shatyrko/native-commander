@@ -21,7 +21,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use nc_core::ops::{Answer, JobState, TransferKind};
+use nc_core::archive;
+use nc_core::ops::{Answer, JobKind, JobState, PackFormat, PackLevel, PackRequest, TransferKind};
+use nc_core::{Listing, ReadOptions};
 use ops_common::*;
 
 /// One thing to do, and what has to be there for it.
@@ -76,6 +78,21 @@ const SCENARIOS: &[Scenario] = &[
             );
             world.done(world.engine().start(plan).unwrap());
         },
+    },
+    Scenario {
+        name: "unpack",
+        two_disks: false,
+        prepare: many_things_in_an_archive,
+        act: |world| transfer_from(world, &world.path("c/x.tar"), TransferKind::Copy),
+    },
+    Scenario {
+        name: "undo of unpacking to another disk",
+        two_disks: true,
+        prepare: |world| {
+            many_things_in_an_archive(world);
+            transfer_from(world, &world.path("c/x.tar"), TransferKind::Copy);
+        },
+        act: undo,
     },
     Scenario {
         name: "trash",
@@ -214,8 +231,32 @@ fn many_things(world: &World) {
     }
 }
 
+/// The same things are also in an archive outside of the folders that these tests look at.
+fn many_things_in_an_archive(world: &World) {
+    many_things(world);
+    fs::create_dir(world.path("c")).unwrap();
+    pack(world, "x.tar", PackFormat::Tar);
+}
+
+fn pack(world: &World, name: &str, format: PackFormat) {
+    let request = PackRequest {
+        sources: vec![world.path("a/f"), world.path("a/two")],
+        folder: world.path("c"),
+        name: name.into(),
+        format,
+        level: PackLevel::Normal,
+        password: None,
+        replace: true,
+    };
+    world.done(world.engine().pack(request).unwrap());
+}
+
 fn transfer(world: &World, kind: TransferKind) {
-    let sources = [world.path("a/f"), world.path("a/two")];
+    transfer_from(world, &world.path("a"), kind);
+}
+
+fn transfer_from(world: &World, folder: &Path, kind: TransferKind) {
+    let sources = [folder.join("f"), folder.join("two")];
     let plan = world.plan(kind, &sources, &there(world));
     let snapshot = world.ready(plan);
     for (place, state) in snapshot.conflicts.iter().enumerate() {
@@ -286,7 +327,11 @@ fn texts(world: &World) -> BTreeSet<String> {
     for root in roots {
         for (path, seen) in everything_in(&root) {
             let name = path.file_name().unwrap().to_string_lossy();
-            let is_unfinished = name.starts_with(".native-commander-part-");
+            // What comes out of an archive waits in a folder with such a name.
+            let is_unfinished = path.iter().any(|name| {
+                name.to_string_lossy()
+                    .starts_with(".native-commander-part-")
+            });
             if seen.what.starts_with('"') && !is_unfinished && !name.ends_with(".trashinfo") {
                 texts.insert(line_of(&seen.what));
             }
@@ -307,6 +352,7 @@ fn helper() {
     let world = World::of_somebody_else(env::var_os("NC_TEST_FIRST").unwrap().into(), second);
     match SCENARIOS.iter().find(|scenario| scenario.name == task) {
         Some(scenario) => (scenario.act)(&world),
+        None if task == "pack" => pack(&world, "x.tar.gz", PackFormat::TarGz),
         None => go_on(&world),
     }
     std::process::exit(0);
@@ -627,6 +673,8 @@ die_everywhere! {
     a_move_survives_every_death: "move",
     a_move_to_another_disk_survives_every_death: "move to another disk",
     replacing_a_whole_folder_survives_every_death: "replace a whole folder",
+    unpacking_survives_every_death: "unpack",
+    the_undo_of_unpacking_survives_every_death: "undo of unpacking to another disk",
     the_trash_survives_every_death: "trash",
     deleting_survives_every_death: "delete",
     new_names_survive_every_death: "rename",
@@ -650,4 +698,67 @@ die_everywhere_with_a_system_trash! {
     a_move_survives_every_death_with_a_trash_of_the_system: "move",
     replacing_survives_every_death_with_a_trash_of_the_system: "replace a whole folder",
     an_undo_survives_every_death_with_a_trash_of_the_system: "undo a copy",
+}
+
+/// An archive cannot be continued. But there is never half of one, and an old one with this name is not lost.
+#[test]
+fn there_is_never_half_an_archive() {
+    let new_world = || {
+        let mut world = World::new();
+        many_things_in_an_archive(&world);
+        put(&world, &world.path("c/x.tar.gz"));
+        world.stop();
+        world
+    };
+    let archive = |world: &World| world.path("c/x.tar.gz");
+    // Either the old one or a complete new one, and if that is there, the old one is in the trash.
+    let check = |world: &World, before: &BTreeSet<String>, at: &str| {
+        let lost: Vec<_> = before.difference(&texts(world)).cloned().collect();
+        assert!(lost.is_empty(), "{at}: lost {lost:?}");
+        if !exists(archive(world)) {
+            return false;
+        }
+        let Ok(listing) = Listing::open(&archive(world), ReadOptions::default()) else {
+            assert!(read(archive(world)).starts_with("c/x.tar.gz\n"), "{at}");
+            return false;
+        };
+        assert_eq!(listing.len(), 2, "{at}");
+        assert_eq!(
+            archive::take_out(
+                &archive(world).join("two"),
+                &world.path("look"),
+                1 << 20,
+                &mut || true
+            )
+            .map(read),
+            Ok(read(world.path("a/two"))),
+            "{at}"
+        );
+        true
+    };
+    for last in 1.. {
+        let at = format!("pack, dead before change {last}");
+        let mut world = new_world();
+        // The old archive is in none of the folders that are looked at. In the trash it is.
+        let known = texts(&world);
+        let is_over = run_until(&world, "pack", last);
+        check(&world, &known, &at);
+        world.restart();
+        for job in world.engine().interrupted() {
+            assert_eq!(job.kind, JobKind::Pack);
+            world.engine().resume(job.id);
+            let job = world.wait(job.id);
+            assert!(job.state.is_finished(), "{at}: {job:#?}");
+        }
+        world.assert_tidy();
+        let is_new = check(&world, &known, &at);
+        if !is_new && !exists(archive(&world)) {
+            assert_eq!(world.trash(), ["x.tar.gz"], "{at}");
+        }
+        if is_over {
+            assert!(is_new);
+            assert!(last > 8, "only {last} changes");
+            return;
+        }
+    }
 }

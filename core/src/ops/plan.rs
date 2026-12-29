@@ -21,6 +21,7 @@ use super::types::{
     TransferKind,
 };
 use super::volume::Volume;
+use crate::archive::{self, Trouble};
 
 /// Everything a job needs to start.
 #[derive(Debug)]
@@ -46,6 +47,7 @@ pub enum Outcome {
 
 pub struct Plan {
     kind: TransferKind,
+    /// What a person has selected.
     pub sources: Vec<PathBuf>,
     inner: Mutex<Inner>,
     wake: Condvar,
@@ -58,6 +60,9 @@ pub struct Plan {
 struct Inner {
     destination: PathBuf,
     name: Option<OsString>,
+    /// By source: what really comes out of an archive, and its name there. Empty while nobody knows, and for
+    /// everything that is not unpacked.
+    unpacked: Vec<(PathBuf, OsString)>,
     state: PlanState,
     found: Found,
     from: Vec<Volume>,
@@ -82,6 +87,7 @@ impl Plan {
             inner: Mutex::new(Inner {
                 destination: request.destination,
                 name: request.new_name,
+                unpacked: Vec::new(),
                 state: PlanState::Counting,
                 found: Found::default(),
                 from: Vec::new(),
@@ -135,19 +141,56 @@ impl Plan {
     /// The order as it is now.
     pub fn order(&self) -> Order {
         let inner = lock(&self.inner);
-        let goals = self.sources.iter().map(|source| Goal {
+        let usual = |source: &PathBuf| match split(source) {
+            Some((_, name)) if self.kind == TransferKind::Unpack => archive::stem(name),
+            Some((_, name)) => name.to_owned(),
+            None => OsString::new(),
+        };
+        let (sources, names) = if inner.unpacked.is_empty() {
+            let names = self.sources.iter().map(usual).collect();
+            (self.sources.clone(), names)
+        } else {
+            let pairs: (Vec<PathBuf>, Vec<OsString>) = inner.unpacked.iter().cloned().unzip();
+            pairs
+        };
+        let goals = names.into_iter().map(|name| Goal {
             folder: inner.destination.clone(),
-            name: match (&inner.name, split(source)) {
-                (Some(name), _) => name.clone(),
-                (None, Some((_, name))) => name.to_owned(),
-                (None, None) => OsString::new(),
-            },
+            name: inner.name.clone().unwrap_or(name),
         });
         Order {
             kind: self.kind,
             goals: goals.collect(),
-            sources: self.sources.clone(),
+            sources,
         }
+    }
+
+    /// Finds out whether an archive needs a folder for its contents. One with a single file or folder at its
+    /// top does not. `false` if the plan was stopped.
+    fn look_into_archives(&self, shared: &Shared) -> bool {
+        if self.kind != TransferKind::Unpack {
+            return true;
+        }
+        let mut unpacked = Vec::with_capacity(self.sources.len());
+        for source in &self.sources {
+            let name = split(source).map_or_else(OsString::new, |(_, name)| archive::stem(name));
+            let index = archive::index(source, &mut |_| !self.is_stopped());
+            if matches!(index, Err(Trouble::Stopped)) {
+                return false;
+            }
+            let single = index
+                .ok()
+                .and_then(|index| match index.children(archive::ROOT) {
+                    &[single] if index.refused.is_empty() => Some(index.node(single).name.clone()),
+                    _ => None,
+                });
+            unpacked.push(match single {
+                Some(single) => (source.join(&single), single),
+                None => (source.clone(), name),
+            });
+        }
+        lock(&self.inner).unpacked = unpacked;
+        shared.bell.ring();
+        true
     }
 
     /// Another folder or name. What is known about the sources stays.
@@ -286,10 +329,14 @@ impl Plan {
     }
 
     fn work(&self, shared: &Shared) {
+        if !self.look_into_archives(shared) {
+            return;
+        }
         self.look_at_places(shared);
         shared.bell.ring();
         let mut generation = self.generation.load(Ordering::Relaxed);
-        let tree = Tree::read(&self.sources, Depth::All, &mut |found| {
+        let (sources, unpack) = (self.order().sources, self.kind == TransferKind::Unpack);
+        let tree = Tree::read_with(&sources, unpack, Depth::All, &mut |found| {
             lock(&self.inner).found = found;
             shared.bell.ring();
             let now = self.generation.load(Ordering::Relaxed);
@@ -326,8 +373,9 @@ impl Plan {
     fn look_at_places(&self, shared: &Shared) {
         let generation = self.generation.load(Ordering::Relaxed);
         let order = self.order();
-        let Some(tree) = Tree::read(&self.sources, Depth::Sources, &mut |_| !self.is_stopped())
-        else {
+        let unpack = self.kind == TransferKind::Unpack;
+        let go_on = &mut |_| !self.is_stopped();
+        let Some(tree) = Tree::read_with(&order.sources, unpack, Depth::Sources, go_on) else {
             return;
         };
         let tree = Arc::new(tree);
@@ -473,7 +521,11 @@ impl Plan {
         let (plan, shared, conflict_of) = (self.clone(), shared.clone(), taken.conflict.clone());
         let helper = thread::spawn(move || {
             let go_on = &mut || plan.is_current(version);
-            let result = same_contents(&conflict_of.source, &conflict_of.target, go_on);
+            let (source, target) = (&conflict_of.source, &conflict_of.target);
+            let result = match archive::is_inside(source) {
+                true => archive::has_contents(source, target, go_on).map_err(|_| ()),
+                false => same_contents(source, target, go_on).map_err(|_| ()),
+            };
             let mut inner = lock(&plan.inner);
             if plan.is_current(version) {
                 inner.contents[conflict] = match result {
@@ -561,7 +613,8 @@ fn vanishing(tree: &Tree, top: u32, there: &Tree) -> Vec<(u32, u64)> {
         .collect()
 }
 
-fn open_file(path: &Path) -> sys::Result<OwnedFd> {
+/// Opens a file that is no link.
+pub fn open_file(path: &Path) -> sys::Result<OwnedFd> {
     let (folder, name) = split(path).ok_or(rustix::io::Errno::INVAL)?;
     sys::open_to_read(sys::open_folder(folder)?, name)
 }

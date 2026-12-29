@@ -9,6 +9,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use rustix::fs::fchmod;
+use rustix::io::Errno;
+
 use super::compare::{Goal, Order};
 use super::copy::copy_details;
 use super::delete::remove_tree;
@@ -205,7 +208,10 @@ pub fn settle(worker: &mut Worker, record: &mut Record) {
 }
 
 fn check_facts(worker: &mut Worker, record: &mut Record) {
-    let is_transfer = matches!(record.header.kind, JobKind::Copy | JobKind::Move);
+    let is_transfer = matches!(
+        record.header.kind,
+        JobKind::Copy | JobKind::Move | JobKind::Unpack
+    );
     let mut wrong = Vec::new();
     let mut look = Look::new(worker);
     let mut is_newest = true;
@@ -465,7 +471,7 @@ fn bring_back_asides(worker: &mut Worker, record: &mut Record) {
                 Err(error) => {
                     record.facts.push(None);
                     worker.void(number);
-                    if error != rustix::io::Errno::EXIST {
+                    if error != Errno::EXIST {
                         break;
                     }
                 }
@@ -501,23 +507,33 @@ pub fn finish_folders(record: &Record) {
         let (Some(source), Ok(to)) = (source, sys::open_folder(path)) else {
             continue;
         };
-        let (Ok(from), Ok(now)) = (sys::open_folder(&source), sys::info_of(&to)) else {
+        let is_ours = |now: Info| now.item.inode == *inode && now.mode == 0o700;
+        if !sys::info_of(&to).is_ok_and(is_ours) {
             continue;
-        };
-        if now.item.inode == *inode && now.mode == 0o700 {
-            if let Ok(info) = sys::info_of(&from) {
-                let _ = copy_details(&from, &to, &info);
+        }
+        match sys::open_folder(&source) {
+            Ok(from) => {
+                if let Ok(info) = sys::info_of(&from) {
+                    let _ = copy_details(&from, &to, &info);
+                }
             }
+            // From an archive. Reading it again only for the details would take too long.
+            Err(Errno::NOTDIR) => {
+                if let Ok(mask) = sys::kept_from_others(&to) {
+                    let _ = fchmod(&to, sys::mode_bits(0o777 & !mask));
+                }
+            }
+            Err(_) => {}
         }
     }
 }
 
 /// What is left of a copy or a move, with everything that the first run has found out.
 pub fn rest_of_transfer(record: &Record) -> (Order, Options) {
-    let kind = if record.header.kind == JobKind::Move {
-        TransferKind::Move
-    } else {
-        TransferKind::Copy
+    let kind = match record.header.kind {
+        JobKind::Move => TransferKind::Move,
+        JobKind::Unpack => TransferKind::Unpack,
+        _ => TransferKind::Copy,
     };
     let mut options = Options {
         aliases: record.aliases.iter().cloned().collect(),
@@ -580,7 +596,7 @@ pub fn rest_of_selection(record: &Record) -> Vec<Selected> {
         !in_trash.contains(selected.path.as_path())
             && split(&selected.path).is_some_and(|(folder, name)| {
                 let found = sys::open_folder(folder).and_then(|open| sys::info_at(open, name));
-                !matches!(found, Err(rustix::io::Errno::NOENT))
+                !matches!(found, Err(Errno::NOENT))
             })
     };
     record.selected.iter().filter(is_left).cloned().collect()
