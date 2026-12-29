@@ -85,12 +85,18 @@ FileList::FileList(QWidget *parent) : QAbstractScrollArea(parent), m_header(new 
     m_dropOpen.setInterval(700);
     connect(&m_dropOpen, &QTimer::timeout, this, [this] {
         const auto row = rowAtLine(m_dropLine);
-        if (row && isFolderLike(*row) && !row->opened)
+        if (row && isFolderLike(*row) && !row->opened && !isGrid())
             emit folderOpenWanted(row->id);
     });
     m_dropScroll.setInterval(16);
     connect(&m_dropScroll, &QTimer::timeout, this, [this] {
         verticalScrollBar()->setValue(verticalScrollBar()->value() + m_dropScrollStep);
+        if (m_banding)
+            updateBand();
+    });
+    connect(&Thumbnails::the(), &Thumbnails::ready, this, [this](const QByteArray &path) {
+        if (path.startsWith(m_folder))
+            viewport()->update();
     });
 
     connect(&Theme::the(), &Theme::changed, this, &FileList::updateFonts);
@@ -125,6 +131,8 @@ void FileList::setRows(Rows rows, const QRegularExpression &wanted) {
 void FileList::setListing(std::shared_ptr<Listing> listing, const QByteArray &folder,
                           const QByteArray &cursor) {
     finishRename(false);
+    m_banding = false;
+    m_topLine = 0;
     m_listing = std::move(listing);
     m_folder = folder;
     m_message.clear();
@@ -369,7 +377,8 @@ QRect FileList::cursorIconRect() const {
     const auto row = m_cursor && m_listing ? m_listing->entry(*m_cursor) : std::nullopt;
     if (!row)
         return {};
-    const QRect rect = iconRect(lineOf(m_cursor), row->depth);
+    const int line = lineOf(m_cursor);
+    const QRect rect = isGrid() ? tilePicture(tileRect(line)) : iconRect(line, row->depth);
     return viewport()->rect().intersects(rect) ? rect : QRect();
 }
 
@@ -421,6 +430,8 @@ void FileList::markToAnchor(int line) {
 // ---- Geometry ----
 
 int FileList::rowHeight() const {
+    if (isGrid())
+        return px(m_tile + (m_rows == Rows::Folder ? 66 : 84));
     return px(m_rows == Rows::FoundLines ? 54 : lineHeight);
 }
 
@@ -435,7 +446,7 @@ int FileList::lineCount() const {
 }
 
 int FileList::linesOnScreen() const {
-    return qMax(1, viewport()->height() / rowHeight());
+    return qMax(1, viewport()->height() / rowHeight()) * across();
 }
 
 int FileList::scrollPosition() const {
@@ -446,15 +457,30 @@ void FileList::setScrollPosition(int position) {
     verticalScrollBar()->setValue(position);
 }
 
-int FileList::lineAt(int y) const {
-    const int inside = y + verticalScrollBar()->value() - listTop();
+int FileList::lineAt(const QPoint &position) const {
+    const int inside = position.y() + verticalScrollBar()->value() - listTop();
     if (inside < 0)
         return -1;
-    const int line = inside / rowHeight();
+    int line = inside / rowHeight();
+    if (isGrid()) {
+        const int first = line * across();
+        line = -1;
+        for (int at = first; at < first + across() && line < 0; ++at)
+            line = tileRect(at).contains(position) ? at : -1;
+    }
     return line < lineCount() ? line : -1;
 }
 
 QRect FileList::lineRect(int line) const {
+    if (isGrid()) {
+        const int side = px(plateMargin);
+        const int room = viewport()->width() - 2 * side;
+        const int column = line % across();
+        const int left = side + room * column / across();
+        const int right = side + room * (column + 1) / across();
+        const int top = listTop() + line / across() * rowHeight() - verticalScrollBar()->value();
+        return {left, top, right - left, rowHeight()};
+    }
     return {0, listTop() + line * rowHeight() - verticalScrollBar()->value(), viewport()->width(),
             rowHeight()};
 }
@@ -483,6 +509,10 @@ int FileList::nameLeft(int depth) const {
 }
 
 QRect FileList::iconRect(int line, int depth) const {
+    if (isGrid()) {
+        const QRect tile = tileRect(line);
+        return {tile.left() + px(4), tile.top() + px(4), px(26), px(26)};
+    }
     const QRect rect = lineRect(line);
     return {px(plateMargin + 18 + depth * indentWidth), rect.top(), px(28), rect.height()};
 }
@@ -518,17 +548,18 @@ QList<FileList::Place> FileList::places() const {
 
 void FileList::updateScrollBar() {
     const int lines = lineCount() + static_cast<int>(m_expected.size());
-    const int length = lines * rowHeight() + listTop() + px(10);
+    const int length = rowsFor(lines) * rowHeight() + listTop() + px(10);
     QScrollBar *bar = verticalScrollBar();
     bar->setPageStep(viewport()->height());
-    bar->setSingleStep(rowHeight());
+    bar->setSingleStep(isGrid() ? px(48) : rowHeight());
     bar->setRange(0, qMax(0, length - viewport()->height()));
 }
 
 void FileList::ensureVisible(int line) {
     QScrollBar *bar = verticalScrollBar();
-    const int top = line == 0 ? 0 : listTop() + line * rowHeight();
-    const int bottom = listTop() + (line + 1) * rowHeight() + px(6);
+    const int row = line / across();
+    const int top = row == 0 ? 0 : listTop() + row * rowHeight();
+    const int bottom = listTop() + (row + 1) * rowHeight() + px(6);
     if (top < bar->value())
         bar->setValue(top);
     else if (bottom > bar->value() + viewport()->height())
@@ -537,11 +568,19 @@ void FileList::ensureVisible(int line) {
 
 void FileList::resizeEvent(QResizeEvent *) {
     m_header->setGeometry(0, 0, width(), px(headerHeight));
+    const int top = m_topLine;
     updateScrollBar();
+    if (isGrid() && across() != m_acrossBefore)
+        setTopLine(top);
+    m_acrossBefore = across();
     placeRename();
 }
 
 void FileList::scrollContentsBy(int, int) {
+    if (!m_placing)
+        m_topLine =
+            qMax(0, verticalScrollBar()->value() - listTop() + rowHeight() / 2) / rowHeight() *
+            across();
     placeRename();
     viewport()->update();
 }
@@ -564,8 +603,15 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
     // The end of a name is often what tells two files apart.
     texts.name = metrics.elidedText(name, Qt::ElideMiddle, qMax(width, px(24)));
     texts.nameWidth = metrics.horizontalAdvance(texts.name);
-    if (m_rows != Rows::Folder && row.depth == 0)
+    if (isGrid()) {
+        breakName(texts, name, folder ? m_folderFont : m_font);
+        if (m_rows != Rows::Folder)
+            texts.place =
+                QFontMetrics(m_smallFont)
+                    .elidedText(m_listing->hit(row.id).place, Qt::ElideLeft, m_textsNameWidth);
+    } else if (m_rows != Rows::Folder && row.depth == 0) {
         addHit(texts, row, width);
+    }
     if (row.has_size)
         texts.size = formatSize(row.size);
     if (row.has_modified)
@@ -584,6 +630,7 @@ const FileList::Texts &FileList::textsOf(const NcRow &row) {
         texts.kind = tr("Device");
     }
     texts.icon = iconForName(name);
+    texts.pictured = !folder && row.has_size && row.size > 0 && Thumbnails::isPossible(name);
     return *m_texts.insert(row.id, texts);
 }
 
@@ -638,19 +685,29 @@ void FileList::paintEvent(QPaintEvent *event) {
     painter.setRenderHint(QPainter::Antialiasing);
 
     const QList<Place> places = this->places();
-    if (places.constFirst().width != m_textsNameWidth) {
-        m_textsNameWidth = places.constFirst().width;
+    const int nameWidth = isGrid() ? tileName(tileRect(0)).width() : places.constFirst().width;
+    if (nameWidth != m_textsNameWidth) {
+        m_textsNameWidth = nameWidth;
         forgetTexts();
     }
 
     const int count = lineCount();
     const int offset = verticalScrollBar()->value() - listTop();
-    const int first = qMax(0, (event->rect().top() + offset) / rowHeight());
-    const int last = (event->rect().bottom() + offset) / rowHeight();
-    for (int line = first; line <= qMin(last, count - 1); ++line)
-        drawLine(painter, line, places);
-    for (int line = qMax(first, count); line <= last && line - count < m_expected.size(); ++line)
-        drawExpected(painter, line - count, lineRect(line), places);
+    const int first = qMax(0, (event->rect().top() + offset) / rowHeight()) * across();
+    const int last = ((event->rect().bottom() + offset) / rowHeight() + 1) * across() - 1;
+    for (int line = first; line <= qMin(last, count - 1); ++line) {
+        if (isGrid())
+            drawTile(painter, line);
+        else
+            drawLine(painter, line, places);
+    }
+    for (int line = qMax(first, count); line <= last && line - count < m_expected.size(); ++line) {
+        if (isGrid())
+            drawExpectedTile(painter, line - count, tileRect(line));
+        else
+            drawExpected(painter, line - count, lineRect(line), places);
+    }
+    drawBand(painter);
 
     if (!m_message.isEmpty() || (m_listing && m_listing->count() == 0 && m_expected.isEmpty())) {
         QString text = m_message;
@@ -659,8 +716,8 @@ void FileList::paintEvent(QPaintEvent *event) {
                 m_filter.isEmpty() ? tr("This folder is empty") : tr("Nothing matches the filter");
         painter.setPen(colors.second);
         painter.setFont(m_font);
-        const QRect where(px(32), count * rowHeight() + px(40), viewport()->width() - px(64),
-                          px(120));
+        const QRect where(px(32), rowsFor(count) * rowHeight() + px(40),
+                          viewport()->width() - px(64), px(120));
         painter.drawText(where, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, text);
     }
     if (m_dropping && m_dropLine < 0) {
@@ -672,6 +729,7 @@ void FileList::paintEvent(QPaintEvent *event) {
     // Where the person last saw the cursor, for when its file disappears.
     if (m_cursor)
         m_lineBefore = lineOf(m_cursor);
+    wantPictures();
     emit painted();
 }
 
@@ -752,7 +810,7 @@ void FileList::drawLine(QPainter &painter, int line, const QList<Place> &places)
     else if (folder)
         drawIcon(painter, iconPlace, row->opened ? Icon::FolderOpen : Icon::Folder, pxf(18),
                  folderColor);
-    else
+    else if (!drawPicture(painter, iconPlace, *row, texts))
         drawIcon(painter, iconPlace, row->kind == NC_KIND_SYMLINK ? Icon::Link : texts.icon,
                  pxf(18), second);
 
@@ -867,6 +925,8 @@ void FileList::keyPressEvent(QKeyEvent *event) {
         QAbstractScrollArea::keyPressEvent(event);
         return;
     }
+    if (isGrid() && moveInGrid(event->key(), shift))
+        return;
 
     switch (event->key()) {
     case Qt::Key_Up:
@@ -972,7 +1032,7 @@ void FileList::setHoverLine(int line, bool onIcon) {
     m_hoverIcon = onIcon;
     for (const int changed : {before, line})
         if (changed >= 0)
-            viewport()->update(lineRect(changed));
+            viewport()->update(lineRect(changed).adjusted(-1, -1, 1, 1));
 }
 
 bool FileList::viewportEvent(QEvent *event) {
@@ -984,20 +1044,22 @@ bool FileList::viewportEvent(QEvent *event) {
 void FileList::mousePressEvent(QMouseEvent *event) {
     setFocus(Qt::MouseFocusReason);
     const QPoint position = event->position().toPoint();
-    const int line = lineAt(position.y());
+    const int line = lineAt(position);
     m_pressedLine = -1;
     m_clickClears = false;
     if (event->button() != Qt::LeftButton)
         return;
     if (line < 0) {
-        if (!(event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)))
+        const bool add = event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+        if (!add)
             changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
+        startBand(position, add);
         return;
     }
 
     const auto row = rowAtLine(line);
     const QRect icon = row ? iconRect(line, row->depth) : QRect();
-    if (row && isFolderLike(*row) && position.x() < icon.left()) {
+    if (row && !isGrid() && isFolderLike(*row) && position.x() < icon.left()) {
         setCursorLine(line);
         QKeyEvent key(QEvent::KeyPress, row->opened ? Qt::Key_Left : Qt::Key_Right, Qt::NoModifier);
         if (row->opened)
@@ -1032,6 +1094,17 @@ void FileList::mousePressEvent(QMouseEvent *event) {
 
 void FileList::mouseMoveEvent(QMouseEvent *event) {
     const QPoint position = event->position().toPoint();
+    if (event->buttons() & Qt::LeftButton && m_banding) {
+        m_bandTo = position;
+        const int below = position.y() - viewport()->height();
+        m_dropScrollStep = position.y() < 0 ? position.y() / 4 - 1 : below > 0 ? below / 4 + 1 : 0;
+        if (m_dropScrollStep == 0)
+            m_dropScroll.stop();
+        else if (!m_dropScroll.isActive())
+            m_dropScroll.start();
+        updateBand();
+        return;
+    }
     if (event->buttons() & Qt::LeftButton) {
         const bool far =
             (position - m_pressedAt).manhattanLength() >= QApplication::startDragDistance();
@@ -1039,7 +1112,7 @@ void FileList::mouseMoveEvent(QMouseEvent *event) {
             startDrag();
         return;
     }
-    const int line = lineAt(position.y());
+    const int line = lineAt(position);
     const auto row = rowAtLine(line);
     setHoverLine(line, row && iconRect(line, row->depth).contains(position));
 }
@@ -1049,13 +1122,19 @@ void FileList::mouseReleaseEvent(QMouseEvent *event) {
         changeMarks([](Listing &listing) { listing.markAll(NC_UNMARK_ALL); });
     m_pressedLine = -1;
     m_clickClears = false;
+    if (m_banding) {
+        m_banding = false;
+        m_dropScroll.stop();
+        viewport()->update();
+    }
 }
 
 void FileList::mouseDoubleClickEvent(QMouseEvent *event) {
     const QPoint position = event->position().toPoint();
-    const int line = lineAt(position.y());
+    const int line = lineAt(position);
     const auto row = rowAtLine(line);
-    const bool besideName = row && position.x() < iconRect(line, row->depth).right();
+    const QRect icon = row ? iconRect(line, row->depth) : QRect();
+    const bool besideName = row && (isGrid() ? icon.contains(position) : position.x() < icon.right());
     if (event->button() != Qt::LeftButton || line < 0 || besideName || event->modifiers()) {
         mousePressEvent(event);
         return;
@@ -1068,13 +1147,20 @@ void FileList::mouseDoubleClickEvent(QMouseEvent *event) {
 }
 
 void FileList::wheelEvent(QWheelEvent *event) {
+    if (isGrid() && event->modifiers() & Qt::ControlModifier) {
+        const int turned = event->angleDelta().y();
+        if (turned != 0)
+            setTileSide(m_tile + (turned > 0 ? 16 : -16));
+        event->accept();
+        return;
+    }
     if (!event->pixelDelta().isNull())
         verticalScrollBar()->setValue(verticalScrollBar()->value() - event->pixelDelta().y());
     else
         QAbstractScrollArea::wheelEvent(event);
     event->accept();
     const QPoint position = event->position().toPoint();
-    const int line = lineAt(position.y());
+    const int line = lineAt(position);
     const auto row = rowAtLine(line);
     setHoverLine(line, row && iconRect(line, row->depth).contains(position));
 }
@@ -1082,12 +1168,13 @@ void FileList::wheelEvent(QWheelEvent *event) {
 void FileList::contextMenuEvent(QContextMenuEvent *event) {
     if (event->reason() != QContextMenuEvent::Mouse) {
         const int line = lineOf(m_cursor);
-        const QRect rect = lineRect(line);
-        emit menuWanted(viewport()->mapToGlobal(QPoint(nameLeft(0), rect.bottom())),
+        const QRect rect = isGrid() ? tileRect(line) : lineRect(line);
+        const int left = isGrid() ? rect.left() + px(8) : nameLeft(0);
+        emit menuWanted(viewport()->mapToGlobal(QPoint(left, rect.bottom())),
                         m_cursor.has_value());
         return;
     }
-    const int line = lineAt(event->pos().y());
+    const int line = lineAt(event->pos());
     const auto row = rowAtLine(line);
     if (row) {
         if (!row->marked && m_listing->marks().count > 0)
@@ -1143,7 +1230,7 @@ void FileList::startDrag() {
 
 QByteArray FileList::dropFolderAt(const QPoint &position, int *line) const {
     *line = -1;
-    const int at = lineAt(position.y());
+    const int at = lineAt(position);
     if (at < 0)
         return m_folder;
     const auto row = rowAtLine(at);
@@ -1200,7 +1287,7 @@ void FileList::dragMoveEvent(QDragMoveEvent *event) {
         m_dropOpen.start();
     m_dropping = useful;
     m_dropLine = line;
-    const int edge = rowHeight();
+    const int edge = px(lineHeight);
     m_dropScrollStep = position.y() < edge                          ? -px(8)
                        : position.y() > viewport()->height() - edge ? px(8)
                                                                     : 0;
@@ -1303,6 +1390,15 @@ void FileList::placeRename() {
     const auto row = m_listing->entry(*m_cursor);
     if (!row)
         return;
+    if (isGrid()) {
+        const QRect tile = tileRect(lineOf(m_cursor));
+        const QRect name = tileName(tile);
+        m_rename->setAlignment(Qt::AlignHCenter);
+        m_rename->setGeometry(tile.left() + px(2), name.top() - px(3), tile.width() - px(4),
+                              px(lineHeight - 6));
+        m_renameProblem->move(tile.left() + px(2), name.top() + px(lineHeight - 6));
+        return;
+    }
     const QRect line = lineRect(lineOf(m_cursor));
     const Place name = places().constFirst();
     const int left = nameLeft(row->depth) - px(6);

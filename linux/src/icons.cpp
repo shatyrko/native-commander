@@ -184,6 +184,8 @@ const char *drawing(Icon icon) {
         return "R3 4 18 16 2O8.5 9.5 1.7M4 18L10 12.7L13.5 16L16.5 13.2L20.5 17";
     case Icon::Info:
         return "O12 12 9M12 11V16.5M12 7.8V7.7";
+    case Icon::Grid:
+        return "R3.5 3.5 7 7 1.5R13.5 3.5 7 7 1.5R3.5 13.5 7 7 1.5R13.5 13.5 7 7 1.5";
     case Icon::Layout:
         return "R3 4 18 16 2.5M12 4V20M12 12H21";
     case Icon::Link:
@@ -266,6 +268,9 @@ const char *drawing(Icon icon) {
 
 /// The thickness of the lines on the square of 24: thinner in large icons.
 double lineWidth(double size) {
+    // Large icons would look clumsy with lines that grow as fast as they do.
+    if (size > 40)
+        return (3.1 + (size - 40) * 0.018) * 24 / size;
     return size >= 20 ? 1.9 : 2.1;
 }
 

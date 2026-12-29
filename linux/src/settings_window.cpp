@@ -320,6 +320,9 @@ QWidget *SettingsWindow::filesPage() {
     all->setSpacing(px(4));
     addSwitch(all, tr("Show hidden files"), {}, &Settings::hiddenShown);
     addSwitch(all, tr("Striped rows"), {}, &Settings::striped);
+    addSwitch(all, tr("Small pictures in the list"),
+              tr("Photos and PDF files show what is in them. The grid always does."),
+              &Settings::pictures);
     addSwitch(all, tr("Always show tabs"), tr("Otherwise the tab bar appears with the second tab."),
               &Settings::tabStripAlways);
     addSwitch(all, tr("Reopen last tabs at startup"), {}, &Settings::restoreTabs);

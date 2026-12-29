@@ -561,8 +561,29 @@ void Pane::enterTab(int index) {
         return;
     leaveTab();
     m_current = index;
-    m_list->sortBy(tab().sort, tab().order);
+    applyTab();
     arrive(tab().cursor, tab().scroll);
+}
+
+void Pane::applyTab() {
+    m_list->setView(tab().view);
+    m_list->sortBy(tab().sort, tab().order);
+}
+
+void Pane::setView(FileList::View view) {
+    if (view == tab().view)
+        return;
+    tab().view = view;
+    if (view == FileList::View::Grid && m_list->listing() && !showsFound()) {
+        // Tiles have no place for what is in an opened folder.
+        QByteArray cursor = m_list->cursorPath();
+        cursor = cursor.first(qMax<qsizetype>(0, (cursor + '/').indexOf('/')));
+        for (const uint32_t id : m_list->listing()->openedFolders())
+            m_list->listing()->closeFolder(id);
+        m_list->contentsChanged(cursor);
+    }
+    m_list->setView(view);
+    emit stateChanged();
 }
 
 void Pane::newTab(const QByteArray &folder, bool goThere) {
@@ -571,6 +592,7 @@ void Pane::newTab(const QByteArray &folder, bool goThere) {
     added.folder = folder;
     added.sort = tab().sort;
     added.order = tab().order;
+    added.view = tab().view;
     m_tabs.insert(m_current + 1, added);
     if (goThere)
         enterTab(m_current + 1);
@@ -601,7 +623,7 @@ void Pane::closeTab(int index) {
     if (index < m_current || m_current >= m_tabs.size())
         --m_current;
     if (current) {
-        m_list->sortBy(tab().sort, tab().order);
+        applyTab();
         arrive(tab().cursor, tab().scroll);
     }
     updateTabs();
@@ -659,6 +681,7 @@ QJsonObject Pane::state(bool allTabs) const {
                  (tab.searching ? tab.searchedFrom : tab.folder).toPercentEncoding("/ "))},
             {u"sort"_s, static_cast<int>(sort)},
             {u"descending"_s, order == Qt::DescendingOrder},
+            {u"grid"_s, tab.view == FileList::View::Grid},
         });
     }
     const ColumnSetup &columns = m_list->columns();
@@ -671,7 +694,8 @@ QJsonObject Pane::state(bool allTabs) const {
     QJsonObject state{{u"tabs"_s, tabs},
                       {u"current"_s, allTabs ? m_current : 0},
                       {u"columns"_s, shown},
-                      {u"widths"_s, widths}};
+                      {u"widths"_s, widths},
+                      {u"pictureSize"_s, m_list->tileSide()}};
     if (m_tint.isValid())
         state.insert(u"color"_s, m_tint.name());
     return state;
@@ -685,6 +709,8 @@ void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
         tab.folder = QByteArray::fromPercentEncoding(from.value("folder"_L1).toString().toLatin1());
         tab.sort = static_cast<Column>(qBound(0, from.value("sort"_L1).toInt(), columnCount - 1));
         tab.order = from.value("descending"_L1).toBool() ? Qt::DescendingOrder : Qt::AscendingOrder;
+        if (from.value("grid"_L1).toBool())
+            tab.view = FileList::View::Grid;
         if (tab.folder.startsWith('/'))
             m_tabs.append(tab);
     }
@@ -704,7 +730,8 @@ void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
         columns.width.at(static_cast<size_t>(i)) = qBound(48, widths.at(i).toInt(100), 420);
     m_list->setColumns(columns);
     setTint(QColor::fromString(state.value("color"_L1).toString()));
-    m_list->sortBy(tab().sort, tab().order);
+    m_list->setTileSide(state.value("pictureSize"_L1).toInt(usualTile));
+    applyTab();
     load(tab().folder, {});
 }
 

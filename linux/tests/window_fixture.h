@@ -83,6 +83,9 @@ protected:
     }
 
     void begin() {
+        // Once: the program asks for the home folder only one time.
+        static const QTemporaryDir person;
+        qputenv("HOME", QFile::encodeName(person.path()));
         m_home = std::make_unique<QTemporaryDir>();
         m_files = std::make_unique<QTemporaryDir>();
         qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(m_home->path()));

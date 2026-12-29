@@ -30,6 +30,7 @@ struct Settings {
     QString dateFormat;
     bool hiddenShown = false;
     bool striped = true;
+    bool pictures = true;
     bool tabStripAlways = false;
     bool restoreTabs = true;
 

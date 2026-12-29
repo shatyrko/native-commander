@@ -102,6 +102,7 @@ void Store::load() {
     settings.dateFormat = from.value("dateFormat"_L1).toString();
     settings.hiddenShown = flag("hiddenShown", usual.hiddenShown);
     settings.striped = flag("striped", usual.striped);
+    settings.pictures = flag("pictures", usual.pictures);
     settings.tabStripAlways = flag("tabStripAlways", usual.tabStripAlways);
     settings.restoreTabs = flag("restoreTabs", usual.restoreTabs);
     settings.placesShown = flag("placesShown", usual.placesShown);
@@ -166,6 +167,7 @@ void Store::saveNow() {
         {u"dateFormat"_s, settings.dateFormat},
         {u"hiddenShown"_s, settings.hiddenShown},
         {u"striped"_s, settings.striped},
+        {u"pictures"_s, settings.pictures},
         {u"tabStripAlways"_s, settings.tabStripAlways},
         {u"restoreTabs"_s, settings.restoreTabs},
         {u"placesShown"_s, settings.placesShown},

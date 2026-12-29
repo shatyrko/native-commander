@@ -2,6 +2,7 @@
 
 #include "icons.h"
 #include "listing.h"
+#include "thumbnails.h"
 
 #include <QAbstractScrollArea>
 #include <QElapsedTimer>
@@ -38,17 +39,26 @@ struct ExpectedFile {
 
 class FileHeader;
 
+/// How large the pictures of the grid can be, in lengths of the design.
+constexpr int leastTile = 72;
+constexpr int usualTile = 128;
+constexpr int mostTile = 560;
+
 /// The list of files. It draws the rows itself and asks the core only for those that can be seen,
 /// so its speed does not depend on the size of the folder.
 ///
 /// The row above the first entry is ".." if there is a folder above. Inside of this class a line is
 /// what is on the screen, with "..", and a row is a row of the listing.
+///
+/// As a grid it shows the same lines as tiles, one after the other from left to right. Marks, keys,
+/// dragging and the rest work in the same way there; see file_grid.cpp.
 class FileList : public QAbstractScrollArea {
     Q_OBJECT
 
 public:
     /// What the rows are: a folder, what a search has found by name, or by contents, with the line.
     enum class Rows { Folder, Found, FoundLines };
+    enum class View { List, Grid };
 
     explicit FileList(QWidget *parent = nullptr);
 
@@ -94,6 +104,13 @@ public:
     void setColumns(const ColumnSetup &columns);
     const ColumnSetup &columns() const { return m_columns; }
     void setStriped(bool striped);
+    void setView(View view);
+    View view() const { return m_view; }
+    /// The side of the pictures of the grid. The first tile on the screen stays there.
+    void setTileSide(int side);
+    int tileSide() const { return m_tile; }
+    /// Whether the list shows small pictures in place of the icons. The grid always does.
+    void setPictures(bool pictures);
     /// See Pane::setTint.
     void setTint(const QColor &tint);
     /// The colour behind the names.
@@ -143,6 +160,7 @@ signals:
     void menuWanted(const QPoint &globalPosition, bool onEntry);
     void headerMenuWanted(const QPoint &globalPosition);
     void columnsChanged();
+    void tileSideChanged();
     void renameWanted(const QByteArray &path, const QString &newName);
     /// Files were dropped on this folder.
     void dropped(const QList<QByteArray> &paths, const QByteArray &folder, Qt::DropAction action);
@@ -181,6 +199,8 @@ private:
         int wantedLeft = 0;
         int wantedWidth = 0;
         Icon icon = Icon::Document;
+        bool pictured = false; ///< There may be a picture of its contents.
+        QString nameRest;      ///< The second line of a name in the grid.
     };
 
     /// Where the columns are now; those that do not fit in a narrow pane are left out.
@@ -194,17 +214,42 @@ private:
     void addHit(Texts &texts, const NcRow &row, int width) const;
     int rowHeight() const;
     int listTop() const;
-    int lineAt(int y) const;
+    int lineAt(const QPoint &position) const;
     QRect lineRect(int line) const;
     int lineOf(std::optional<uint32_t> id) const;
     std::optional<NcRow> rowAtLine(int line) const;
     std::optional<uint32_t> idAtLine(int line) const;
     QList<Place> places() const;
+    /// Where a click marks: the icon, or the corner of a tile.
     QRect iconRect(int line, int depth) const;
     int nameLeft(int depth) const;
 
     void drawLine(QPainter &painter, int line, const QList<Place> &places);
     void drawExpected(QPainter &painter, int index, const QRect &rect, const QList<Place> &places);
+
+    bool isGrid() const { return m_view == View::Grid; }
+    /// How many lines stand side by side.
+    int across() const;
+    int rowsFor(int lines) const { return (lines + across() - 1) / across(); }
+    /// The part of the cell of a line that belongs to its tile.
+    QRect tileRect(int line) const;
+    QRect tilePicture(const QRect &tile) const;
+    QRect tileName(const QRect &tile) const;
+    void drawTile(QPainter &painter, int line);
+    void drawExpectedTile(QPainter &painter, int index, const QRect &tile);
+    void drawTileName(QPainter &painter, const QRect &tile, const QStringList &lines,
+                      const QFont &font, const QColor &ink, const QColor &plate);
+    void breakName(Texts &texts, const QString &name, const QFont &font) const;
+    bool moveInGrid(int key, bool extend);
+    void setTopLine(int line);
+    Thumbnails::Wish wishFor(const NcRow &row) const;
+    int pictureSide() const;
+    bool drawPicture(QPainter &painter, const QRect &place, const NcRow &row, const Texts &texts);
+    void wantPictures();
+
+    void startBand(const QPoint &position, bool add);
+    void updateBand();
+    void drawBand(QPainter &painter);
     const Texts &textsOf(const NcRow &row);
     void forgetTexts();
     void updateFonts();
@@ -237,6 +282,13 @@ private:
     QString m_filter;
     bool m_hiddenShown = false;
     bool m_striped = true;
+    View m_view = View::List;
+    int m_tile = usualTile;
+    bool m_pictures = true;
+    /// The first line on the screen, which stays there when the number of tiles in a row changes.
+    int m_topLine = 0;
+    int m_acrossBefore = 1;
+    bool m_placing = false;
     bool m_active = false;
     QColor m_tint;
     ColumnSetup m_columns;
@@ -259,6 +311,12 @@ private:
     int m_pressedLine = -1;
     bool m_clickClears = false;
     int m_held = 0;
+
+    /// A frame that is drawn with the mouse; from where in the contents to where on the screen.
+    bool m_banding = false;
+    QPoint m_bandFrom;
+    QPoint m_bandTo;
+    QList<uint32_t> m_bandBase; ///< What was marked before and stays marked.
 
     bool m_dropping = false;
     int m_dropLine = -1;

@@ -46,6 +46,7 @@ add_library(window STATIC
     src/controls.cpp
     src/copy_dialog.cpp
     src/dialog.cpp
+    src/file_grid.cpp
     src/file_header.cpp
     src/file_list.cpp
     src/folder_watcher.cpp
@@ -76,6 +77,7 @@ add_library(window STATIC
     src/tab_strip.cpp
     src/theme.cpp
     src/thin_scroll_bar.cpp
+    src/thumbnails.cpp
     src/toolbar.cpp
     src/visits.cpp)
 target_include_directories(window PUBLIC src)
@@ -115,7 +117,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    foreach(name window operations search panes)
+    foreach(name window operations search panes grid)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

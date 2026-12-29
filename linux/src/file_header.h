@@ -18,6 +18,11 @@ protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
 
 private:
+    /// Above the grid the names stand side by side, only to sort by them.
+    QList<FileList::Place> titles() const;
+    /// The slider for the size of the pictures; not valid if there is no room for it.
+    QRect slider() const;
+    void slideTo(int x);
     /// The column whose left border is near this place, or nothing.
     std::optional<FileList::Place> borderAt(int x) const;
     std::optional<Column> columnAt(int x) const;
@@ -26,4 +31,5 @@ private:
     std::optional<Column> m_hovered;
     std::optional<FileList::Place> m_resizing;
     int m_resizeFrom = 0;
+    bool m_sliding = false;
 };

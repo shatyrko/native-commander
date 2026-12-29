@@ -39,6 +39,7 @@ enum class Icon {
     Go,
     Home,
     Image,
+    Grid,
     Info,
     Layout,
     Link,

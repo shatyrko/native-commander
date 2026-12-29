@@ -400,6 +400,33 @@ void MainWindow::addViewCommands() {
         m_commands.add(id, view, title, Icon::None, keys, [sort, column] { sort(column); }).on =
             [this, column] { return list()->sortColumn() == column; };
     };
+    const auto addView = [&](const QString &id, const QString &title, Icon icon, const QString &keys,
+                             FileList::View wanted) {
+        m_commands
+            .add(id, view, title, icon, keys,
+                 [this, wanted] {
+                     active()->setView(wanted);
+                     m_toolbar->updateStates();
+                 })
+            .on = [this, wanted] { return active()->view() == wanted; };
+    };
+    addView(u"view.grid"_s, tr("Grid"), Icon::Grid, u"Ctrl+F1"_s, FileList::View::Grid);
+    addView(u"view.list"_s, tr("List"), Icon::List, u"Ctrl+F2"_s, FileList::View::List);
+    const auto addPictureSize = [&](const QString &id, const QString &title, Icon icon,
+                                    const QString &keys, int step) {
+        m_commands
+            .add(id, view, title, icon, keys,
+                 [this, step] {
+                     list()->setTileSide(step == 0 ? usualTile : list()->tileSide() + step);
+                 })
+            .possible = [this] { return active()->view() == FileList::View::Grid; };
+    };
+    addPictureSize(u"view.largerPictures"_s, tr("Larger Pictures"), Icon::Plus, u"Ctrl+Alt+="_s,
+                   24);
+    addPictureSize(u"view.smallerPictures"_s, tr("Smaller Pictures"), Icon::Minus, u"Ctrl+Alt+-"_s,
+                   -24);
+    addPictureSize(u"view.usualPictures"_s, tr("Usual Size of Pictures"), Icon::Grid,
+                   u"Ctrl+Alt+0"_s, 0);
     addSort(u"sort.name"_s, tr("Sort by Name"), Column::Name, u"Ctrl+F3"_s);
     addSort(u"sort.kind"_s, tr("Sort by Extension"), Column::Kind, u"Ctrl+F4"_s);
     addSort(u"sort.modified"_s, tr("Sort by Date"), Column::Modified, u"Ctrl+F5"_s);
@@ -734,6 +761,7 @@ void MainWindow::applySettings() {
     for (Pane *pane : m_panes) {
         pane->list()->setHiddenShown(m_store.settings.hiddenShown);
         pane->list()->setStriped(m_store.settings.striped);
+        pane->list()->setPictures(m_store.settings.pictures);
         pane->setTabStripAlways(m_store.settings.tabStripAlways);
     }
     m_places->rebuild();

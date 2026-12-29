@@ -26,6 +26,11 @@ int main(int argc, char *argv[]) {
     QTemporaryDir home;
     qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(home.path()));
     qputenv("XDG_DATA_HOME", QFile::encodeName(home.filePath(u"data"_s)));
+    // Pictures are shown to others, so nothing of the real home folder may be in them.
+    const QTemporaryDir person;
+    for (const char *name : {"Desktop", "Documents", "Downloads", "Music", "Pictures"})
+        QDir(person.path()).mkdir(QLatin1StringView(name));
+    qputenv("HOME", QFile::encodeName(person.path()));
     const QApplication app(argc, argv);
     const QStringList arguments = QApplication::arguments();
     if (arguments.size() < 3) {
@@ -172,7 +177,25 @@ int main(int argc, char *argv[]) {
         window.activate(0);
     });
     window.startView(Arrangement());
+    window.pane(0)->open(QFile::encodeName(folder));
+    window.pane(1)->open(QFile::encodeName(QDir::cleanPath(folder + "/.."_L1)));
     wait();
+    // With a folder of photos these two say more.
+    picture(u"grid"_s, [&] {
+        window.commands().run(u"view.grid"_s);
+        key(Qt::Key_Right);
+        key(Qt::Key_Right);
+        key(Qt::Key_Right);
+        key(Qt::Key_Insert);
+        QTest::qWait(1500);
+    });
+    picture(u"grid-large"_s, [&] {
+        window.setOnePane(true);
+        window.list()->setTileSide(260);
+        QTest::qWait(1500);
+    });
+    window.setOnePane(false);
+    window.commands().run(u"view.list"_s);
     // Copying, in folders of its own.
     const QTemporaryDir own;
     const auto put = [&own](const QString &name, qint64 size, int age) {

@@ -63,6 +63,10 @@ public:
     QByteArray tabFolder(int index) const { return m_tabs.at(index).folder; }
     void setTabStripAlways(bool always);
 
+    /// How the files of the current tab are shown.
+    void setView(FileList::View view);
+    FileList::View view() const { return tab().view; }
+
     void setActive(bool active);
     bool isActive() const { return m_active; }
     /// Whether files go here from the active pane. It is shown when that is not obvious.
@@ -112,6 +116,7 @@ private:
         QList<Spot> forward;
         Column sort = Column::Name;
         Qt::SortOrder order = Qt::AscendingOrder;
+        FileList::View view = FileList::View::List;
         bool searching = false;
         SearchQuery query;
         /// Null as long as there is nothing to look for; then the list shows the folder.
@@ -133,6 +138,8 @@ private:
     static QString titleOf(const Tab &tab);
     void leaveTab();
     void enterTab(int index);
+    /// Gives the list the order and the view of the current tab.
+    void applyTab();
     void load(const QByteArray &folder, const QByteArray &cursor, int scroll = -1);
     void present(const QByteArray &folder, const Listing::Opened &result);
     void refresh(const QByteArray &folder);
