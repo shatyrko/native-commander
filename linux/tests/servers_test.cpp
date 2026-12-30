@@ -7,6 +7,7 @@
 
 #include <QContextMenuEvent>
 #include <QDirIterator>
+#include <QLabel>
 #include <QMenu>
 #include <QMutex>
 #include <QSignalSpy>
@@ -254,6 +255,23 @@ private slots:
         QCOMPARE(name("smb://nas/music/old", "Old"), u"music on nas"_s);
         QCOMPARE(name("smb://nas/music", "Music"), u"Music"_s);
         QCOMPARE(name("davs://cloud.example/files/me", "Cloud"), u"Cloud"_s);
+    }
+
+    void aLongQuestionCanBeReadToItsEnd() {
+        openWith({});
+        const QString sentence = u"This server has shown a key that nobody here knows. "_s;
+        new ServerChoiceDialog(m_window.get(), u"attic"_s,
+                               u"Unknown server\n"_s + sentence.repeated(8), {u"Yes"_s, u"No"_s});
+        auto *dialog = this->dialog<ServerChoiceDialog>();
+        QVERIFY(dialog);
+        int texts = 0;
+        for (const QLabel *label : dialog->findChildren<QLabel *>()) {
+            if (!label->wordWrap())
+                continue;
+            ++texts;
+            QVERIFY(label->height() >= label->heightForWidth(label->width()));
+        }
+        QCOMPARE(texts, 1);
     }
 
     void eachSystemHasItsOwnPackages() {

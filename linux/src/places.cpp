@@ -386,7 +386,9 @@ int Places::lineAt(int y) const {
 QRect Places::ejectRect(const Line &line) const {
     const int side = px(24);
     const QRect where(0, line.top - verticalScrollBar()->value(), viewport()->width(), line.height);
-    return QRect(where.right() - px(12) - side, where.top() + (where.height() - px(6) - side) / 2,
+    // Below the title of a disk is a bar.
+    const int bar = line.used >= 0 ? px(6) : 0;
+    return QRect(where.right() - px(12) - side, where.top() + (where.height() - bar - side) / 2,
                  side, side);
 }
 
@@ -476,7 +478,10 @@ void Places::paintEvent(QPaintEvent *) {
             painter.setFont(noteFont);
             painter.setPen(colors.second);
             painter.drawText(note, Qt::AlignVCenter | Qt::AlignRight,
-                             painter.fontMetrics().elidedText(line.note, Qt::ElideLeft, room));
+                             painter.fontMetrics().elidedText(
+                                 line.note,
+                                 // The end of a path says more than its beginning.
+                                 line.note.contains(u'/') ? Qt::ElideLeft : Qt::ElideRight, room));
         }
         if (disk) {
             const QRectF bar(text.left(), where.bottom() - pxf(8), text.width(), pxf(3));

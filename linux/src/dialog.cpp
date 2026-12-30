@@ -133,7 +133,11 @@ void Dialog::place() {
         return;
     m_card->setMaximumHeight(height() - px(24));
     m_card->adjustSize();
-    const QSize size = m_card->size().boundedTo({width(), height() - px(24)});
+    QSize size = m_card->size();
+    // The size of its own knows nothing about lines that wrap at this width.
+    if (m_card->layout()->hasHeightForWidth())
+        size.setHeight(m_card->layout()->totalHeightForWidth(size.width()));
+    size = size.boundedTo({width(), height() - px(24)});
     // A little above the middle, where the eyes are.
     QPoint at((width() - size.width()) / 2, (height() - size.height()) * 2 / 5);
     at += m_moved;

@@ -9,6 +9,8 @@
 #include "permissions_dialog.h"
 #include "quick_view.h"
 #include "search_bar.h"
+#include "server_dialogs.h"
+#include "servers.h"
 #include "shelf_edge.h"
 #include "shelf_panel.h"
 #include "terminal_panel.h"
@@ -23,6 +25,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QProcess>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
@@ -39,6 +42,24 @@ using Place = std::conditional_t<
     std::is_constructible_v<QDragEnterEvent, QPointF, Qt::DropActions, const QMimeData *,
                             Qt::MouseButtons, Qt::KeyboardModifiers>,
     QPointF, QPoint>;
+
+/// One connected server, which is the folder that is shown, and two others.
+class PaintedServers : public ServerSystem {
+public:
+    QByteArray root;
+
+    QList<ServerState> look(const QList<Server> &kept) override {
+        QList<ServerState> states;
+        for (const Server &server : kept)
+            states.append({server, true, states.isEmpty() ? root : QByteArray(),
+                           states.isEmpty() ? root : QByteArray()});
+        return states;
+    }
+    ServerConnection *connectTo(const QString &, QObject *) override {
+        qFatal("The pictures do not connect anything");
+    }
+    Ejection disconnect(const QByteArray &, bool) override { return {}; }
+};
 
 /// Draws the window in many states into picture files, to look at the design without using the
 /// screen:
@@ -62,6 +83,9 @@ int main(int argc, char *argv[]) {
     const QDir pictures(arguments.at(2));
     const QStringList wanted = arguments.sliced(3);
 
+    auto system = std::make_unique<PaintedServers>();
+    PaintedServers *servers = system.get();
+    ServerSystem::set(std::move(system));
     Store store;
     store.settings.mode = Theme::Mode::Dark;
     store.applyLooks();
@@ -662,6 +686,48 @@ int main(int argc, char *argv[]) {
          {QFile::encodeName(folder), u"STICK"_s, 11'000'000'000, 64'000'000'000, true},
          {"/run/media/card", u"CAMERA"_s, 1'200'000'000, 32'000'000'000, true}});
     window.places()->setEjecting("/run/media/card", true);
+    const auto withServers = [&](const std::function<void()> &prepare) {
+        servers->root = QFile::encodeName(folder);
+        store.settings.servers = {{u"sftp://me@attic"_s, {}},
+                                  {u"smb://nas/music"_s, {}},
+                                  {u"davs://cloud.example/files"_s, u"Cloud"_s}};
+        window.places()->setServers(servers->look(store.settings.servers));
+        prepare();
+        wait();
+    };
+    picture(u"servers"_s, [&] {
+        withServers([&] {
+            window.places()->setConnecting(store.settings.servers.at(1), true);
+            window.places()->verticalScrollBar()->setValue(10'000);
+        });
+    });
+    picture(u"server-connect"_s, [&] { window.commands().run(u"go.server"_s); });
+    picture(u"server-problem"_s, [&] {
+        new ConnectDialog(&window, {u"smb://nas/music"_s, {}},
+                          u"The computer is there, but nothing on it answers to this kind of "
+                          "address."_s);
+    });
+    picture(u"server-password"_s, [&] {
+        PasswordQuestion question;
+        question.user = u"me"_s;
+        question.domain = u"WORKGROUP"_s;
+        question.wantsUser = question.wantsDomain = question.canBeKept = question.canBeGuest = true;
+        question.isAgain = true;
+        new ServerPasswordDialog(&window, u"music on nas"_s, question);
+    });
+    picture(u"server-choice"_s, [&] {
+        new ServerChoiceDialog(
+            &window, u"attic"_s,
+            u"Identity Verification Failed\nVerifying the identity of “attic” failed, this happens "
+            u"when "
+            "you log in to a computer the first time.\nThe identity sent by the remote computer is "
+            "“SHA256:Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy”. If you want to be absolutely sure "
+            "it "
+            "is safe to continue, contact the system administrator."_s,
+            {u"Log In Anyway"_s, u"Cancel Login"_s});
+    });
+    window.places()->setServers({});
+
     picture(u"eject"_s, [&] {
         const QPoint at = window.places()->ejectRectOf(QFile::encodeName(folder)).center();
         QTest::mouseMove(window.places()->viewport(), at);
