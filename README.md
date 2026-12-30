@@ -41,6 +41,9 @@ The first version is nearly done on both systems and has not been released yet.
   the same as the other. This is only on Linux so far.
 - **Permissions** of one file or of many at once, also of everything in a folder: with a click, or as a number
   such as `640`.
+- **Checksums** tell whether a download is complete: the sum that you have copied from the page is compared at once, and
+  so is a list such as `SHA256SUMS` in the same folder. For several files the window says which ones are the same. This
+  is only on Linux so far.
 - **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.

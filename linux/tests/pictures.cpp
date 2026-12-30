@@ -1,4 +1,5 @@
 #include "apps.h"
+#include "checksums_dialog.h"
 #include "comparison_dialog.h"
 #include "conversion.h"
 #include "copy_dialog.h"
@@ -27,6 +28,8 @@
 #include "toolbar_editor.h"
 
 #include <QApplication>
+#include <QClipboard>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFile>
@@ -972,6 +975,46 @@ int main(int argc, char *argv[]) {
             wait();
             QTest::qWait(2500);
         });
+    }
+    {
+        QTemporaryDir downloads;
+        const QDir inside(downloads.path());
+        const auto save = [&](const QString &name, const QByteArray &contents) {
+            QFile file(inside.filePath(name));
+            if (file.open(QIODevice::WriteOnly))
+                file.write(contents);
+        };
+        const auto sum = [](const QByteArray &contents) {
+            return QCryptographicHash::hash(contents, QCryptographicHash::Sha256).toHex();
+        };
+        const QByteArray image(3'000'000, 'a');
+        const QStringList names{u"debian-13.2.0-amd64-netinst.iso"_s,
+                                u"debian-13.2.0-amd64-DVD-1.iso"_s,
+                                u"debian-13.2.0-arm64-netinst.iso"_s, u"copy of netinst.iso"_s};
+        save(names.at(0), image);
+        save(names.at(1), image + "b");
+        save(names.at(3), image);
+        QList<Checksums::Claim> claims;
+        QList<QByteArray> files;
+        for (const QString &name : names) {
+            claims.append({name.toUtf8(), {NC_CHECKSUM_SHA256, QByteArray::fromHex(sum(image))}});
+            files << QFile::encodeName(inside.filePath(name));
+        }
+        const QByteArray here = QFile::encodeName(downloads.path());
+        const auto show = [&](ChecksumsDialog *dialog) {
+            dialog->openHere();
+            wait();
+            QTest::qWait(400);
+        };
+        picture(u"checksums"_s, [&] {
+            QGuiApplication::clipboard()->setText(QString::fromLatin1(sum(image)));
+            show(new ChecksumsDialog(&window, {files.constFirst()}, here));
+        });
+        picture(u"checksums-files"_s, [&] {
+            show(new ChecksumsDialog(&window, {files.at(0), files.at(1), files.at(3)}, here));
+        });
+        picture(u"checksums-list"_s,
+                [&] { show(new ChecksumsDialog(&window, files, here, claims)); });
     }
     picture(u"obsidian"_s, [&] {
         new ObsidianDialog(&window, store.settings, {"/home/me/Notes", "/home/me/Work"}, 3, 1);

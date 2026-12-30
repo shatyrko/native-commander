@@ -162,7 +162,7 @@ private:
     Icon m_icon = Icon::None;
 };
 
-enum class Ink { Text, Second, Quiet, Danger, Warning };
+enum class Ink { Text, Second, Quiet, Good, Danger, Warning };
 
 /// A text that follows the theme.
 class Label : public QLabel {

@@ -1291,12 +1291,12 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         add({"archive.extractHere", "archive.extract"});
         addAll({"file.share", "archive.create"});
         addGroup(tr("Convert"), Icon::Sheet,
-                 {"file.toMarkdown", "file.convertPictures", "file.pdfPages",
-                  "file.pdfShrink"});
+                 {"file.toMarkdown", "file.convertPictures", "file.pdfPages", "file.pdfShrink"});
         menu->addSeparator();
         if (marks.count <= 1)
             addAll({"file.rename"});
-        addAll({"edit.copyName", "edit.copyPath", "file.permissions"});
+        addAll({"edit.copyName", "edit.copyPath"});
+        addGroup(tr("Details"), Icon::Info, {"file.permissions", "file.checksums"});
         Menu *select = menu->addSubmenu(tr("Select"), Icon::CheckCircle);
         for (const QString &id :
              {u"mark.all"_s, u"mark.opposite"_s, u"mark.extension"_s, u"mark.none"_s})

@@ -5,9 +5,10 @@
 //! front end asks it for one row at a time.
 //!
 //! [`ops`] is everything that changes files. [`archive`] lets archives look like folders. [`terminal`] is a
-//! shell and its screen.
+//! shell and its screen. [`checksums`] tells whether two files are the same.
 
 pub mod archive;
+pub mod checksums;
 mod digest;
 mod disguised;
 mod entry;

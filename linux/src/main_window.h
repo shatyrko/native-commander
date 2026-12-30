@@ -198,6 +198,7 @@ private:
 
     void addConvertCommands();
     void convertPictures(const QList<QByteArray> &files);
+    void showChecksums(const QList<QByteArray> &files);
     void openPdfPages(const QList<QByteArray> &files);
     void openPdfShrink(const QList<QByteArray> &files);
     /// Opens them in the background and says what cannot be read. `then` runs if there are some.

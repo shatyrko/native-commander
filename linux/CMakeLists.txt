@@ -45,6 +45,7 @@ add_library(window STATIC
     src/archives.cpp
     src/arrangement.cpp
     src/benchmark.cpp
+    src/checksums_dialog.cpp
     src/clipboard.cpp
     src/columns.cpp
     src/commands.cpp
@@ -181,7 +182,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor documents share convert pdf shrink)
+        toolbar servers comparison editor documents share convert pdf shrink checksums)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

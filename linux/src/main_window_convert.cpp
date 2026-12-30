@@ -2,6 +2,7 @@
 
 #include "main_window.h"
 
+#include "checksums_dialog.h"
 #include "file_work.h"
 #include "format.h"
 #include "notice.h"
@@ -12,6 +13,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QThread>
+#include <QThreadPool>
 
 using namespace Qt::StringLiterals;
 
@@ -25,6 +27,10 @@ void MainWindow::addConvertCommands() {
         const QList<QByteArray> files = chosenFiles();
         return !files.isEmpty() && std::all_of(files.cbegin(), files.cend(), fits);
     };
+    m_commands
+        .add(u"file.checksums"_s, file, tr("Checksums…"), Icon::CheckCircle, {},
+             [this] { showChecksums(chosenFiles()); })
+        .possible = [areAll] { return areAll([](const QByteArray &) { return true; }); };
     m_commands
         .add(u"file.convertPictures"_s, file, tr("Convert Pictures…"), Icon::Image, {},
              [this] { convertPictures(chosenFiles()); })
@@ -115,6 +121,51 @@ void MainWindow::convertPictures(const QList<QByteArray> &files) {
                         });
             });
     dialog->openHere();
+}
+
+/// Of one file, of several, or of those that a list of checksums names.
+void MainWindow::showChecksums(const QList<QByteArray> &files) {
+    if (files.isEmpty())
+        return;
+    const auto show = [this, here = active()->folder()](const QList<QByteArray> &chosen,
+                                                        const QList<Checksums::Claim> &claims) {
+        auto *dialog = new ChecksumsDialog(this, chosen, here, claims);
+        connect(dialog, &ChecksumsDialog::save, this,
+                [this, chosen](const QByteArray &list, const QString &stem, const QString &ending) {
+                    const auto [near, away] = placesForNew(chosen);
+                    const QByteArray folder = !near.isEmpty() && chosen.size() > 1
+                                                  ? active()->folder()
+                                              : near.isEmpty() ? away
+                                                               : near;
+                    if (folder.isEmpty())
+                        return;
+                    Made made;
+                    const QByteArray path =
+                        writeNewFile(folder, stem, ending, list, {}, made.problem);
+                    if (path.isEmpty())
+                        return showProblem(this, tr("The file cannot be written"), made.problem);
+                    made.files << path;
+                    tellAboutMade({made}, active()->list()->cursorPath());
+                });
+        dialog->openHere();
+    };
+    const QByteArray first = files.constFirst();
+    if (files.size() > 1 || !Checksums::isList(first))
+        return show(files, {});
+    QThreadPool::globalInstance()->start([self = QPointer(this), first, show] {
+        const QList<Checksums::Claim> claims = Checksums::readList(first);
+        QList<QByteArray> named;
+        for (const Checksums::Claim &claim : claims)
+            named << (claim.path.startsWith('/') ? claim.path
+                                                 : joined(parentOf(first), claim.path));
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, first, show, claims, named] {
+                if (self && !Dialog::isAnyOpen())
+                    show(named.isEmpty() ? QList{first} : named, claims);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void MainWindow::openPdfFiles(

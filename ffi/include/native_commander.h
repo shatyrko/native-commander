@@ -469,6 +469,51 @@ typedef struct NcHolders {
 NcHolders *nc_who_holds(const uint8_t *mounted, size_t mounted_length);
 void nc_holders_free(NcHolders *found);
 
+/* ---- Checksums ---- */
+
+typedef enum NcChecksumWay {
+    NC_CHECKSUM_MD5 = 0,
+    NC_CHECKSUM_SHA1 = 1,
+    NC_CHECKSUM_SHA256 = 2,
+    NC_CHECKSUM_SHA512 = 3,
+} NcChecksumWay;
+
+typedef struct NcChecksum {
+    uint8_t bytes[64];
+    uint8_t length; /* so many of the bytes count; 0 if there is no sum */
+    uint8_t way;    /* an NcChecksumWay */
+} NcChecksum;
+
+/*
+ * Counts a file in several ways at once; ways has the bit 1 << way for each of them. out has room for four sums, one
+ * for each way, and those that were not wanted have the length 0. go_on hears often how many bytes are done and may say
+ * no; it may be NULL. Returns false with an error, which is NC_ERROR_STOPPED after a no. Takes long.
+ */
+bool nc_checksums(const uint8_t *path, size_t path_length, uint32_t ways, NcChecksum *out,
+                  bool (*go_on)(void *context, uint64_t done), void *context, NcError *error);
+
+/* The checksum in a text that somebody has copied from a page. false if there is none, or more than one. */
+bool nc_checksum_find(const uint8_t *text, size_t text_length, NcChecksum *out);
+
+/* What a list of checksums says about a file. */
+typedef struct NcClaim {
+    NcText path; /* seen from the folder of the list; empty if there is only a sum */
+    NcChecksum sum;
+} NcClaim;
+
+typedef struct NcClaims {
+    const NcClaim *claims;
+    size_t count;
+} NcClaims;
+
+/* Whether a file with this name is such a list: SHA256SUMS, film.mkv.md5. */
+bool nc_claims_is_name(const uint8_t *name, size_t name_length);
+/* Reads such a list. Free it with nc_claims_free. */
+NcClaims *nc_claims_read(const uint8_t *text, size_t text_length);
+void nc_claims_free(NcClaims *claims);
+/* The text of a list, as sha256sum writes it. */
+NcBytes nc_claims_write(const NcClaim *claims, size_t count);
+
 /* ---- Links on servers ---- */
 
 /*

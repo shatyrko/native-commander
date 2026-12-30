@@ -52,7 +52,7 @@ struct Taken {
 /// call it on a background thread.
 Taken takeOut(const QByteArray &path, quint64 largest, const GoOn &goOn = {});
 /// The same, but the copy belongs to the caller, who deletes it.
-Taken takeOutForMyself(const QByteArray &path, quint64 largest);
+Taken takeOutForMyself(const QByteArray &path, quint64 largest, const GoOn &goOn = {});
 
 /// Where `giveOut` puts copies for other programs. Ordinary files need none and keep their paths.
 QList<QByteArray> placesOutside(const QList<QByteArray> &paths);

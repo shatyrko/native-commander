@@ -87,6 +87,19 @@ has changed the file, that is a question.
   not deleted by a mirror, because nobody has seen everything in it. A person can still ask for that.
 - The two folders must not be the same or in each other. Folders in archives cannot be compared.
 
+## Checksums
+
+`core/src/checksums.rs` counts MD5, SHA-1, SHA-256 and SHA-512 of a file in one pass: one thread reads, and each way of
+counting has a thread of its own.
+
+It also reads and writes lists of checksums, as `sha256sum` and its brothers write them, and reads the kind that BSD and
+macOS write. A sum alone, without a name, belongs to the file that is called like the list: `film.mkv.md5`. A text that
+somebody has copied from a page may have the name of the way in front, spaces or colons between the digits, or be in
+Base 64 like `sha256-…`. If two different sums are in it, none is taken.
+
+A list that lies beside a file is read without being asked for. If the two do not agree, the window says so. MD5 and
+SHA-1 can be forged, and the window says that too.
+
 ## The trash
 
 Linux: the [specification of freedesktop.org](https://specifications.freedesktop.org/trash-spec/latest/)

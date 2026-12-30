@@ -188,9 +188,10 @@ Archives::Taken Archives::takeOut(const QByteArray &path, quint64 largest, const
     return takeInto(path, copies().folder(), largest, goOn);
 }
 
-Archives::Taken Archives::takeOutForMyself(const QByteArray &path, quint64 largest) {
+Archives::Taken Archives::takeOutForMyself(const QByteArray &path, quint64 largest,
+                                           const GoOn &goOn) {
     // Apart from the others, so that nobody else is looking at it when it is deleted.
-    return takeInto(path, joined(copies().folder(), "own"), largest, {});
+    return takeInto(path, joined(copies().folder(), "own"), largest, goOn);
 }
 
 QList<QByteArray> Archives::placesOutside(const QList<QByteArray> &paths) {

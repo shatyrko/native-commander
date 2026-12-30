@@ -474,6 +474,7 @@ void Label::updateLooks() {
     palette.setColor(QPalette::WindowText, m_ink == Ink::Text     ? colors.text
                                            : m_ink == Ink::Second ? colors.second
                                            : m_ink == Ink::Quiet  ? colors.quiet
+                                           : m_ink == Ink::Good   ? colors.good
                                            : m_ink == Ink::Danger ? colors.danger
                                                                   : colors.warning);
     setPalette(palette);
