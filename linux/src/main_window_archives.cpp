@@ -5,6 +5,7 @@
 #include "archive_dialogs.h"
 #include "archives.h"
 #include "file_panel.h"
+#include "files_outside.h"
 #include "format.h"
 #include "notice.h"
 #include "thumbnails.h"
@@ -122,6 +123,25 @@ void MainWindow::unlock(const QByteArray &path, std::function<void()> unlocked) 
             pane->list()->viewport()->update();
         lookBeside();
         unlocked();
+    });
+}
+
+/// Says why another program did not get the files, because that one cannot know it.
+void MainWindow::watchOutside(const FilesOutside *files) {
+    connect(files, &FilesOutside::refused, this, [this](NcErrorCode code, const QString &problem) {
+        const QByteArray archive = active()->archive();
+        if (code == NC_ERROR_LOCKED && !archive.isEmpty())
+            m_notice->show(tr("Another program can have this only after the password"),
+                           tr("Enter It"), [this, archive] { unlock(archive, [] {}); });
+        else if (code == NC_ERROR_LOCKED)
+            m_notice->show(tr("Another program can have this only after the password"));
+        else if (code == NC_ERROR_TOO_LARGE)
+            m_notice->show(tr("Too large for another program. Copy it out of the archive first"));
+        else if (code != NC_ERROR_STOPPED)
+            m_notice->show(tr("Could not unpack it for the other program: %1").arg(problem));
+    });
+    connect(files, &FilesOutside::readyTooLate, this, [this] {
+        m_notice->show(tr("Now it is unpacked, and the other program can have it"));
     });
 }
 

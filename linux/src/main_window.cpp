@@ -3,6 +3,7 @@
 #include "columns.h"
 #include "dialog.h"
 #include "file_info.h"
+#include "files_outside.h"
 #include "format.h"
 #include "job_panel.h"
 #include "key_set_dialog.h"
@@ -153,6 +154,7 @@ void MainWindow::connectPane(Pane *pane) {
             filter()->clear();
     });
     connect(pane->list(), &FileList::dropped, this, &MainWindow::filesDropped);
+    connect(pane->list(), &FileList::leavingArchive, this, &MainWindow::watchOutside);
     connect(
         pane->list(), &FileList::renameWanted, this,
         [this, pane](const QByteArray &path, const QString &name) { rename(pane, path, name); });

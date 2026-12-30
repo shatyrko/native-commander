@@ -8,6 +8,7 @@
 #include "conflicts_dialog.h"
 #include "copy_dialog.h"
 #include "dialog.h"
+#include "files_outside.h"
 #include "format.h"
 #include "history_window.h"
 #include "job_panel.h"
@@ -235,7 +236,13 @@ void MainWindow::filesDropped(const QList<QByteArray> &paths, const QByteArray &
 void MainWindow::putOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) {
     if (paths.isEmpty())
         return;
-    putFilesOnClipboard(paths, cut, packed);
+    if (packed) {
+        auto *outside = new FilesOutside(paths, FilesOutside::Way::Clipboard);
+        watchOutside(outside);
+        putFilesOnClipboard(paths, outside);
+    } else {
+        putFilesOnClipboard(paths, cut);
+    }
     if (m_store.settings.showDone)
         m_notice->show(
             (cut ? tr("%1 will be moved when you paste") : tr("%1 copied to the clipboard"))

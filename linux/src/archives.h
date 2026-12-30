@@ -3,6 +3,7 @@
 #include <native_commander.h>
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
 
 #include <atomic>
@@ -52,6 +53,12 @@ struct Taken {
 Taken takeOut(const QByteArray &path, quint64 largest, const GoOn &goOn = {});
 /// The same, but the copy belongs to the caller, who deletes it.
 Taken takeOutForMyself(const QByteArray &path, quint64 largest);
+
+/// Where `giveOut` puts copies for other programs. Ordinary files need none and keep their paths.
+QList<QByteArray> placesOutside(const QList<QByteArray> &paths);
+/// Files and folders out of one or several archives, complete or not at all. Takes long; call it on
+/// a background thread. `Taken::file` stays empty.
+Taken giveOut(const QList<QByteArray> &paths, quint64 largest, const GoOn &goOn);
 
 /// Removes the copies that a program has left behind that did not end well.
 void removeOldCopies();

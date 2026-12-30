@@ -17,8 +17,9 @@ The first version is nearly done on both systems and has not been released yet.
   asked about all at once and before the start. `F5` again starts.
 - **The progress is honest**: it counts what has reached the disk. Jobs can be paused, wait for a busy disk,
   and try again only what did not work.
-- **Archives open like folders**: ZIP, 7z, RAR, TAR and many others. `F5` copies out of them, `Alt+F9`
-  extracts, `Alt+F5` makes a new one, also with a password. On Linux; the Mac follows.
+- **Archives open like folders**: ZIP, 7z, RAR, TAR and many others. `F5` copies out of them, a drag also takes
+  files to other programs, `Alt+F9` extracts, `Alt+F5` makes a new one, also with a password. On Linux; the
+  Mac follows.
 - **Search** by name and by what is in the files, also with patterns and inside archives. The hits are a list
   like any other. `Ctrl+Alt+F` shows the files of all folders below as one list.
 - **Paste makes a file** when a text or a picture is on the clipboard. On Linux; the Mac follows.

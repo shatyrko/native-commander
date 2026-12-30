@@ -18,6 +18,7 @@
 /// How much of its colour a pane takes: little, so that names stay readable in every theme.
 constexpr double tintShare = 0.13;
 
+class FilesOutside;
 class QLabel;
 class QLineEdit;
 
@@ -55,6 +56,7 @@ constexpr int mostTile = 560;
 /// dragging and the rest work in the same way there; see file_grid.cpp.
 class FileList : public QAbstractScrollArea {
     Q_OBJECT
+    Q_MOC_INCLUDE("files_outside.h")
 
 public:
     /// What the rows are: a folder, what a search has found by name, or by contents, with the line.
@@ -185,6 +187,8 @@ signals:
     void renameWanted(const QByteArray &path, const QString &newName);
     /// Files were dropped on this folder.
     void dropped(const QList<QByteArray> &paths, const QByteArray &folder, Qt::DropAction action);
+    /// Files from an archive are dragged, perhaps to another program.
+    void leavingArchive(FilesOutside *files);
     void focused();
     void escaped();  ///< Esc, and there was nothing here to give up.
     void released(); ///< The list may change again; see isHeldStill.

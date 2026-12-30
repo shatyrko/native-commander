@@ -21,6 +21,7 @@
 class EjectDialog;
 class FileInfo;
 class FilePanel;
+class FilesOutside;
 class JobBar;
 class JobPanel;
 class Notice;
@@ -174,6 +175,7 @@ private:
     void createArchive();
     void archiveMade(const Operations::Job &job);
     void unlock(const QByteArray &path, std::function<void()> unlocked);
+    void watchOutside(const FilesOutside *files);
     void withFile(const QByteArray &path, std::function<void(const QByteArray &)> run);
 
     void connectOperations();

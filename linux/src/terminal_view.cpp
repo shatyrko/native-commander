@@ -1,6 +1,7 @@
 #include "terminal_view.h"
 
 #include "clipboard.h"
+#include "files_outside.h"
 #include "latin_key.h"
 #include "terminal_colors.h"
 #include "theme.h"
@@ -794,7 +795,9 @@ void TerminalView::leaveEvent(QEvent *event) {
 // ---- Files that are dropped ----
 
 void TerminalView::dragEnterEvent(QDragEnterEvent *event) {
-    if (event->mimeData()->hasUrls() || event->mimeData()->hasText()) {
+    const QMimeData *given = event->mimeData();
+    // A shell cannot find what is in an archive.
+    if ((given->hasUrls() && !isFromArchive(given)) || given->hasText()) {
         event->setDropAction(Qt::CopyAction);
         event->accept();
     }

@@ -2,6 +2,7 @@
 
 #include "clipboard.h"
 #include "file_drag.h"
+#include "files_outside.h"
 #include "format.h"
 #include "icons.h"
 #include "latin_key.h"
@@ -425,7 +426,8 @@ Shelf::Spot ShelfView::spotAt(int y, int *mark) const {
 
 void ShelfView::dragEnterEvent(QDragEnterEvent *event) {
     // What is in an archive has no address, and the shelf could not find it again.
-    if (!event->mimeData()->hasUrls() || pathsIn(event->mimeData()).isEmpty())
+    if (!event->mimeData()->hasUrls() || isFromArchive(event->mimeData()) ||
+        pathsIn(event->mimeData()).isEmpty())
         return;
     m_dropping = true;
     event->setDropAction(Qt::CopyAction);

@@ -1,6 +1,7 @@
 #include "shelf_panel.h"
 
 #include "clipboard.h"
+#include "files_outside.h"
 #include "format.h"
 #include "theme.h"
 
@@ -197,7 +198,8 @@ bool ShelfPeek::eventFilter(QObject *watched, QEvent *event) {
             pointerIs(true);
             break;
         }
-        if (!drag->mimeData()->hasUrls() || pathsIn(drag->mimeData()).isEmpty())
+        if (!drag->mimeData()->hasUrls() || isFromArchive(drag->mimeData()) ||
+            pathsIn(drag->mimeData()).isEmpty())
             return true;
         drag->setDropAction(Qt::CopyAction);
         drag->accept();

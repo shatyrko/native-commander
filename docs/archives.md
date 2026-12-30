@@ -60,6 +60,20 @@ It is a copy, with the same plan, the same questions, the same journal and the s
 - After a damaged place the reading starts again and goes past it. What is still good comes out, and the rest
   is listed with its reason.
 
+## Files for other programs
+
+A file from an archive can be dragged into another program or copied and pasted there. Such a program can only
+read what is on the disk, so it gets a copy:
+
+- The other program learns at once where the files are going to be. They are unpacked when it asks for them, or
+  a moment earlier: when a drag leaves the window, or when a person goes to another program after "Copy" and it
+  is not much.
+- A place has all files or none. Nobody ever sees a half unpacked one.
+- The other program is kept waiting for five seconds at most, and gets nothing for more than 2 GB. Then a short
+  message says why, or that the files are ready now.
+- These copies are ordinary files that can be changed. They stay until the next start of Native Commander, because
+  nobody knows when the other program reads them.
+
 ## What comes out is somebody else's work
 
 An archive can be made to do harm. These rules have no switch:
@@ -98,6 +112,5 @@ cannot be read is listed, and the rest is packed.
 
 ## Known limits
 
-- Dragging and copying files out of an archive works within Native Commander, not yet into other programs.
 - An archive that was cut into pieces is opened by its first piece.
 - libarchive cannot read some rare kinds of RAR and 7z, and no locked ones. The message says so.

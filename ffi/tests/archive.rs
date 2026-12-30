@@ -165,7 +165,7 @@ fn files_go_out_to_other_programs() {
     let mut error = empty_error();
     // SAFETY: the texts are readable or null, and the error can be written to.
     unsafe {
-        let mut give = |largest, error: &mut NcError| {
+        let give = |largest, error: &mut NcError| {
             nc_archive_give_out(
                 paths.as_ptr(),
                 2,

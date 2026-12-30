@@ -4,6 +4,7 @@
 #include "clipboard.h"
 #include "file_drag.h"
 #include "file_header.h"
+#include "files_outside.h"
 #include "format.h"
 #include "stopwatch.h"
 #include "theme.h"
@@ -1226,7 +1227,13 @@ void FileList::startDrag() {
         return;
 
     holdStill(true);
-    dragFiles(this, paths, isChoicePacked() ? DragFrom::Archive : DragFrom::Folder);
+    if (isChoicePacked()) {
+        auto *outside = new FilesOutside(paths, FilesOutside::Way::Drag);
+        emit leavingArchive(outside);
+        dragFiles(this, paths, outside);
+    } else {
+        dragFiles(this, paths, DragFrom::Folder);
+    }
     holdStill(false);
 }
 

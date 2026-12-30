@@ -92,15 +92,23 @@ Copies &copies() {
     return one;
 }
 
+bool goesOn(void *context) {
+    return static_cast<const std::atomic<bool> *>(context)->load(std::memory_order_relaxed);
+}
+
+std::vector<NcText> textsOf(const QList<QByteArray> &paths) {
+    std::vector<NcText> texts;
+    for (const QByteArray &path : paths)
+        texts.push_back({bytes(path), length(path)});
+    return texts;
+}
+
 Archives::Taken takeInto(const QByteArray &path, const QByteArray &folder, quint64 largest,
                          const Archives::GoOn &goOn) {
-    bool (*const ask)(void *) = [](void *context) {
-        return static_cast<const std::atomic<bool> *>(context)->load(std::memory_order_relaxed);
-    };
     NcError error;
     const NcBytes file =
         nc_archive_take_out(bytes(path), length(path), bytes(folder), length(folder), largest,
-                            goOn ? ask : nullptr, goOn.get(), &error);
+                            goOn ? goesOn : nullptr, goOn.get(), &error);
     if (!file.data)
         return {{}, static_cast<NcErrorCode>(error.code), QString::fromUtf8(error.message)};
     return {taken(file), NC_OK, {}};
@@ -183,6 +191,24 @@ Archives::Taken Archives::takeOut(const QByteArray &path, quint64 largest, const
 Archives::Taken Archives::takeOutForMyself(const QByteArray &path, quint64 largest) {
     // Apart from the others, so that nobody else is looking at it when it is deleted.
     return takeInto(path, joined(copies().folder(), "own"), largest, {});
+}
+
+QList<QByteArray> Archives::placesOutside(const QList<QByteArray> &paths) {
+    const std::vector<NcText> texts = textsOf(paths);
+    const QByteArray folder = joined(copies().folder(), "given");
+    return taken(
+               nc_archive_places_outside(texts.data(), texts.size(), bytes(folder), length(folder)))
+        .split('\0');
+}
+
+Archives::Taken Archives::giveOut(const QList<QByteArray> &paths, quint64 largest,
+                                  const GoOn &goOn) {
+    const std::vector<NcText> texts = textsOf(paths);
+    const QByteArray folder = joined(copies().folder(), "given");
+    NcError error;
+    nc_archive_give_out(texts.data(), texts.size(), bytes(folder), length(folder), largest, goesOn,
+                        goOn.get(), &error);
+    return {{}, static_cast<NcErrorCode>(error.code), QString::fromUtf8(error.message)};
 }
 
 void Archives::removeOldCopies() {

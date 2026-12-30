@@ -1,5 +1,6 @@
 #include "clipboard.h"
 
+#include "files_outside.h"
 #include "format.h"
 
 #include <QBuffer>
@@ -14,9 +15,7 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-constexpr auto gnomeFormat = "x-special/gnome-copied-files"_L1;
 constexpr auto kdeFormat = "application/x-kde-cutselection"_L1;
-/// Paths are bytes and need not be text, so our own format keeps them as they are.
 
 /// A name that is no text survives as percent signs, which every program understands.
 QByteArray addressOf(const QByteArray &path) {
@@ -27,6 +26,14 @@ QByteArray pathOf(const QByteArray &address) {
     if (!address.startsWith("file:///"))
         return {};
     return QByteArray::fromPercentEncoding(address.sliced(7));
+}
+
+/// For a terminal or an editor.
+QString textOf(const QList<QByteArray> &paths) {
+    QStringList texts;
+    for (const QByteArray &path : paths)
+        texts << readable(path);
+    return texts.join(u'\n');
 }
 
 /// The ending that tells other programs what the text is.
@@ -75,24 +82,30 @@ QList<QByteArray> pathsIn(const QMimeData *data) {
     return paths;
 }
 
-void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) {
+QByteArrayList addressesOf(const QList<QByteArray> &paths) {
+    QByteArrayList addresses;
+    for (const QByteArray &path : paths)
+        addresses << addressOf(path);
+    return addresses;
+}
+
+void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut) {
     if (paths.isEmpty())
         return;
-    QByteArrayList addresses;
-    QStringList texts;
-    for (const QByteArray &path : paths) {
-        addresses << addressOf(path);
-        texts << readable(path);
-    }
+    const QByteArrayList addresses = addressesOf(paths);
     auto *data = new QMimeData;
-    if (!packed) {
-        data->setData("text/uri-list"_L1, addresses.join("\r\n") + "\r\n");
-        data->setData(gnomeFormat, (cut ? "cut\n" : "copy\n") + addresses.join('\n'));
-    }
+    data->setData("text/uri-list"_L1, addresses.join("\r\n") + "\r\n");
+    data->setData(gnomeFormat, (cut ? "cut\n" : "copy\n") + addresses.join('\n'));
     data->setData(kdeFormat, cut ? "1" : "0");
     data->setData(ownPathsFormat, paths.join('\0'));
-    // For a terminal or an editor.
-    data->setText(texts.join(u'\n'));
+    data->setText(textOf(paths));
+    QGuiApplication::clipboard()->setMimeData(data);
+}
+
+void putFilesOnClipboard(const QList<QByteArray> &paths, FilesOutside *outside) {
+    QMimeData *data = dataOutside(outside, paths);
+    data->setData(kdeFormat, "0");
+    data->setText(textOf(paths));
     QGuiApplication::clipboard()->setMimeData(data);
 }
 
@@ -156,7 +169,10 @@ FilesOnClipboard filesOnClipboard() {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
     if (!data)
         return files;
-    if (data->hasFormat(gnomeFormat))
+    // Files from archives are never cut, and asking for their addresses would unpack them.
+    if (isFromArchive(data))
+        files.cut = false;
+    else if (data->hasFormat(gnomeFormat))
         files.cut = data->data(gnomeFormat).split('\n').constFirst().trimmed() == "cut";
     else if (data->hasFormat(kdeFormat))
         files.cut = data->data(kdeFormat).startsWith('1');

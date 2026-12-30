@@ -55,6 +55,7 @@ add_library(window STATIC
     src/eject_dialog.cpp
     src/key_set_dialog.cpp
     src/file_drag.cpp
+    src/files_outside.cpp
     src/file_facts.cpp
     src/file_grid.cpp
     src/file_header.cpp

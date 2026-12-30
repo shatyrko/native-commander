@@ -7,6 +7,7 @@
 #include "copy_dialog.h"
 #include "file_info.h"
 #include "file_panel.h"
+#include "files_outside.h"
 #include "notice.h"
 #include "quick_view.h"
 #include "search_bar.h"
@@ -292,11 +293,75 @@ private slots:
         goInside();
         put(u"notes.txt"_s);
         key(Qt::Key_C, Qt::ControlModifier);
-        // Another program could not find this file.
-        QVERIFY(!QGuiApplication::clipboard()->mimeData()->hasUrls());
         key(Qt::Key_Tab);
         key(Qt::Key_V, Qt::ControlModifier);
         QTRY_COMPARE(read(u"to/notes.txt"_s), "pack the tent");
+    }
+
+    void anotherProgramGetsRealFiles() {
+        openTrip();
+        goInside();
+        key(Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_C, Qt::ControlModifier);
+        const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(data->hasUrls() && data->hasFormat(gnomeFormat) && isFromArchive(data));
+        QVERIFY(!filesOnClipboard().cut);
+        // Whoever only looks at the clipboard gets the addresses, and nothing is unpacked.
+        const QList<QUrl> places = data->urls();
+        QCOMPARE(places.size(), 2);
+        for (const QUrl &place : places)
+            QVERIFY(!QFileInfo::exists(place.toLocalFile()));
+
+        // An ordinary file in the middle keeps its place.
+        const QByteArray ordinary = QFile::encodeName(at(u"trip/notes.txt"_s));
+        const QByteArray archive = QFile::encodeName(at(u"from/trip.zip"_s));
+        const QList<QByteArray> paths = {archive + "/days", ordinary, archive + "/notes.txt"};
+        const std::unique_ptr<QMimeData> dragged(
+            dataOutside(new FilesOutside(paths, FilesOutside::Way::Drag), paths));
+        QCOMPARE(pathsIn(dragged.get()), paths);
+        const QList<QUrl> given = dragged->urls();
+        QCOMPARE(given.size(), 3);
+        QCOMPARE(given.at(1).toLocalFile(), at(u"trip/notes.txt"_s));
+        QFile first(given.at(0).toLocalFile() + u"/first.txt"_s);
+        QVERIFY(first.open(QIODevice::ReadOnly));
+        QCOMPARE(first.readAll(), "rain");
+        QVERIFY(QFileInfo(given.at(2).toLocalFile()).isWritable());
+        QCOMPARE(dragged->data(gnomeFormat).split('\n').size(), 4);
+        // The same files, so the same places as those on the clipboard.
+        QVERIFY(places.contains(given.at(0)) && places.contains(given.at(2)));
+    }
+
+    void anotherProgramGetsNothingWithoutThePassword() {
+        openTrip(u"open"_s);
+        const QByteArray archive = QFile::encodeName(at(u"from/trip.zip"_s));
+        const QList<QByteArray> paths = {archive + "/notes.txt"};
+        auto *files = new FilesOutside(paths, FilesOutside::Way::Drag);
+        emit m_window->list()->leavingArchive(files);
+        const std::unique_ptr<QMimeData> dragged(dataOutside(files, paths));
+        const auto *notice = m_window->findChild<Notice *>();
+        QVERIFY(dragged->urls().isEmpty());
+        QTRY_VERIFY(notice->isVisible());
+        QVERIFY(notice->text().contains(u"password"_s));
+        std::optional<QString> problem;
+        Archives::unlock(m_window.get(), archive, u"open"_s,
+                         [&problem](const QString &answer) { problem = answer; });
+        QTRY_VERIFY(problem.has_value());
+        QCOMPARE(*problem, QString());
+        // The next try does not remember the failure.
+        QCOMPARE(dragged->urls().size(), 1);
+        QVERIFY(QFileInfo::exists(dragged->urls().constFirst().toLocalFile()));
+    }
+
+    void whatIsDraggedOutIsUnpackedAtTheEdgeOfTheWindow() {
+        openTrip();
+        const QList<QByteArray> paths = {QFile::encodeName(at(u"from/trip.zip"_s)) + "/days"};
+        auto *files = new FilesOutside(paths, FilesOutside::Way::Drag);
+        const std::unique_ptr<QMimeData> dragged(dataOutside(files, paths));
+        const QString place = QFile::decodeName(files->places().constFirst());
+        QTest::qWait(50);
+        QVERIFY(!QFileInfo::exists(place));
+        files->expectQuestion();
+        QTRY_VERIFY(QFileInfo::exists(place + u"/second.txt"_s));
     }
 
     void extractingMakesAFolderAndCanBeUndone() {

@@ -2,6 +2,7 @@
 
 #include "clipboard.h"
 #include "file_drag.h"
+#include "files_outside.h"
 #include "format.h"
 #include "theme.h"
 
@@ -99,7 +100,8 @@ bool ShelfEdge::eventFilter(QObject *watched, QEvent *event) {
     switch (event->type()) {
     case QEvent::DragEnter: {
         const QMimeData *files = static_cast<QDragEnterEvent *>(event)->mimeData();
-        come(m_useful && files->hasUrls() && !isFromShelf(files) && !pathsIn(files).isEmpty());
+        come(m_useful && files->hasUrls() && !isFromShelf(files) && !isFromArchive(files) &&
+             !pathsIn(files).isEmpty());
         break;
     }
     case QEvent::DragLeave:

@@ -1,14 +1,20 @@
 #pragma once
 
 #include <QByteArray>
+#include <QByteArrayList>
 #include <QImage>
 #include <QLatin1StringView>
 #include <QList>
 
+class FilesOutside;
 class QMimeData;
 
 /// The form in which this program passes files to itself: paths, with a zero byte between them.
 inline constexpr QLatin1StringView ownPathsFormat("application/x-native-commander-paths");
+/// The one of GNOME, which also says whether they are to be moved.
+inline constexpr QLatin1StringView gnomeFormat("x-special/gnome-copied-files");
+/// The addresses of files, as other programs want them.
+QByteArrayList addressesOf(const QList<QByteArray> &paths);
 
 /// The local files that something dragged or copied consists of.
 QList<QByteArray> pathsIn(const QMimeData *data);
@@ -20,8 +26,9 @@ struct FilesOnClipboard {
     bool cut = false;
 };
 
-/// `packed`: they are in an archive, where only this program finds them.
-void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed = false);
+void putFilesOnClipboard(const QList<QByteArray> &paths, bool cut);
+/// The same for files of which some are in an archive. Owns `outside`.
+void putFilesOnClipboard(const QList<QByteArray> &paths, FilesOutside *outside);
 FilesOnClipboard filesOnClipboard();
 /// Quick: does not read the paths.
 bool hasFilesOnClipboard();
