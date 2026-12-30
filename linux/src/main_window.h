@@ -4,6 +4,7 @@
 #include "arrangement.h"
 #include "commands.h"
 #include "conversion.h"
+#include "file_work.h"
 #include "listing.h"
 #include "operations.h"
 #include "pane.h"
@@ -193,6 +194,10 @@ private:
     void copyTextOf(const QList<QByteArray> &files);
     void sendToObsidian(const QList<QByteArray> &paths);
     void tellAboutNotes(const QList<Conversion::Outcome> &done, const QString &text);
+
+    void addConvertCommands();
+    void convertPictures(const QList<QByteArray> &files);
+    void tellAboutMade(const QList<Made> &made, const QByteArray &before);
 
     void addShareCommands();
     void showOpenWith(const QList<QByteArray> &files);

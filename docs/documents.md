@@ -40,3 +40,12 @@ A window that has the letters from somewhere else gives them to `nc_pages_add`.
 
 Obsidian keeps a list of its vaults, `obsidian.json`. It is only read. A note is written into the folder of a vault like
 any other file, and then Obsidian is asked by its own address, `obsidian://open`, to show it.
+
+## Pictures
+
+`picture_files.cpp` reads and writes them with the plugins of Qt. Which formats there are depends on the plugins of the
+computer, so the window offers only those that can be written. Photographs are turned upright, clear parts become white
+where a format has none, and the new file keeps the date of the old one. What the camera wrote into the file, such as
+the place, may get lost; the old file stays as it is.
+
+The new files are made in the background (`file_work.cpp`), several at once. A name that is taken is never touched.

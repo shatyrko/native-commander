@@ -22,7 +22,7 @@ fn with_free_name<T>(
         let own = if number == 1 {
             format!("{name}{ending}")
         } else {
-            format!("{name} {number}{ending}")
+            format!("{name} ({number}){ending}")
         };
         let path = folder.join(own);
         match make(&path) {
@@ -62,7 +62,7 @@ pub struct Saved {
     pub pictures: Option<PathBuf>,
 }
 
-/// Writes a document into a folder as `name.md`, or `name 2.md` if that is taken. Nothing is ever overwritten.
+/// Writes a document into a folder as `name.md`, or `name (2).md` if that is taken. Nothing is ever overwritten.
 /// Pictures go into a folder `name files` beside it.
 ///
 /// # Errors
@@ -174,13 +174,13 @@ mod tests {
             .unwrap()
             .file;
         assert_eq!(first, folder.path().join("My (old) notes.md"));
-        assert_eq!(second, folder.path().join("My (old) notes 2.md"));
+        assert_eq!(second, folder.path().join("My (old) notes (2).md"));
         assert_eq!(
             fs::read_to_string(second).unwrap(),
-            "![](My%20%28old%29%20notes%20files%202/image1.png)\n"
+            "![](My%20%28old%29%20notes%20files%20%282%29/image1.png)\n"
         );
         assert_eq!(
-            fs::read(folder.path().join("My (old) notes files 2/image1.png")).unwrap(),
+            fs::read(folder.path().join("My (old) notes files (2)/image1.png")).unwrap(),
             [1, 2]
         );
         // A folder that is not there: nothing is left.

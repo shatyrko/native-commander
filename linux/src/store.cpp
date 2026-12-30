@@ -122,6 +122,11 @@ void Store::load() {
     settings.packToOther = flag("packToOther", usual.packToOther);
     settings.editor = from.value("editor"_L1).toString();
     settings.recognizedLanguages = from.value("recognizedLanguages"_L1).toString();
+    settings.pictureFormat = from.value("pictureFormat"_L1).toInt(settings.pictureFormat);
+    settings.pictureQuality = from.value("pictureQuality"_L1).toInt(settings.pictureQuality);
+    settings.pictureSize = from.value("pictureSize"_L1).toInt(settings.pictureSize);
+    settings.pictureLeavesOut = from.value("pictureLeavesOut"_L1).toBool();
+    settings.picturesToOther = from.value("picturesToOther"_L1).toBool();
     for (const QJsonValue one : from.value("shareOrder"_L1).toArray())
         settings.shareOrder << one.toString();
     settings.vault = from.value("vault"_L1).toString();
@@ -235,6 +240,11 @@ void Store::saveNow() {
         {u"packToOther"_s, settings.packToOther},
         {u"editor"_s, settings.editor},
         {u"recognizedLanguages"_s, settings.recognizedLanguages},
+        {u"pictureFormat"_s, settings.pictureFormat},
+        {u"pictureQuality"_s, settings.pictureQuality},
+        {u"pictureSize"_s, settings.pictureSize},
+        {u"pictureLeavesOut"_s, settings.pictureLeavesOut},
+        {u"picturesToOther"_s, settings.picturesToOther},
         {u"shareOrder"_s, QJsonArray::fromStringList(settings.shareOrder)},
         {u"vault"_s, settings.vault},
         {u"vaultFolder"_s, settings.vaultFolder},

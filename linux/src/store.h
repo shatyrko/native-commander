@@ -77,6 +77,12 @@ struct Settings {
     QString editor;               ///< A command; empty for the program of the system.
     /// In which languages letters were recognized the last time, such as "eng+ukr".
     QString recognizedLanguages;
+    /// Of converted pictures, in the order of the choices in the window.
+    int pictureFormat = 0;
+    int pictureQuality = 1;
+    int pictureSize = 0;
+    bool pictureLeavesOut = false;
+    bool picturesToOther = false;
     /// The programs in Share, by their ids.
     QStringList shareOrder;
     QString vault;       ///< Of Obsidian, the one used last.

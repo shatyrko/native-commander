@@ -13,7 +13,7 @@ class ReadingDialog : public Dialog {
     Q_OBJECT
 
 public:
-    explicit ReadingDialog(QWidget *window);
+    ReadingDialog(QWidget *window, const QString &title);
     void setState(const QString &file, int number, int count, size_t done, size_t of);
 
 signals:

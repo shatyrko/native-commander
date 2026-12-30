@@ -146,15 +146,15 @@ private slots:
         // Nothing is ever replaced.
         put(u"page.html"_s);
         run("file.toMarkdown");
-        QTRY_VERIFY(exists(u"page 2.md"_s));
-        QTRY_COMPARE(notice(), u"“page 2.md” is ready"_s);
+        QTRY_VERIFY(exists(u"page (2).md"_s));
+        QTRY_COMPARE(notice(), u"“page (2).md” is ready"_s);
         // Texts, folders and programs are no documents.
         put(u"notes.txt"_s);
         QVERIFY(!m_window->commands().find(u"file.toMarkdown"_s)->possible());
         // It can be taken back, together with the pictures.
         QTest::mouseClick(m_window->notice(), Qt::LeftButton, {},
                           {m_window->notice()->width() - px(20), px(20)});
-        QTRY_VERIFY(!exists(u"page 2.md"_s) && !exists(u"page 2 files"_s));
+        QTRY_VERIFY(!exists(u"page (2).md"_s) && !exists(u"page (2) files"_s));
         QVERIFY(exists(u"page.md"_s));
     }
 
@@ -209,7 +209,7 @@ private slots:
         QVERIFY(dialog<LanguagesDialog>()->findChildren<Switch *>().at(2)->isOn());
         answer(u"Cancel"_s);
         QTRY_VERIFY(!m_window->findChild<Conversion *>());
-        QVERIFY(!exists(u"scan 2.md"_s));
+        QVERIFY(!exists(u"scan (2).md"_s));
     }
 
     void readingCanBeStopped() {

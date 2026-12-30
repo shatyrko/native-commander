@@ -56,6 +56,8 @@ The first version is nearly done on both systems and has not been released yet.
 - **Share** puts a file on the clipboard as a picture, a text, a file or a path with one key, and gives it to
   Telegram, the mail program and other messengers. Folders are packed on the way. **Open With** finds any program by a
   few letters; `Shift+Enter` makes it the one for such files. On macOS both are those of the system.
+- **Pictures become WebP, AVIF, PNG, JPEG, TIFF, BMP or ICO**, many at once and smaller if you want. The window shows
+  the new names and the size of the first one before anything happens. This is only on Linux so far.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.

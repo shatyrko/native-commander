@@ -142,6 +142,7 @@ void MainWindow::addOperationCommands() {
     addArchiveCommands();
     addDocumentCommands();
     addShareCommands();
+    addConvertCommands();
     // Nothing can be changed in an archive.
     const auto chosenHere = [this] { return list()->isChoicePacked(); };
     const auto here = [this] { return !active()->archive().isEmpty(); };

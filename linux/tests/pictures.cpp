@@ -12,6 +12,7 @@
 #include "obsidian_dialog.h"
 #include "palette.h"
 #include "permissions_dialog.h"
+#include "pictures_dialog.h"
 #include "quick_view.h"
 #include "search_bar.h"
 #include "server_dialogs.h"
@@ -908,7 +909,8 @@ int main(int argc, char *argv[]) {
     });
     window.setPreviewShown(false);
     picture(u"reading"_s, [&] {
-        (new ReadingDialog(&window))->setState(u"Contract of 1998.pdf"_s, 2, 3, 4, 12);
+        (new ReadingDialog(&window, u"Reading the Text"_s))
+            ->setState(u"Contract of 1998.pdf"_s, 2, 3, 4, 12);
     });
     picture(u"languages"_s, [&] {
         new LanguagesDialog(&window, {u"deu"_s, u"eng"_s, u"ukr"_s, u"chi_sim"_s}, u"eng+ukr"_s);
@@ -920,6 +922,20 @@ int main(int argc, char *argv[]) {
     picture(u"open-with"_s, [&] { window.commands().run(u"file.openWith"_s); });
     if (auto *palette = window.findChild<Palette *>())
         palette->done();
+    picture(u"convert"_s, [&] {
+        QList<QByteArray> files;
+        for (int i = 1; i <= 4; ++i) {
+            const QString name = person.filePath(u"IMG_000%1.png"_s.arg(i));
+            QImage(4000, 3000, QImage::Format_RGB32).save(name);
+            files << QFile::encodeName(name);
+        }
+        (new PicturesDialog(&window, store.settings, files, QFile::encodeName(person.path()),
+                            QFile::encodeName(folder)))
+            ->openHere();
+        wait();
+        for (int i = 0; i < 40; ++i)
+            QTest::qWait(50);
+    });
     picture(u"obsidian"_s, [&] {
         new ObsidianDialog(&window, store.settings, {"/home/me/Notes", "/home/me/Work"}, 3, 1);
     });

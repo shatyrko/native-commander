@@ -1,5 +1,6 @@
 #include "conversion.h"
 
+#include "file_work.h"
 #include "format.h"
 #include "theme.h"
 
@@ -20,13 +21,6 @@ constexpr quint64 mostUnpacked = quint64(512) * 1024 * 1024;
 constexpr qsizetype mostLanguages = 8;
 /// A longer text is not for the clipboard, and hardly a note.
 constexpr qint64 mostText = 16 * 1024 * 1024;
-
-/// The name of a file without its extension.
-QString stemOf(const QByteArray &path) {
-    const QString name = readable(nameOf(path));
-    const qsizetype dot = name.lastIndexOf(u'.');
-    return dot > 0 ? name.first(dot) : name;
-}
 
 Documents::Result convert(const QByteArray &path, const Documents::Wish &wish,
                           const QByteArray &folder) {
@@ -71,8 +65,8 @@ protected:
     }
 };
 
-ReadingDialog::ReadingDialog(QWidget *window)
-    : Dialog(window, tr("Reading the Text"), 460),
+ReadingDialog::ReadingDialog(QWidget *window, const QString &title)
+    : Dialog(window, title, 460),
       m_text(new Label({}, 14, Weight::Normal, Ink::Second)), m_bar(new Bar) {
     m_text->setWordWrap(true);
     body()->addWidget(m_text);
@@ -183,7 +177,7 @@ Conversion::Conversion(QWidget *window, Settings &settings, QList<QByteArray> fi
     m_slow.setSingleShot(true);
     m_slow.setInterval(slowReading);
     connect(&m_slow, &QTimer::timeout, this, [this] {
-        m_dialog = new ReadingDialog(m_window);
+        m_dialog = new ReadingDialog(m_window, tr("Reading the Text"));
         connect(m_dialog, &ReadingDialog::stopped, this, [this] {
             *m_goOn = false;
             // What is written already stays, and is told about.

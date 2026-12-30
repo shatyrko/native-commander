@@ -68,6 +68,7 @@ add_library(window STATIC
     src/file_list.cpp
     src/file_panel.cpp
     src/file_view.cpp
+    src/file_work.cpp
     src/folder_digest.cpp
     src/folder_view.cpp
     src/folder_watcher.cpp
@@ -83,6 +84,7 @@ add_library(window STATIC
     src/main_window_archives.cpp
     src/main_window_beside.cpp
     src/main_window_disks.cpp
+    src/main_window_convert.cpp
     src/main_window_documents.cpp
     src/main_window_files.cpp
     src/main_window_servers.cpp
@@ -102,6 +104,8 @@ add_library(window STATIC
     src/path_bar.cpp
     src/permissions_dialog.cpp
     src/picture_view.cpp
+    src/picture_files.cpp
+    src/pictures_dialog.cpp
     src/places.cpp
     src/preview.cpp
     src/quick_view.cpp
@@ -173,7 +177,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor documents share)
+        toolbar servers comparison editor documents share convert)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)
