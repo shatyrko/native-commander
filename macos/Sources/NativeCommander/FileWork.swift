@@ -60,6 +60,8 @@ final class FileWork: SheetModel {
         let source: String
         /// The new ones. Empty if it did not work.
         var files: [String] = []
+        /// What was read, if that is what somebody wants.
+        var text = ""
         /// Why it did not work. Empty if somebody has stopped it.
         var problem = ""
     }
@@ -144,6 +146,12 @@ final class FileWork: SheetModel {
     }
 
     func stop() { goOn.stop() }
+
+    /// The work goes on without the sheet.
+    func leave() {
+        onClose()
+        onClose = {}
+    }
 }
 
 struct FileWorkSheet: View {
@@ -158,10 +166,11 @@ struct FileWorkSheet: View {
                 Text(model.detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
                 Button("Stop") { model.stop() }.keyboardShortcut(.cancelAction)
+                Button("Go On in Background") { model.leave() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 440)
     }
 }
 

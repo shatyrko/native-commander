@@ -115,6 +115,7 @@ extension MainWindowController {
                 }.possible(hasChosenOnDisk),
             ])
         addArchiveCommands()
+        addDocumentCommands()
         commands.add(
             "File",
             [
@@ -180,6 +181,9 @@ extension MainWindowController {
                 command("edit.copyName", "Copy Name", "textformat", "ctrl+cmd+c") {
                     text($0.table.chosenPaths.map(nameOf))
                 }.possible(hasChosen),
+                command("edit.copyContents", "Copy Text of the File", "text.viewfinder") {
+                    $0.copyTextOf($0.chosenFiles)
+                }.possible { [weak self] in self?.hasChosenFiles == true },
                 command("edit.copyFolderPath", "Copy Path of Folder", "folder") {
                     text([$0.active.folder])
                 },
@@ -424,6 +428,9 @@ extension MainWindowController {
             menu.addItem(share.standardShareMenuItem)
         }
         if hasChosenFiles { add(["file.checksums"], to: menu) }
+        // They are only for some files, and nobody should have to read about them for the others.
+        let ofDocuments = ["file.toMarkdown", "edit.copyContents", "file.toObsidian"]
+        add(ofDocuments.filter { commands[$0]?.isPossible() == true }, to: menu)
         add([nil, "edit.copy", "edit.cut", "edit.paste", "edit.copyPath", "edit.copyName", nil], to: menu)
         if !isPacked {
             let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")

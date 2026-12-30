@@ -65,6 +65,11 @@ struct Settings: Codable, Equatable {
     var packFormat: UInt32 = 0
     var packLevel: UInt32 = 1
     var packToOther = false
+    /// Where files were sent last in Obsidian.
+    var vault = ""
+    /// In that vault; empty for its top.
+    var vaultFolder = ""
+    var openInObsidian = true
     var favorites = Settings.usualFavorites
     /// The Drop Zone. There is always one section.
     var shelf = [ShelfSection()]
@@ -110,6 +115,9 @@ struct Settings: Codable, Equatable {
         from.read(.packFormat, into: &packFormat)
         from.read(.packLevel, into: &packLevel)
         from.read(.packToOther, into: &packToOther)
+        from.read(.vault, into: &vault)
+        from.read(.vaultFolder, into: &vaultFolder)
+        from.read(.openInObsidian, into: &openInObsidian)
         from.read(.favorites, into: &favorites)
         from.read(.shelf, into: &shelf)
         if shelf.isEmpty { shelf = [ShelfSection()] }

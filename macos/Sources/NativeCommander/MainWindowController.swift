@@ -59,6 +59,10 @@ final class MainWindowController: NSWindowController {
     var permissions: PermissionsModel?
     /// Of the sheet that is open, if it is one that `open(_:for:)` has shown.
     var sheetModel: AnyObject?
+    /// The list of Obsidian. Tests have their own.
+    static var listOfVaults = Documents.listOfVaults
+    /// The folders with notes in it that are there.
+    var vaults: [String] = []
     /// New files that are being made.
     var works: [FileWork] = []
     var ejecting: EjectModel?

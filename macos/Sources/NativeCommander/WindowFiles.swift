@@ -113,7 +113,8 @@ extension MainWindowController {
         }
     }
 
-    private func startQuietly(_ model: CopyModel) {
+    /// A window opens only if something has to be decided.
+    func startQuietly(_ model: CopyModel) {
         quiet.append(model)
         let (kind, sources) = (model.kind, model.sources)
         model.onEnd = { [weak self, weak model] job in

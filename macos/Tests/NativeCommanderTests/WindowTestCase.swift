@@ -20,6 +20,8 @@ class WindowTestCase: XCTestCase {
         NSApplication.shared.setActivationPolicy(.accessory)
         // The system draws them with the graphics chip, which a computer without a screen may not have.
         MainWindowController.popoversMove = false
+        // The notes of the person at this computer are nobody's business.
+        MainWindowController.listOfVaults = "/nowhere/obsidian.json"
         let folder = NSTemporaryDirectory() + "native-commander-test-" + UUID().uuidString
         // The folder with its real name: /var is a link on macOS.
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
