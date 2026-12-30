@@ -71,10 +71,10 @@ final class LookTests: WindowTestCase {
             <script>alert(1)</script>
             """)
         check(
-            html, has: "<h1>Harbour &amp; sea &lt; land</h1>", "<strong>bold</strong>", "<em>thin</em>", "<code>code</code>",
-            "<a href=\"https://example.com/a?b&amp;c\">link</a>", "<blockquote>said</blockquote>", "<th>a</th>",
-            "<td>2</td>", "<pre class=code>x &lt; y</pre>", "<pre class=facts>tags: harbour</pre>", ">•</span>first",
-            ">1.</span>inside")
+            html, has: "<h1>Harbour &amp; sea &lt; land</h1>", "<strong>bold</strong>", "<em>thin</em>",
+            "<code>code</code>", "<a href=\"https://example.com/a?b&amp;c\">link</a>",
+            "<blockquote>said</blockquote>", "<th>a</th>", "<td>2</td>", "<pre class=code>x &lt; y</pre>",
+            "<pre class=facts>tags: harbour</pre>", ">•</span>first", ">1.</span>inside")
         XCTAssertFalse(html.contains("<script"))
         XCTAssertFalse(html.contains("href=\"javascript"))
     }
