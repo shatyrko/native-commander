@@ -34,16 +34,24 @@ def descendants(process):
     return found
 
 
+def frames(thread):
+    """The innermost calls of a thread, the last one at the end."""
+    calls = [re.sub(r"^[ +!:|]*\d+ +", "", line) for line in thread.splitlines()[1:]]
+    return "\n".join("    " + re.sub(r"  \[0x.*?\]", "", call)[:170] for call in calls[-40:])
+
+
 def stop(process, test):
-    """Shows what the main thread of the tests is doing, and ends them."""
-    print(f"\n{test} stands still. The main thread is here:", flush=True)
+    """Shows what the main thread of the tests is doing, and every other one that this program has started. Ends
+    them."""
+    print(f"\n{test} stands still.", flush=True)
     for pid, name in descendants(process):
         if os.path.basename(name) != "xctest":
             continue
         told = subprocess.run(["sample", str(pid), "1"], capture_output=True, text=True).stdout
-        graph = told.partition("Call graph:")[2]
-        main = re.split(r"\n    \d+ Thread_", graph)[1:2]
-        print("\n".join(line[:180] for line in "".join(main).splitlines()[:110]), flush=True)
+        graph = told.partition("Call graph:")[2].partition("Total number in stack")[0]
+        for number, thread in enumerate(re.split(r"\n    (?=\d+ Thread_)", graph)[1:]):
+            if number == 0 or "NativeCommander" in thread:
+                print(f"  {thread.splitlines()[0][:150]}\n{frames(thread)}", flush=True)
         os.kill(pid, signal.SIGKILL)
 
 
