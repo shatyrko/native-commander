@@ -41,7 +41,8 @@ On Linux `pdftohtml` of Poppler gives the letters. If there are none, the pages 
 them, and Tesseract recognizes the letters. The window asks for the languages first. All of them are programs that run
 beside this one, so that a broken file can only stop them, and they are stopped when the person does not want to wait.
 
-A window that has the letters from somewhere else gives them to `nc_pages_add`.
+A window that has the letters from somewhere else gives them to `nc_pages_add`. On macOS they come from PDFKit, and
+Vision recognizes those in pictures.
 
 ## Pages of PDF files
 

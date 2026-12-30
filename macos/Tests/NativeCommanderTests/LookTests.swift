@@ -15,7 +15,7 @@ final class LookTests: WindowTestCase {
     /// The HTML text that Quick Look gets for a file.
     private func page(of name: String) throws -> String {
         let look = LookPage.look(at: joined(root, "files/" + name), named: name, .init())
-        guard case .page(let place) = look else { throw XCTSkip("no page for \(name)") }
+        guard case .page(let place) = look else { throw CocoaError(.fileReadUnknown) }
         return try String(contentsOfFile: place, encoding: .utf8)
     }
 
@@ -133,7 +133,8 @@ final class LookTests: WindowTestCase {
 
     func testTablesAreFoundInMarkdown() {
         let sheets = LookPage.Sheet.all(
-            in: "## One\n\n| a | b\\|c |\n|---|---|\n| 1 | x<br>y |\n| 2,5 | |\n\n… more\n\n## Two\n\n| d |\n|---|\n")
+            in: "## One\n\n| a | b\\|c |\n|---|---|\n| 1 | x<br>y |\n| 2,5 | |\n\n… more\n\n"
+                + "## Two\n\n| d |\n|---|\n")
         XCTAssertEqual(sheets.map(\.name), ["One", "Two"])
         XCTAssertEqual(sheets[0].rows, [["a", "b|c"], ["1", "x y"], ["2,5", ""]])
         XCTAssertEqual(sheets.map(\.isCut), [true, false])

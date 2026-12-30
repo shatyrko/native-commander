@@ -102,6 +102,12 @@ row takes well below a microsecond, and a sort sends nothing across the border a
 - **The selection of the list is the marks of the core.** The table tells the core what is selected, so sorting,
   filtering and reading the folder again keep it.
 - **The list follows the disk** with FSEvents (`FolderWatcher`), and holds still like the one on Linux.
+- **Quick Look shows pages of this program too** (`LookPage`). For Markdown, program texts, logs, books, databases
+  and packages it gets a small HTML file instead of the file itself, in the preview and with the space bar. Nothing in
+  such a page is run or fetched. What macOS shows well stays with macOS.
+- **One text, two homes** (`TextEditor`). A text is changed in the preview if that is open, and otherwise in a window
+  of its own. If the preview goes away while something is not saved, the text moves into a window. The menu bar has the
+  same keys for files, so a text takes its own ones first.
 
 The tests in `macos/Tests` open real windows with real folders, press keys and look at the disk. `macos/run-tests.py`
 runs them after `macos/build.sh`. A test that stands still or crashes does not keep the others from running. They

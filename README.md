@@ -33,41 +33,38 @@ The first version is nearly done on both systems and has not been released yet.
   Large files continue where they stopped.
 - **Disks are ejected with `Ctrl+E`**, on macOS `Cmd+E`, or their button in Places. If one is still in use, the
   window says by which program, and ejects it as soon as nobody uses it any more.
-- **Servers** are connected with `Ctrl+K` by an address such as `me@attic:/films`: SFTP, Windows shares, WebDAV and
-  FTP. After that they are folders like all others, and Places keeps them. The passwords stay in the keyring of
-  the system. This is only on Linux so far.
-- **Two folders are compared** with everything in them: `Ctrl+Shift+F2` shows what is new, older or missing on each
-  side, by size and date or by contents, and copies what you want of it, one way or both. A mirror makes one side
-  the same as the other. This is only on Linux so far.
+- **Servers** are connected with `Ctrl+K`, on macOS `Cmd+K`, by an address such as `me@attic:/films`: SFTP, Windows
+  shares, WebDAV and FTP. After that they are folders like all others, and Places keeps them. The passwords stay in
+  the keyring of the system. macOS connects Windows shares, WebDAV and NFS, but not SFTP.
+- **Two folders are compared** with everything in them: `Ctrl+Shift+F2`, on macOS `Shift+Cmd+F2`, shows what is new,
+  older or missing on each side, by size and date or by contents, and copies what you want of it, one way or both. A
+  mirror makes one side the same as the other.
 - **Permissions** of one file or of many at once, also of everything in a folder: with a click, or as a number
   such as `640`.
 - **Checksums** tell whether a download is complete: the sum that you have copied from the page is compared at once, and
-  so is a list such as `SHA256SUMS` in the same folder. For several files the window says which ones are the same. This
-  is only on Linux so far.
+  so is a list such as `SHA256SUMS` in the same folder. For several files the window says which ones are the same.
 - **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
 - **Many more files say what they are** without a program for them: tables of SQLite databases, packages of Linux
-  distributions, archives and disc images, fonts, and models in 3D that can be turned. Films and music play, a log opens at
-  its end, and JSON or XML that is all on one line gets lines. This is only on Linux so far.
-- **Texts are changed where they are shown**: `E` in Quick View, or `Shift+F3`. Markdown looks like the finished page
-  while you write, and only the line with the cursor shows its signs. The ends of the lines, the permissions and
-  everything else about the file stay as they are. This is only on Linux so far.
+  distributions, archives and disc images, fonts, and models in 3D that can be turned. Films and music play, a log
+  opens at its end, and JSON or XML that is all on one line gets lines.
+- **Texts are changed where they are shown**: `Shift+F3`, or on Linux `E` in Quick View. Markdown looks like the
+  finished page while you write, and only the line with the cursor shows its signs. The ends of the lines, the
+  permissions and everything else about the file stay as they are.
 - **Documents of other programs are shown at once**: Word, Excel, PowerPoint, OpenDocument, books, RTF, web pages,
   notebooks and CSV, without starting an office. Tables look like in a spreadsheet, and cells can be copied.
-  This is only on Linux so far.
 - **Any of them becomes Markdown**, also a PDF, a scan or a picture with letters in it: with pictures, tables and
-  headings, as a file beside it, as a text to paste, or as a note in Obsidian. Nothing leaves your computer. This is
-  only on Linux so far.
+  headings, as a file beside it, as a text to paste, or as a note in Obsidian. Nothing leaves your computer.
 - **Share** puts a file on the clipboard as a picture, a text, a file or a path with one key, and gives it to
   Telegram, the mail program and other messengers. Folders are packed on the way. **Open With** finds any program by a
   few letters; `Shift+Enter` makes it the one for such files. On macOS both are those of the system.
 - **Pictures become WebP, AVIF, PNG, JPEG, TIFF, BMP or ICO**, many at once and smaller if you want. The window shows
-  the new names and the size of the first one before anything happens. This is only on Linux so far.
+  the new names and the size of the first one before anything happens.
 - **Pages of PDF files** are merged, split, moved, turned and left out in one window that shows them all. A file with
-  a password asks for it, and the new one has none. The old files are never changed. This is only on Linux so far.
+  a password asks for it, and the new one has none. The old files are never changed.
 - **PDF files get smaller** for mail or for reading. Every size is made at once and shown with a piece of the largest
-  picture, now and then. Letters stay sharp, and links and forms stay. This is only on Linux so far.
+  picture, now and then. Letters stay sharp, and links and forms stay.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.

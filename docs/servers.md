@@ -39,3 +39,15 @@ linux/tests/servers_in_a_box.sh linux/build/servers-real
 ```
 
 Not tried yet: Windows shares, WebDAV and FTP with a real server.
+
+## macOS
+
+Here the system is NetFS ([Servers.swift](../macos/Sources/NativeCommander/Servers.swift)), the same as behind
+"Connect to Server" in the Finder. macOS asks for the name, the password and the shared folder in its own windows,
+keeps the password in the keychain, and shows the server as a disk. So the program sees no password at all.
+
+It connects Windows shares, WebDAV, NFS and AFP, and can only read from FTP. It has nothing for SFTP: such an address
+is refused with a reason. A server that is kept in the sidebar and a disk that is there are recognized as the same by
+the address with which macOS would connect the disk again.
+
+The tests have a stand-in for NetFS and connect nothing.
