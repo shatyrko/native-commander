@@ -1,5 +1,6 @@
 //! The file operations for C. `include/native_commander_ops.h` is the contract; this only keeps it.
 
+mod comparing;
 mod types;
 mod views;
 
@@ -18,6 +19,7 @@ use crate::bytes;
 use crate::error::NcError;
 use crate::guard::guarded;
 use crate::marks::NcBytes;
+pub use comparing::*;
 pub use types::{
     NcAmount, NcConflict, NcExpected, NcFailure, NcJob, NcLabel, NcManner, NcModeChange,
     NcModeSummary, NcNote, NcPlan, NcProblem, NcStep, NcText, NcVolume,

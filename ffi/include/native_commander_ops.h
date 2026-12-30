@@ -542,6 +542,135 @@ uint64_t nc_engine_redo(NcEngine *engine);
 uint64_t nc_engine_undo_step(NcEngine *engine, uint64_t step);
 uint64_t nc_engine_redo_step(NcEngine *engine, uint64_t step);
 
+/* ---- Comparing two folders --------------------------------------------------------------------- */
+
+/*
+ * What is different between two folders with everything in them, and what to do about it. All of it happens on
+ * threads of its own; ask for the view until it no longer runs. Every thread may call these functions, but
+ * nobody may use a comparison while it is freed.
+ */
+typedef struct NcComparison NcComparison;
+
+typedef enum NcHand {
+    NC_HAND_LEFT = 0,
+    NC_HAND_RIGHT = 1
+} NcHand;
+
+/* How two things with the same name compare. */
+typedef enum NcDifference {
+    NC_DIFFERENCE_SAME = 0,
+    NC_DIFFERENCE_ONLY_LEFT = 1,
+    NC_DIFFERENCE_ONLY_RIGHT = 2,
+    NC_DIFFERENCE_LEFT_NEWER = 3,
+    NC_DIFFERENCE_RIGHT_NEWER = 4,
+    NC_DIFFERENCE_DIFFERENT = 5, /* and nobody can say which one is newer */
+    NC_DIFFERENCE_KINDS = 6,     /* a file on one side is a folder or a link on the other */
+    NC_DIFFERENCE_UNREADABLE = 7 /* on at least one side, so nobody knows; no wish is possible */
+} NcDifference;
+
+/* What to do with one line. Whatever is replaced or deleted goes to the trash. */
+typedef enum NcWish {
+    NC_WISH_NOTHING = 0,
+    NC_WISH_TO_RIGHT = 1,
+    NC_WISH_TO_LEFT = 2,
+    NC_WISH_DELETE_LEFT = 3,
+    NC_WISH_DELETE_RIGHT = 4
+} NcWish;
+
+/* What the lines get as their first wish. */
+typedef enum NcCourse {
+    NC_COURSE_TO_RIGHT = 0, /* the right folder gets what is new on the left */
+    NC_COURSE_BOTH_WAYS = 1,
+    NC_COURSE_TO_LEFT = 2
+} NcCourse;
+
+typedef struct NcSide {
+    uint64_t size;    /* bytes; of a folder: of everything in it */
+    uint64_t files;   /* 1 for everything that is not a folder; of a folder: how many are in it */
+    int64_t modified; /* seconds since 1970-01-01 UTC */
+    uint8_t kind;     /* NcKind */
+    bool is_there;    /* if not, everything else is 0 */
+} NcSide;
+
+/* A folder that is only on one side is one line, with everything in it. */
+typedef struct NcComparisonLine {
+    NcText below;     /* the path from the folders */
+    NcSide left;
+    NcSide right;
+    uint8_t difference; /* NcDifference */
+    uint8_t wish;       /* NcWish */
+    bool is_open;       /* the contents still have to be read, so the difference may change */
+} NcComparisonLine;
+
+typedef struct NcComparisonLines {
+    const NcComparisonLine *lines;
+    size_t count;
+} NcComparisonLines;
+
+typedef struct NcTally {
+    uint64_t lines;
+    uint64_t files; /* also those in folders */
+    uint64_t bytes;
+} NcTally;
+
+typedef struct NcComparisonView {
+    uint64_t files[2];       /* what was found on each side, by NcHand */
+    uint64_t to_read;        /* bytes of the files whose contents are compared */
+    uint64_t read;
+    uint64_t differences[8]; /* lines, by NcDifference */
+    NcTally wishes[5];       /* by NcWish: what will be copied or deleted */
+    uint64_t newer_lost;     /* lines whose wish replaces something newer by something older */
+    uint64_t version;        /* grows with every change of the lines */
+    bool running;
+    bool matched;            /* the lines are there; before that there are none */
+} NcComparisonView;
+
+/*
+ * Returns at once. NULL, with a sentence for the person in error, if one of the folders cannot be read, if
+ * one is inside the other, or if both are the same.
+ *   contents  reads files of the same size, whatever their times say; otherwise size and time decide
+ *   without   what is left out, as in "node_modules; .*"; NULL or empty for nothing. Copying leaves it out
+ *             too, and a folder with something in it that was left out is never deleted by a first wish
+ */
+NcComparison *nc_comparison_start(const uint8_t *left, size_t left_length,
+                                  const uint8_t *right, size_t right_length, bool contents,
+                                  const uint8_t *without, size_t without_length, NcError *error);
+void nc_comparison_free(NcComparison *comparison);
+
+NcComparisonView nc_comparison_view(const NcComparison *comparison);
+
+/* Which differences are shown, as bits: 1 << NC_DIFFERENCE_ONLY_LEFT. Returns how many lines that are. */
+size_t nc_comparison_show(const NcComparison *comparison, uint32_t mask);
+size_t nc_comparison_count(const NcComparison *comparison);
+
+/* Some of the lines that are shown. The caller frees them. */
+NcComparisonLines *nc_comparison_lines(const NcComparison *comparison, size_t from, size_t count);
+void nc_comparison_lines_free(NcComparisonLines *lines);
+
+/*
+ * New first wishes for all lines, by NcCourse. Without mirror nothing is replaced that is newer or that nobody
+ * can judge, and nothing is deleted. With it one side becomes the same as the other. There is no mirror
+ * both ways.
+ */
+bool nc_comparison_arrange(const NcComparison *comparison, uint32_t course, bool mirror);
+
+/* A wish for some of the shown lines. Returns how many of them can have it. */
+size_t nc_comparison_wish(const NcComparison *comparison, const size_t *lines, size_t count,
+                          uint32_t wish);
+/* The next wish that a shown line can have. */
+bool nc_comparison_wish_next(const NcComparison *comparison, size_t line);
+
+/*
+ * A plan for everything that is wanted on one side (NcHand); 0 if that is nothing. It is a plan like any other.
+ * Everything keeps its way below the folder. What is replaced is what the comparison has seen: if something
+ * else is there by now, it is a conflict without an answer.
+ */
+uint64_t nc_comparison_plan(NcEngine *engine, const NcComparison *comparison, uint32_t hand,
+                            uint32_t check, NcError *error);
+
+/* What is to be deleted on one side, as a list of paths for nc_engine_trash. */
+NcBytes nc_comparison_unwanted(const NcComparison *comparison, uint32_t hand);
+
 /* ---- Commands for jobs ------------------------------------------------------------------------ */
 
 void nc_job_pause(NcEngine *engine, uint64_t job);
@@ -646,6 +775,11 @@ NC_CHECK(sizeof(NcLabel) == 32);
 NC_CHECK(sizeof(NcStep) == 96);
 NC_CHECK(offsetof(NcStep, kind) == 88);
 NC_CHECK(sizeof(NcExpected) == 48);
+NC_CHECK(sizeof(NcSide) == 32);
+NC_CHECK(sizeof(NcComparisonLine) == 88);
+NC_CHECK(offsetof(NcComparisonLine, difference) == 80);
+NC_CHECK(sizeof(NcComparisonView) == 240);
+NC_CHECK(offsetof(NcComparisonView, newer_lost) == 216);
 #endif
 #undef NC_CHECK
 
