@@ -754,19 +754,19 @@ impl Drop for At {
 fn die_twice(name: &str) {
     // All pairs would take minutes. NC_TEST_ALL=1 tries them all.
     let is_all = env::var_os("NC_TEST_ALL").is_some();
-    die_twice_with(name, if is_all { 1 } else { 7 }, usize::MAX, false);
+    die_twice_with(name, if is_all { 1 } else { 7 }, usize::MAX, false, None);
 }
 
 /// Every `step`th moment for the two deaths, the second one at most before change `most`. `is_vague`: the
-/// numbers of files prove nothing.
-fn die_twice_with(name: &str, step: usize, most: usize, is_vague: bool) {
+/// numbers of files prove nothing. `trash`: another one than usual.
+fn die_twice_with(name: &str, step: usize, most: usize, is_vague: bool, trash: Option<TrashKind>) {
     let scenario = SCENARIOS
         .iter()
         .find(|scenario| scenario.name == name)
         .unwrap();
     let deletes = name == "delete";
     let wanted = {
-        let (mut world, _) = new_world(scenario);
+        let (mut world, _) = new_world_with(scenario, trash);
         world.restart();
         (scenario.act)(&world);
         state(&world)
@@ -776,7 +776,7 @@ fn die_twice_with(name: &str, step: usize, most: usize, is_vague: bool) {
             let at = At(format!(
                 "{name}, dead before change {first} and then {second}"
             ));
-            let (mut world, before) = new_world(scenario);
+            let (mut world, before) = new_world_with(scenario, trash);
             world.is_vague |= is_vague;
             let known = texts(&world);
             if run_until(&world, name, first) {
@@ -809,12 +809,19 @@ fn die_twice_with(name: &str, step: usize, most: usize, is_vague: bool) {
 /// file has the name of the new one, and here also its size and date.
 #[test]
 fn what_came_back_is_not_taken_for_what_did_not_come() {
-    die_twice_with("move", 1, 8, true);
+    die_twice_with("move", 1, 8, true, None);
 }
 
 #[test]
 fn what_came_back_is_not_taken_for_a_copy() {
-    die_twice_with("copy", 1, 8, true);
+    die_twice_with("copy", 1, 8, true, None);
+}
+
+/// A trash of the system tells the name only afterwards. When the first recovery has found it, there is
+/// never a moment in which no name is written down.
+#[test]
+fn what_was_found_in_the_trash_is_not_forgotten() {
+    die_twice_with("undo a copy", 1, usize::MAX, false, Some(TrashKind::Finder));
 }
 
 /// Where a file gets its new name as a second one first, the first recovery can die just when the old file has
@@ -823,7 +830,7 @@ fn what_came_back_is_not_taken_for_a_copy() {
 #[test]
 fn what_has_only_half_come_back_comes_back() {
     ops_common::plain::only_plain_calls();
-    die_twice_with("move", 1, 8, true);
+    die_twice_with("move", 1, 8, true, None);
 }
 
 macro_rules! die_everywhere {

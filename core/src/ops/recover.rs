@@ -372,12 +372,13 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
     if worker.has_lost_a_disk() {
         return;
     }
-    for index in wrong {
-        worker.void(index);
-    }
+    // The right names first: another crash must not leave none at all.
     for fact in moved_further {
         worker.fact(&fact);
         record.facts.push(Some(fact));
+    }
+    for index in wrong {
+        worker.void(index);
     }
 }
 

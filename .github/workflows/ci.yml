@@ -66,7 +66,7 @@ jobs:
       image: debian:trixie
       # The tests of the file operations use /dev/shm as a second disk. A container gives it only 64 MiB.
       options: --shm-size=4g
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       LANG: C.UTF-8
       QT_QPA_PLATFORM: offscreen
