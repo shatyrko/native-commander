@@ -168,6 +168,38 @@ NcBytes nc_pdf_shrink(const NcPdf *pdf, uint32_t dots, uint32_t quality, NcShrun
  */
 NcBytes nc_obsidian_vaults(const uint8_t *list, size_t list_length);
 
+/*
+ * A text such as JSON or XML that a program has written without line breaks, with a line for every part of it. Only the
+ * spaces between the parts change. Nothing if the text is of another kind, or damaged, or easy to read already.
+ */
+NcBytes nc_text_tidy(const uint8_t *name, size_t name_length, const uint8_t *text, size_t text_length);
+
+/* ---- Things in three dimensions ---- */
+
+/* A model from an STL, OBJ or glTF file. It does not change, so many threads may use it at once. */
+typedef struct NcModel NcModel;
+
+/* From where somebody looks at it. */
+typedef struct NcView {
+    float turn;     /* around the upright axis, in radians */
+    float tilt;     /* from above, in radians */
+    float zoom;     /* 1 shows the whole model */
+    float shift_x;  /* how far the middle is moved to the right, in parts of the smaller side of the picture */
+    float shift_y;  /* the same downwards */
+    uint32_t color; /* for surfaces that have no color of their own, as 0xffrrggbb */
+    bool is_fine;   /* smooth edges, which takes longer; not needed while somebody turns it */
+} NcView;
+
+/* Whether a file with this name can be a model. */
+bool nc_model_is_name(const uint8_t *path, size_t path_length);
+/* go_on is asked now and then and may be NULL. The caller frees the model. */
+NcModel *nc_model_open(const uint8_t *path, size_t path_length, NcGoOn go_on, void *context, NcError *error);
+/* How many triangles it has. size gets the width, the height and the depth; it may be NULL. */
+size_t nc_model_triangles(const NcModel *model, float *size);
+/* Draws it on nothing, row by row, as 0xaarrggbb with colors that are multiplied by their strength. */
+void nc_model_draw(const NcModel *model, const NcView *view, uint32_t *pixels, size_t width, size_t height);
+void nc_model_free(NcModel *model);
+
 #if defined(__cplusplus)
 #define NC_CHECK(condition) static_assert(condition, #condition)
 #else
@@ -178,6 +210,7 @@ NC_CHECK(sizeof(NcWish) == 40);
 NC_CHECK(sizeof(NcPiece) == 56);
 NC_CHECK(offsetof(NcPiece, look) == 52);
 NC_CHECK(sizeof(NcTake) == 12);
+NC_CHECK(sizeof(NcView) == 28);
 #endif
 #undef NC_CHECK
 

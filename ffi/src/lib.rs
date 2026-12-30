@@ -2,6 +2,7 @@
 //! the contract; this file only keeps it. The file operations and the terminal have a header and
 //! a module of their own.
 
+mod about;
 mod archive;
 mod checksums;
 mod digest;
@@ -11,6 +12,7 @@ mod guard;
 mod holders;
 mod links;
 mod marks;
+mod model;
 mod ops;
 mod pages;
 mod search;
@@ -28,6 +30,7 @@ use std::slice;
 
 use nc_core::{Direction, ReadOptions, SortKey, Tree};
 
+pub use about::*;
 pub use archive::*;
 pub use checksums::*;
 pub use digest::*;
@@ -37,6 +40,7 @@ use guard::guarded;
 pub use holders::*;
 pub use links::*;
 pub use marks::*;
+pub use model::*;
 pub use ops::*;
 pub use pages::*;
 pub use search::*;

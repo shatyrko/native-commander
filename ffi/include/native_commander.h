@@ -617,6 +617,62 @@ bool nc_archive_give_out(const NcText *paths, size_t count,
                          const uint8_t *folder, size_t folder_length,
                          uint64_t largest, NcGoOn go_on, void *context, NcError *error);
 
+/* What an archive or a package says about itself. */
+
+typedef enum NcSort {
+    NC_SORT_ARCHIVE = 0,  /* files that somebody has packed */
+    NC_SORT_ONE_FILE = 1, /* one compressed file */
+    NC_SORT_DEBIAN = 2,
+    NC_SORT_RPM = 3,
+    NC_SORT_ARCH = 4,
+    NC_SORT_JAVA = 5,
+    NC_SORT_ANDROID = 6,
+    NC_SORT_PYTHON = 7,
+    NC_SORT_DISC = 8,
+} NcSort;
+
+/* Something that lies directly in the archive. */
+typedef struct NcTop {
+    NcText name;
+    uint64_t files; /* itself included if it is one */
+    uint64_t size;  /* bytes of all of them */
+    bool is_folder;
+} NcTop;
+
+/* Texts that it does not have are empty. All of them are UTF-8 except the names and the paths. */
+typedef struct NcAbout {
+    NcText name;
+    NcText version;
+    NcText summary;     /* one line */
+    NcText description; /* several lines */
+    NcText maker;
+    NcText license;
+    NcText homepage;
+    NcText architecture;
+    const NcText *needs; /* other packages, or what an app may do on a phone */
+    size_t need_count;
+    const NcTop *top; /* the first level, the largest first */
+    size_t top_count;
+    const NcText *paths; /* the first files of a package */
+    size_t path_count;
+    uint64_t installed; /* bytes that it says it will take; 0 if it does not */
+    uint64_t files;
+    uint64_t folders;
+    uint64_t size;  /* bytes of all files */
+    uint8_t sort;   /* NcSort */
+    bool is_locked; /* something in it needs a password */
+    bool is_cut;    /* there is more that was not read */
+} NcAbout;
+
+/* Whether nc_about_read can say something about a file with this name. */
+bool nc_about_is_name(const uint8_t *name, size_t name_length);
+/*
+ * Reads all of it once, which can take long for a large one. After a no of go_on the rest is left out, and what was
+ * found until then is the answer. The caller frees it.
+ */
+NcAbout *nc_about_read(const uint8_t *path, size_t path_length, NcGoOn go_on, void *context, NcError *error);
+void nc_about_free(NcAbout *about);
+
 /* ---- Changing texts ---- */
 
 /* A text file that somebody changes in the window. Use it on one thread at a time. */
@@ -662,6 +718,9 @@ NC_CHECK(offsetof(NcRow, kind) == 56);
 NC_CHECK(offsetof(NcRow, has_modified) == 60);
 NC_CHECK(offsetof(NcRow, depth) == 63);
 NC_CHECK(sizeof(NcBytes) == 16);
+NC_CHECK(sizeof(NcTop) == 40);
+NC_CHECK(sizeof(NcAbout) == 216);
+NC_CHECK(offsetof(NcAbout, sort) == 208);
 NC_CHECK(sizeof(NcMarks) == 32);
 #endif
 #undef NC_CHECK

@@ -120,6 +120,27 @@ pub unsafe extern "C" fn nc_document_reading(path: *const u8, path_length: usize
     })
 }
 
+/// A text that a program has written without line breaks, with a line for every part of it, or nothing.
+///
+/// # Safety
+/// `name` and `text` are null or point to as many readable bytes as their lengths say.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_text_tidy(
+    name: *const u8,
+    name_length: usize,
+    text: *const u8,
+    text_length: usize,
+) -> NcBytes {
+    // SAFETY: the same promise.
+    let (name, text) = unsafe { (bytes(name, name_length), bytes(text, text_length)) };
+    guarded(NcBytes::empty(), || {
+        let tidied = std::str::from_utf8(text)
+            .ok()
+            .and_then(|text| nc_documents::tidy(&String::from_utf8_lossy(name), text));
+        NcBytes::new(tidied.unwrap_or_default().into_bytes())
+    })
+}
+
 /// The languages in which letters can be recognized, each ended by a zero.
 #[unsafe(no_mangle)]
 pub extern "C" fn nc_recognized_languages() -> NcBytes {

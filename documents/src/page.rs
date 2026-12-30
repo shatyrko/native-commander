@@ -489,6 +489,13 @@ impl Page {
             }
             return;
         }
+        self.grid(head, rows);
+    }
+
+    /// The same, but also with one column, and with rows in which nothing is written.
+    pub fn grid(&mut self, head: Vec<Text>, rows: impl IntoIterator<Item = Vec<Text>>) {
+        let rows: Vec<Vec<Text>> = rows.into_iter().collect();
+        let width = rows.iter().map(Vec::len).fold(head.len(), usize::max);
         let write_row = |all: &mut String, cells: Vec<Text>| {
             let mut cells = cells.into_iter();
             for _ in 0..width {

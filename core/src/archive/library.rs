@@ -222,9 +222,33 @@ struct Shared<'a> {
     failed: RefCell<Option<io::Error>>,
 }
 
+/// Where the bytes of an archive are.
+pub enum Source {
+    /// On the disk.
+    File(File),
+    /// An archive that was in another one.
+    Bytes(Vec<u8>),
+}
+
+impl Source {
+    fn read_at(&self, buffer: &mut [u8], position: u64) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.read_at(buffer, position),
+            Self::Bytes(bytes) => {
+                let start = usize::try_from(position)
+                    .unwrap_or(usize::MAX)
+                    .min(bytes.len());
+                let length = buffer.len().min(bytes.len() - start);
+                buffer[..length].copy_from_slice(&bytes[start..start + length]);
+                Ok(length)
+            }
+        }
+    }
+}
+
 /// One file of an archive.
 struct Part<'a> {
-    file: File,
+    source: Source,
     size: u64,
     position: u64,
     buffer: Vec<u8>,
@@ -277,7 +301,7 @@ unsafe extern "C" fn read_part(_: *mut Archive, data: Data, buffer: *mut *const 
         return -1;
     }
     let length = loop {
-        match part.file.read_at(&mut part.buffer, part.position) {
+        match part.source.read_at(&mut part.buffer, part.position) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => {
                 *shared.failed.borrow_mut() = Some(error);
@@ -330,11 +354,26 @@ impl<'a> Reader<'a> {
         password: Option<&str>,
         go_on: &'a mut GoOn<'a>,
     ) -> Result<Self, Trouble> {
-        let mut files = Vec::with_capacity(parts.len());
+        let mut sources = Vec::with_capacity(parts.len());
         for path in parts {
             let file = File::open(path)?;
-            files.push((file.metadata()?.len(), file));
+            sources.push((file.metadata()?.len(), Source::File(file)));
         }
+        Self::start(sources, is_one_file, password, go_on)
+    }
+
+    /// The same for an archive that is in the memory already.
+    pub fn of_bytes(bytes: Vec<u8>, go_on: &'a mut GoOn<'a>) -> Result<Self, Trouble> {
+        let sources = vec![(bytes.len() as u64, Source::Bytes(bytes))];
+        Self::start(sources, false, None, go_on)
+    }
+
+    fn start(
+        sources: Vec<(u64, Source)>,
+        is_one_file: bool,
+        password: Option<&str>,
+        go_on: &'a mut GoOn<'a>,
+    ) -> Result<Self, Trouble> {
         let utf8 = Utf8::new();
         // SAFETY: it takes nothing and gives a new archive, or null.
         let archive = NonNull::new(unsafe { archive_read_new() })
@@ -346,10 +385,10 @@ impl<'a> Reader<'a> {
             stopped: Cell::new(false),
             failed: RefCell::new(None),
         })));
-        let parts = files.into_iter().map(|(size, file)| {
+        let parts = sources.into_iter().map(|(size, source)| {
             NonNull::from(Box::leak(Box::new(Part {
                 size,
-                file,
+                source,
                 position: 0,
                 buffer: vec![0; STEP],
                 shared,

@@ -5,6 +5,7 @@
 //!
 //! What comes out of an archive is somebody else's work. `docs/archives.md` has the rules for that.
 
+mod about;
 mod formats;
 mod index;
 mod letters;
@@ -27,6 +28,7 @@ use std::{fmt, thread};
 
 use rustix::io::Errno;
 
+pub use about::{About, Sort, Top, about, is_told_name};
 pub(crate) use formats::{is_later_part, stem};
 pub(crate) use index::{Index, ROOT, stays_inside};
 pub(crate) use library::{GoOn, Reader, Writer, Written};

@@ -3,8 +3,10 @@
 
 mod base64;
 mod book;
+mod database;
 mod entities;
 mod layout;
+mod model;
 mod notebook;
 mod office;
 mod open;
@@ -19,6 +21,7 @@ mod scan;
 mod sheet;
 mod slides;
 mod table;
+mod tidy;
 mod tree;
 mod web;
 mod word;
@@ -28,10 +31,12 @@ use std::io::{self, Read};
 use std::path::Path;
 
 pub use layout::{Piece, Sheet as PrintedPage, markdown_of_pages};
+pub use model::{Model, View, is_model};
 use package::Package;
 pub use pages::{Fineness, Pdf, Shrunk, Spot, Take, assemble, shrink};
 pub use save::{Saved, Vault, save, vaults};
 pub use scan::languages;
+pub use tidy::tidy;
 
 /// A picture that belongs to a document. The Markdown names it like a file beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +111,7 @@ enum Kind {
     Rich,
     Notebook,
     Table,
+    Database,
     Pdf,
     Picture,
 }
@@ -124,11 +130,22 @@ fn kind_by_name(path: &Path) -> Option<Kind> {
         "rtf" => Kind::Rich,
         "ipynb" => Kind::Notebook,
         "csv" | "tsv" => Kind::Table,
+        "sqlite" | "sqlite3" | "db" | "db3" | "s3db" | "sl3" => Kind::Database,
         "pdf" => Kind::Pdf,
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" | "gif" | "pgm" | "ppm"
         | "pbm" => Kind::Picture,
         _ => return None,
     })
+}
+
+/// Many programs give their databases a name of their own.
+fn kind_by_start(path: &Path) -> Option<Kind> {
+    let mut start = [0; 16];
+    std::fs::File::open(path)
+        .ok()?
+        .read_exact(&mut start)
+        .ok()?;
+    (start == database::MAGIC).then_some(Kind::Database)
 }
 
 /// How much work it is to read a file as a document.
@@ -144,7 +161,7 @@ pub enum Reading {
     Picture,
 }
 
-/// How [`read`] would read this file. Only looks at the name.
+/// How [`read`] would read this file. Only looks at the name, so a database with a strange name is unknown here.
 #[must_use]
 pub fn reading_of(path: &Path) -> Reading {
     match kind_by_name(path) {
@@ -248,13 +265,18 @@ fn document_of(pages: &[PrintedPage]) -> Result<Document, Problem> {
 /// # Errors
 /// If the file cannot be read or is no document of a known kind.
 pub fn read_with(path: &Path, limits: Limits, wish: &mut Wish<'_>) -> Result<Document, Problem> {
-    let kind = kind_by_name(path).ok_or(Problem::Unknown)?;
+    let kind = kind_by_name(path)
+        .or_else(|| kind_by_start(path))
+        .ok_or(Problem::Unknown)?;
     // Nothing was written into it yet.
     if std::fs::metadata(path).map_err(Problem::System)?.len() == 0 {
         return Ok(Document::default());
     }
     // Nobody reads a table line by line, so more of it is wanted.
-    let is_sheet = matches!(kind, Kind::Excel | Kind::OpenSheet | Kind::Table);
+    let is_sheet = matches!(
+        kind,
+        Kind::Excel | Kind::OpenSheet | Kind::Table | Kind::Database
+    );
     let limits = if is_sheet && limits == Limits::LOOK {
         Limits {
             rows: 5000,
@@ -274,6 +296,7 @@ pub fn read_with(path: &Path, limits: Limits, wish: &mut Wish<'_>) -> Result<Doc
         Kind::Rich => rich::read(&bytes_of(path)?, limits),
         Kind::Notebook => notebook::read(&bytes_of(path)?, limits),
         Kind::Table => table::read(&bytes_of(path)?, limits),
+        Kind::Database => database::read(path, limits),
         Kind::Pdf => read_printed(path, wish),
         Kind::Picture if wish.languages.is_some() => document_of(&[scan::picture(path, wish)?]),
         Kind::Picture => Err(Problem::NoText),
