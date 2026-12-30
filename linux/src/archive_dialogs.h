@@ -11,6 +11,15 @@
 Dialog *askForPassword(QWidget *window, const QByteArray &path, std::function<void()> unlocked,
                        std::function<void()> skip = {});
 
+/// Tries a password and says what is wrong with it, or nothing if it fits. `context` may go away
+/// meanwhile.
+using PasswordTry = std::function<void(QObject *context, const QString &password,
+                                       std::function<void(const QString &problem)> done)>;
+/// The same question for any other file. `skip` runs if the person goes on without this file.
+Dialog *askForPassword(QWidget *window, const QByteArray &file, PasswordTry attempt,
+                       std::function<void()> unlocked, const QString &skipText = {},
+                       std::function<void()> skip = {});
+
 /// A field for a password with an eye that shows it.
 class PasswordField : public QWidget {
     Q_OBJECT

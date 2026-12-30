@@ -5,6 +5,7 @@
 #include "theme.h"
 
 #include <QBoxLayout>
+#include <QCoreApplication>
 #include <QFile>
 
 #include <array>
@@ -43,14 +44,14 @@ namespace {
 
 class PasswordDialog : public Dialog {
 public:
-    PasswordDialog(QWidget *window, const QByteArray &archive, std::function<void()> unlocked,
+    PasswordDialog(QWidget *window, const QByteArray &file, PasswordTry attempt,
+                   std::function<void()> unlocked, const QString &skipText,
                    std::function<void()> skip)
-        : Dialog(window, tr("Password Needed"), 460), m_archive(archive),
+        : Dialog(window, tr("Password Needed"), 460), m_try(std::move(attempt)),
           m_unlocked(std::move(unlocked)), m_password(new PasswordField),
           m_problem(new Label({}, 12, Weight::Normal, Ink::Second)) {
-        auto *text =
-            new Label(tr("“%1” is protected by a password.").arg(readable(nameOf(archive))), 14,
-                      Weight::Normal, Ink::Second);
+        auto *text = new Label(tr("“%1” is protected by a password.").arg(readable(nameOf(file))),
+                               14, Weight::Normal, Ink::Second);
         text->setWordWrap(true);
         m_problem->setWordWrap(true);
         body()->addWidget(text);
@@ -58,7 +59,7 @@ public:
         body()->addWidget(m_problem);
         addButton(tr("Cancel"), Button::Kind::Usual, [this] { done(); });
         if (skip)
-            addButton(tr("Skip Locked Files"), Button::Kind::Usual, [this, skip = std::move(skip)] {
+            addButton(skipText, Button::Kind::Usual, [this, skip = std::move(skip)] {
                 done();
                 skip();
             });
@@ -77,7 +78,7 @@ private:
         m_go->setEnabled(false);
         m_problem->setInk(Ink::Second);
         m_problem->setText(tr("Checking…"));
-        Archives::unlock(this, m_archive, password, [this](const QString &problem) {
+        m_try(this, password, [this](const QString &problem) {
             m_go->setEnabled(true);
             if (problem.isEmpty()) {
                 done();
@@ -91,7 +92,7 @@ private:
         });
     }
 
-    QByteArray m_archive;
+    PasswordTry m_try;
     std::function<void()> m_unlocked;
     PasswordField *m_password;
     Label *m_problem;
@@ -100,11 +101,25 @@ private:
 
 } // namespace
 
+Dialog *askForPassword(QWidget *window, const QByteArray &file, PasswordTry attempt,
+                       std::function<void()> unlocked, const QString &skipText,
+                       std::function<void()> skip) {
+    return new PasswordDialog(window, file, std::move(attempt), std::move(unlocked), skipText,
+                              std::move(skip));
+}
+
 Dialog *askForPassword(QWidget *window, const QByteArray &path, std::function<void()> unlocked,
                        std::function<void()> skip) {
-    const QByteArray archive = Archives::of(path);
-    return new PasswordDialog(window, archive.isEmpty() ? path : archive, std::move(unlocked),
-                              std::move(skip));
+    const QByteArray inside = Archives::of(path);
+    const QByteArray archive = inside.isEmpty() ? path : inside;
+    return askForPassword(
+        window, archive,
+        [archive](QObject *context, const QString &password,
+                  std::function<void(const QString &)> done) {
+            Archives::unlock(context, archive, password, std::move(done));
+        },
+        std::move(unlocked), QCoreApplication::translate("PasswordDialog", "Skip Locked Files"),
+        std::move(skip));
 }
 
 // ---- A new archive ----

@@ -11,6 +11,7 @@
 #include "menu.h"
 #include "obsidian_dialog.h"
 #include "palette.h"
+#include "pdf_dialog.h"
 #include "permissions_dialog.h"
 #include "pictures_dialog.h"
 #include "quick_view.h"
@@ -936,6 +937,32 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < 40; ++i)
             QTest::qWait(50);
     });
+    // Real pages are more telling than empty ones: `PDF` names some files.
+    const QStringList books = qEnvironmentVariable("PDF").split(u':', Qt::SkipEmptyParts);
+    const auto openBooks = [&](qsizetype count) {
+        PdfFiles files;
+        for (const QString &book : books.first(qMin(count, books.size())))
+            if (const auto file = PdfFile::open(QFile::encodeName(book)).file)
+                files << file;
+        auto *dialog = new PdfDialog(&window, store.settings, files, {},
+                                     QFile::encodeName(person.path()), QFile::encodeName(folder));
+        dialog->openHere();
+        wait();
+        QTest::qWait(1500);
+        return dialog->view();
+    };
+    if (!books.isEmpty()) {
+        picture(u"pdf"_s, [&] {
+            PagesView *pages = openBooks(1);
+            pages->moveTo(1, false);
+            pages->turn(1);
+            pages->moveTo(4, false);
+            pages->moveTo(6, true);
+            pages->switchIn();
+            QTest::qWait(300);
+        });
+        picture(u"pdf-merge"_s, [&] { openBooks(3); });
+    }
     picture(u"obsidian"_s, [&] {
         new ObsidianDialog(&window, store.settings, {"/home/me/Notes", "/home/me/Work"}, 3, 1);
     });

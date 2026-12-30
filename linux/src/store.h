@@ -83,6 +83,7 @@ struct Settings {
     int pictureSize = 0;
     bool pictureLeavesOut = false;
     bool picturesToOther = false;
+    bool pdfToOther = false;
     /// The programs in Share, by their ids.
     QStringList shareOrder;
     QString vault;       ///< Of Obsidian, the one used last.

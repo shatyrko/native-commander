@@ -197,6 +197,10 @@ private:
 
     void addConvertCommands();
     void convertPictures(const QList<QByteArray> &files);
+    void openPdfPages(const QList<QByteArray> &files);
+    /// Where new files go: the folder of the old ones and that of the other pane. Empty if nothing
+    /// can be written there. If both are, it tells the person.
+    std::pair<QByteArray, QByteArray> placesForNew(const QList<QByteArray> &files);
     void tellAboutMade(const QList<Made> &made, const QByteArray &before);
 
     void addShareCommands();

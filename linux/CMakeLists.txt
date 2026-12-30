@@ -97,11 +97,14 @@ add_library(window STATIC
     src/notice.cpp
     src/obsidian_dialog.cpp
     src/operations.cpp
+    src/pages_view.cpp
     src/pale_readme.cpp
     src/palette.cpp
     src/palette_list.h
     src/pane.cpp
     src/path_bar.cpp
+    src/pdf_dialog.cpp
+    src/pdf_files.cpp
     src/permissions_dialog.cpp
     src/picture_view.cpp
     src/picture_files.cpp
@@ -177,7 +180,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor documents share convert)
+        toolbar servers comparison editor documents share convert pdf)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

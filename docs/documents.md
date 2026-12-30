@@ -36,6 +36,30 @@ beside this one, so that a broken file can only stop them, and they are stopped 
 
 A window that has the letters from somewhere else gives them to `nc_pages_add`.
 
+## Pages of PDF files
+
+`documents/src/pages/` makes a new PDF file out of pages of one or several others. Merging, splitting, taking pages
+out, turning them and removing a password are the same thing here: a list of pages, each with its file and how it is
+turned.
+
+- **Only what the new pages need comes along.** The objects of a PDF point at each other, and the copy follows these
+  ways from every page that was taken. Nothing of a page that was left out is in the new file, also not a picture that
+  only stood in a common list.
+- **Links, chapters, forms and layers stay right.** A link to a page that is not there disappears. If files are
+  merged, each becomes a chapter with its own chapters in it. Fields of forms come along with their page.
+- **A single file with all its pages keeps everything**, also attached files and the structure for people who cannot
+  see the pages.
+- **Slightly damaged files are repaired in the memory**: another list of objects, wrong lengths, something before the
+  beginning. A file that has lost pages, fonts or pictures is refused, because the new one would hide that.
+- **The new file is read again** before anybody gets it.
+
+The library `lopdf` reads the objects. Opening locked files (`open.rs`) and writing (`write.rs`) are our own, because
+there the library loses contents or makes files that others cannot read. The password of the owner is not needed if
+everybody may read the file, as in other programs; the window says that the new file has none.
+
+On Linux the pictures of the pages come from the PDF module of Qt, on a thread of their own (`pdf_files.cpp`). Without
+it the window works, but shows empty sheets with numbers.
+
 ## Obsidian
 
 Obsidian keeps a list of its vaults, `obsidian.json`. It is only read. A note is written into the folder of a vault like

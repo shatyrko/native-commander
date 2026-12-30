@@ -58,6 +58,8 @@ The first version is nearly done on both systems and has not been released yet.
   few letters; `Shift+Enter` makes it the one for such files. On macOS both are those of the system.
 - **Pictures become WebP, AVIF, PNG, JPEG, TIFF, BMP or ICO**, many at once and smaller if you want. The window shows
   the new names and the size of the first one before anything happens. This is only on Linux so far.
+- **Pages of PDF files** are merged, split, moved, turned and left out in one window that shows them all. A file with
+  a password asks for it, and the new one has none. The old files are never changed. This is only on Linux so far.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.
@@ -112,7 +114,7 @@ access to folders like Documents after every build.
 ## Linux
 
 Needs Qt 6.8, GLib, libarchive, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all
-of them. With the PDF module of Qt, Quick View also shows PDF files. Servers are connected by the GVfs of the
+of them. With the PDF module of Qt, Quick View and the window for PDF pages also show what is on them. Servers are connected by the GVfs of the
 system, which most desktops bring along; the window names the package if something is missing. To turn PDF files
 into texts it uses `pdftohtml` of Poppler, and to recognize letters Tesseract, both only if they are installed.
 

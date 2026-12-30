@@ -5,6 +5,7 @@
 #include "file_work.h"
 #include "format.h"
 #include "notice.h"
+#include "pdf_dialog.h"
 #include "picture_files.h"
 #include "pictures_dialog.h"
 
@@ -27,6 +28,12 @@ void MainWindow::addConvertCommands() {
         .add(u"file.convertPictures"_s, file, tr("Convert Pictures…"), Icon::Image, {},
              [this] { convertPictures(chosenFiles()); })
         .possible = [areAll] { return areAll(PictureFiles::isPicture); };
+    m_commands
+        .add(u"file.pdfPages"_s, file, tr("PDF Pages: Merge, Split, Turn…"), Icon::Pdf, {},
+             [this] { openPdfPages(chosenFiles()); })
+        .possible = [areAll] {
+        return areAll([](const QByteArray &path) { return path.toLower().endsWith(".pdf"); });
+    };
 }
 
 /// Says which files are new, offers to take that back, and goes to the first one if it is in the
@@ -50,21 +57,24 @@ void MainWindow::tellAboutMade(const QList<Made> &made, const QByteArray &before
                    });
 }
 
+std::pair<QByteArray, QByteArray> MainWindow::placesForNew(const QList<QByteArray> &files) {
+    // In an archive nothing can be written.
+    const QByteArray here =
+        active()->archive().isEmpty() ? parentOf(files.constFirst()) : QByteArray();
+    const QByteArray there =
+        other() == active() || !other()->archive().isEmpty() ? QByteArray() : other()->folder();
+    if (here.isEmpty() && there.isEmpty())
+        showProblem(this, tr("There is no place for the new files"),
+                    tr("Nothing can be written into an archive. Open a folder in the other pane."));
+    return {here, there};
+}
+
 void MainWindow::convertPictures(const QList<QByteArray> &files) {
     if (files.isEmpty())
         return;
-    // In an archive nothing can be written.
-    const auto writable = [](Pane *pane) {
-        return pane->archive().isEmpty() ? pane->folder() : QByteArray();
-    };
-    const QByteArray here =
-        active()->archive().isEmpty() ? parentOf(files.constFirst()) : QByteArray();
-    const QByteArray there = other() == active() ? QByteArray() : writable(other());
-    if (here.isEmpty() && there.isEmpty()) {
-        showProblem(this, tr("There is no place for the new files"),
-                    tr("Nothing can be written into an archive. Open a folder in the other pane."));
+    const auto [here, there] = placesForNew(files);
+    if (here.isEmpty() && there.isEmpty())
         return;
-    }
     auto *dialog = new PicturesDialog(this, m_store.settings, files, here, there);
     connect(dialog, &PicturesDialog::chosen, this,
             [this](const QList<QByteArray> &chosen, const PictureFiles::Order &order,
@@ -100,4 +110,53 @@ void MainWindow::convertPictures(const QList<QByteArray> &files) {
                         });
             });
     dialog->openHere();
+}
+
+void MainWindow::openPdfPages(const QList<QByteArray> &files) {
+    if (files.isEmpty())
+        return;
+    const auto places = placesForNew(files);
+    if (places.first.isEmpty() && places.second.isEmpty())
+        return;
+    auto *opening = new PdfOpening(this, files);
+    connect(opening, &PdfOpening::finished, this,
+            [this, places](const PdfFiles &opened, const QStringList &problems) {
+                if (opened.isEmpty()) {
+                    if (!problems.isEmpty())
+                        showProblem(this, tr("These pages cannot be read"), problems.join(u'\n'));
+                    return;
+                }
+                auto *dialog = new PdfDialog(this, m_store.settings, opened, problems, places.first,
+                                             places.second);
+                connect(dialog, &PdfDialog::chosen, this,
+                        [this](const PdfFiles &sources, const PdfDialog::Order &order) {
+                            m_store.save();
+                            QList<FileWork::Task> tasks;
+                            for (qsizetype i = 0; i < order.files.size(); ++i) {
+                                const QString stem = order.stems.at(i);
+                                tasks.append({joined(order.folder, (stem + u".pdf"_s).toUtf8()),
+                                              [sources, pages = order.files.at(i), stem,
+                                               folder = order.folder](const Archives::GoOn &goOn) {
+                                                  Made made;
+                                                  const QByteArray bytes =
+                                                      makePdf(sources, pages, goOn, made.problem);
+                                                  if (bytes.isEmpty())
+                                                      return made;
+                                                  const QByteArray path =
+                                                      writeNewFile(folder, stem, u".pdf"_s, bytes,
+                                                                   {}, made.problem);
+                                                  if (!path.isEmpty())
+                                                      made.files << path;
+                                                  return made;
+                                              }});
+                            }
+                            auto *work =
+                                new FileWork(this, tr("Making PDF Files"), tasks,
+                                             qBound(1, QThread::idealThreadCount() / 2, 4));
+                            connect(work, &FileWork::finished, this,
+                                    [this, before = active()->list()->cursorPath()](
+                                        const QList<Made> &made) { tellAboutMade(made, before); });
+                        });
+                dialog->openHere();
+            });
 }
