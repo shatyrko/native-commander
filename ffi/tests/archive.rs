@@ -153,6 +153,64 @@ fn a_locked_archive_is_opened_with_its_password() {
 }
 
 #[test]
+fn files_go_out_to_other_programs() {
+    let (temp, engine, archive) = locked();
+    let to = temp.path().join("out");
+    let inside = archive.join("secret.txt");
+    let ordinary = temp.path().join("none");
+    let paths = [&inside, &ordinary].map(|path| {
+        let (bytes, length) = raw(path);
+        NcText { bytes, length }
+    });
+    let mut error = empty_error();
+    // SAFETY: the texts are readable or null, and the error can be written to.
+    unsafe {
+        let mut give = |largest, error: &mut NcError| {
+            nc_archive_give_out(
+                paths.as_ptr(),
+                2,
+                raw(&to).0,
+                raw(&to).1,
+                largest,
+                None,
+                null_mut(),
+                error,
+            )
+        };
+        assert!(!give(99, &mut error));
+        assert_eq!(error.code, NcErrorCode::Locked as u32);
+        let (path, word) = (raw(&archive), b"open");
+        assert!(nc_archive_unlock(
+            path.0,
+            path.1,
+            word.as_ptr(),
+            word.len(),
+            null_mut()
+        ));
+        assert!(!give(3, &mut error));
+        assert_eq!(error.code, NcErrorCode::TooLarge as u32);
+        assert!(give(99, &mut error));
+        let places = nc_archive_places_outside(paths.as_ptr(), 2, raw(&to).0, raw(&to).1);
+        let places = text(places);
+        let (first, second) = places.split_once('\0').unwrap();
+        assert_eq!(fs::read_to_string(first).unwrap(), "the plan");
+        assert_eq!(second, ordinary.to_str().unwrap());
+        assert_eq!(text(nc_archive_places_outside(null(), 2, null(), 0)), "");
+        assert!(nc_archive_give_out(
+            null(),
+            2,
+            raw(&to).0,
+            raw(&to).1,
+            1,
+            None,
+            null_mut(),
+            null_mut()
+        ));
+        nc_engine_free(engine);
+    }
+}
+
+#[test]
 fn null_is_harmless_and_mistakes_are_explained() {
     let (_temp, engine, archive) = locked();
     let mut error = empty_error();

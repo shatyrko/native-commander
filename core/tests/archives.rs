@@ -833,6 +833,82 @@ fn one_file_is_taken_out_for_a_look() {
     assert_eq!(stopped, Err(Trouble::Stopped));
 }
 
+#[test]
+fn other_programs_get_real_files() {
+    let world = World::with_some_trash();
+    let archive = Tar::new()
+        .file("f/other", "other")
+        .file("f/deep/page.html", "text")
+        .symlink("f/deep/near", "page.html")
+        .symlink("f/deep/up", "../other")
+        .symlink("f/away", "../g")
+        .symlink("f/far", "/etc/passwd")
+        .hardlink("f/twin", "f/other")
+        .symlink("short", "f/deep/page.html")
+        .file("g", "last")
+        .save(world.path("a/x.tar"));
+    let to = world.path("look");
+    let ordinary = world.write("a/ordinary", "x");
+    let paths = [archive.join("f"), ordinary.clone(), archive.join("short")];
+    let places = archive::places_outside(&paths, &to);
+    assert!(!to.exists(), "only the places are known yet");
+    assert_eq!(places[1], ordinary);
+    assert!(places[0].starts_with(&to) && places[0].ends_with("f"));
+    assert!(places[2].ends_with("short"));
+
+    let give = |paths: &[PathBuf], largest| archive::give_out(paths, &to, largest, &mut || true);
+    // What has several names counts once.
+    assert_eq!(give(&paths, 8), Err(Trouble::TooLarge));
+    assert!(
+        places
+            .iter()
+            .all(|place| *place == ordinary || !place.exists())
+    );
+    assert_eq!(names_in(&to), [""; 0], "nothing half done is left");
+    give(&paths, 9).unwrap();
+    assert_eq!(read(places[0].join("deep/page.html")), "text");
+    assert_eq!(read(places[0].join("deep/near")), "text");
+    assert_eq!(read(places[0].join("deep/up")), "other");
+    assert_eq!(read(places[0].join("twin")), "other");
+    assert_eq!(read(&places[2]), "text");
+    assert!(fs::symlink_metadata(&places[2]).unwrap().is_file());
+    assert_eq!(names_in(&places[0]), ["deep", "other", "twin"]);
+    assert_eq!(mode_of(&places[0].join("other")) & 0o777, 0o644);
+    assert_eq!(names_in(&to).len(), 2);
+    let made = fs::metadata(&places[2]).unwrap().ino();
+    give(&paths, 0).unwrap();
+    assert_eq!(fs::metadata(&places[2]).unwrap().ino(), made, "not twice");
+
+    assert_eq!(give(&[archive.join("none")], 99), Err(Trouble::Missing));
+    let stopped = archive::give_out(&[archive.join("g")], &to, 99, &mut || false);
+    assert_eq!(stopped, Err(Trouble::Stopped));
+    // A changed archive is another one.
+    Tar::new().file("g", "newer").save(archive.clone());
+    let newer = archive::places_outside(&[archive.join("g")], &to);
+    give(&[archive.join("g")], 99).unwrap();
+    assert_eq!(read(&newer[0]), "newer");
+}
+
+#[test]
+fn a_locked_file_does_not_go_out() {
+    let world = World::with_some_trash();
+    let file = world.write("a/file", "secret");
+    let order = PackRequest {
+        password: Some("word".into()),
+        ..request(&world, slice::from_ref(&file), "x.zip", PackFormat::Zip)
+    };
+    let job = world.engine().pack(order).unwrap();
+    assert_eq!(world.wait(job).state, JobState::Done);
+    let to = world.path("look");
+    let wanted = [world.path("a/x.zip/file")];
+    let give = || archive::give_out(&wanted, &to, 99, &mut || true);
+    assert_eq!(give(), Err(Trouble::Locked));
+    assert_eq!(names_in(&to), [""; 0]);
+    archive::unlock(&wanted[0], "word").unwrap();
+    give().unwrap();
+    assert_eq!(read(&archive::places_outside(&wanted, &to)[0]), "secret");
+}
+
 // ---- Making archives ---------------------------------------------------------------------------
 
 #[test]

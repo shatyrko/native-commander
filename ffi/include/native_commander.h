@@ -533,6 +533,22 @@ NcBytes nc_archive_take_out(const uint8_t *path, size_t path_length,
                             uint64_t largest, NcGoOn go_on, void *context, NcError *error);
 
 /*
+ * For other programs, which can only read what is on the disk: files and folders, also from several archives.
+ *
+ * nc_archive_places_outside tells at once where the copies are going to be, one path for each of paths with a
+ * zero byte between them. What is in no archive keeps its path. nc_archive_give_out puts the copies there. A
+ * place has everything or nothing, so another program may look at it at any time. What is there already stays.
+ *
+ *   largest  more bytes together are refused with NC_ERROR_TOO_LARGE
+ *   go_on    may be NULL
+ */
+NcBytes nc_archive_places_outside(const NcText *paths, size_t count,
+                                  const uint8_t *folder, size_t folder_length);
+bool nc_archive_give_out(const NcText *paths, size_t count,
+                         const uint8_t *folder, size_t folder_length,
+                         uint64_t largest, NcGoOn go_on, void *context, NcError *error);
+
+/*
  * The library is built from ffi/src/lib.rs, which checks the same numbers. A change on one side only
  * does not compile.
  */

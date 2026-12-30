@@ -9,6 +9,7 @@ mod formats;
 mod index;
 mod letters;
 mod library;
+mod outside;
 
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
@@ -29,8 +30,9 @@ use rustix::io::Errno;
 pub(crate) use formats::{is_later_part, stem};
 pub(crate) use index::{Index, ROOT, stays_inside};
 pub(crate) use library::{GoOn, Reader, Writer, Written};
+pub use outside::{give_out, places_outside};
 
-use crate::entry::{Entry, Kind};
+use crate::entry::{Entry, Kind, Timestamp};
 use formats::{Named, named, parts};
 
 /// Why something with an archive did not work.
@@ -598,17 +600,7 @@ pub fn take_out(
         if let Some(size) = node.size {
             file.set_len(size)?;
         }
-        if let Some(modified) = node.modified {
-            let modified = rustix::fs::Timespec {
-                tv_sec: modified.seconds,
-                tv_nsec: modified.nanos.into(),
-            };
-            let times = rustix::fs::Timestamps {
-                last_access: modified,
-                last_modification: modified,
-            };
-            let _ = rustix::fs::futimens(&file, &times);
-        }
+        set_time(&file, node.modified);
         file.set_permissions(Permissions::from_mode(0o400 | (node.mode & 0o100)))?;
         came_from(&archive, &file);
         Ok(fs::rename(&unfinished, &target)?)
@@ -617,6 +609,21 @@ pub fn take_out(
         let _ = fs::remove_file(&unfinished);
     }
     written.map(|()| target)
+}
+
+fn set_time(file: &fs::File, modified: Option<Timestamp>) {
+    let Some(modified) = modified else {
+        return;
+    };
+    let modified = rustix::fs::Timespec {
+        tv_sec: modified.seconds,
+        tv_nsec: modified.nanos.into(),
+    };
+    let times = rustix::fs::Timestamps {
+        last_access: modified,
+        last_modification: modified,
+    };
+    let _ = rustix::fs::futimens(file, &times);
 }
 
 /// macOS marks what was loaded from the network, and asks before it starts such a program. The contents of a

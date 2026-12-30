@@ -288,7 +288,11 @@ impl Index {
         Some(at)
     }
 
-    /// What a link leads to, and everything else itself.
+    /// What a link leads to in the archive, and everything else itself.
+    pub fn resolve(&self, id: u32) -> Option<u32> {
+        self.follow(id, &mut 0)
+    }
+
     fn follow(&self, id: u32, links: &mut usize) -> Option<u32> {
         let node = self.node(id);
         let Some(link) = &node.link else {

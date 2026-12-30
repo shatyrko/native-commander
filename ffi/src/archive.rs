@@ -2,7 +2,8 @@
 
 use std::ffi::{OsStr, c_void};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::slice;
 
 use nc_core::archive::{self, Trouble};
 
@@ -10,6 +11,7 @@ use crate::bytes;
 use crate::error::NcError;
 use crate::guard::guarded;
 use crate::marks::NcBytes;
+use crate::ops::NcText;
 
 /// Asked from time to time during a long call; `false` ends it.
 pub type NcGoOn = Option<unsafe extern "C" fn(context: *mut c_void) -> bool>;
@@ -138,6 +140,71 @@ pub unsafe extern "C" fn nc_archive_unlock(
         let password = String::from_utf8_lossy(bytes(password, password_length));
         report(false, error, || {
             archive::unlock(path, &password).map(|()| true)
+        })
+    }
+}
+
+/// # Safety
+/// `paths` is null or points to `count` texts, and the bytes of each are readable.
+unsafe fn paths_of(paths: *const NcText, count: usize) -> Vec<PathBuf> {
+    if paths.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: promised by the caller.
+    let paths = unsafe { slice::from_raw_parts(paths, count) };
+    // SAFETY: promised by the caller, too.
+    let path = |text: &NcText| unsafe { self::path(text.bytes, text.length) }.to_owned();
+    paths.iter().map(path).collect()
+}
+
+/// Tells where `nc_archive_give_out` will put copies.
+///
+/// # Safety
+/// `paths` is null or points to `count` texts, and the bytes of each are readable. `folder` is null or
+/// points to `folder_length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_archive_places_outside(
+    paths: *const NcText,
+    count: usize,
+    folder: *const u8,
+    folder_length: usize,
+) -> NcBytes {
+    // SAFETY: the same promises.
+    let (paths, folder) = unsafe { (paths_of(paths, count), path(folder, folder_length)) };
+    guarded(NcBytes::empty(), || {
+        let places = archive::places_outside(&paths, folder);
+        let places: Vec<&[u8]> = (places.iter())
+            .map(|place| place.as_os_str().as_bytes())
+            .collect();
+        NcBytes::new(places.join(&0))
+    })
+}
+
+/// Copies files and folders out of their archives.
+///
+/// # Safety
+/// As for `nc_archive_places_outside`. `error` is null or writable, and `go_on` may be called with
+/// `context` during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_archive_give_out(
+    paths: *const NcText,
+    count: usize,
+    folder: *const u8,
+    folder_length: usize,
+    largest: u64,
+    go_on: NcGoOn,
+    context: *mut c_void,
+    error: *mut NcError,
+) -> bool {
+    // SAFETY: the same promises.
+    unsafe {
+        let (paths, folder) = (paths_of(paths, count), path(folder, folder_length));
+        report(false, error, || {
+            if !folder.is_absolute() {
+                return Err(Trouble::Missing);
+            }
+            let go_on = &mut || go_on.is_none_or(|go_on| go_on(context));
+            archive::give_out(&paths, folder, largest, go_on).map(|()| true)
         })
     }
 }
