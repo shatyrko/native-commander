@@ -132,7 +132,13 @@ jobs:
         # The core is only needed to join the parts, and that does not happen here.
         run: swift build --package-path macos --target NativeCommander
       - name: The tests
-        run: swift build --package-path macos --target NativeCommanderTests
+        # They are joined with the window, but never run. So an empty core is enough.
+        run: |
+          mkdir -p macos/build/core
+          echo | clang -x c -c - -o empty.o
+          ar -rc macos/build/core/libnative_commander.a empty.o
+          swift build --package-path macos --target NativeCommanderTests \
+            -Xlinker -undefined -Xlinker dynamic_lookup
 
   macos:
     name: macOS window (${{ matrix.system }})
