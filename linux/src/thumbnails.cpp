@@ -1,6 +1,7 @@
 #include "thumbnails.h"
 
 #include "archives.h"
+#include "folder_digest.h"
 #include "format.h"
 #include "stopwatch.h"
 
@@ -36,6 +37,8 @@ constexpr qsizetype usualRoom = qsizetype(128) * 1024 * 1024;
 constexpr int keptSide = 512;
 /// Making them again is not worth it below this.
 constexpr double slow = 40;
+/// A photograph has less. What is larger waits until somebody looks at it.
+constexpr quint64 mostFar = quint64(12) * 1024 * 1024;
 /// Bytes of a picture in an archive, which has to be unpacked before it can be read.
 constexpr quint64 mostUnpacked = quint64(64) * 1024 * 1024;
 constexpr qint64 mostOnDisk = qint64(200) * 1024 * 1024;
@@ -149,11 +152,16 @@ QImage make(const Thumbnails::Wish &wish, int side, const QString &folder) {
         if (const QImage kept = reader.read(); !kept.isNull())
             return fitted(kept, side);
     }
+    // Over a network nothing large is fetched only for a small picture, and nothing twice.
+    const bool far = isFarAway(wish.path);
+    if (far && wish.size > mostFar)
+        return {};
     const Stopwatch stopwatch;
-    QImage picture = read(wish.path, side);
-    if (!place.isEmpty() && !picture.isNull() && stopwatch.milliseconds() > slow) {
+    QImage picture = read(wish.path, far ? qMax(side, keptSide) : side);
+    if (!place.isEmpty() && !picture.isNull() && (far || stopwatch.milliseconds() > slow)) {
         // It was slow, so the bigger one is made at once: it will do for all sizes.
-        picture = read(wish.path, keptSide);
+        if (!far)
+            picture = read(wish.path, keptSide);
         if (picture.width() > keptSide || picture.height() > keptSide)
             picture =
                 picture.scaled(keptSide, keptSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);

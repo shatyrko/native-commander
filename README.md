@@ -68,8 +68,8 @@ Settings, tabs and the journal of the operations are in `~/.native-commander`.
 The windows hold no list of files. They ask the core for each row they draw.
 [docs/architecture.md](docs/architecture.md) explains the rules of the interface,
 [docs/operations.md](docs/operations.md) how files are copied, moved and thrown away,
-[docs/archives.md](docs/archives.md) what may come out of an archive, and
-[docs/terminal.md](docs/terminal.md) what a terminal may do.
+[docs/archives.md](docs/archives.md) what may come out of an archive, [docs/terminal.md](docs/terminal.md) what a terminal may do, and [docs/servers.md](docs/servers.md) how servers
+become folders.
 
 ## macOS
 

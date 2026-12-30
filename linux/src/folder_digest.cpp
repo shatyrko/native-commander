@@ -24,7 +24,24 @@ size_t length(const QByteArray &text) {
     return static_cast<size_t>(text.size());
 }
 
-/// Whether the files come over a network, or from a program that may do anything to get them.
+FolderFacts::Sum sumFrom(const NcSum &sum) {
+    return {sum.files, sum.bytes};
+}
+
+QList<FolderFacts::Entry> entriesFrom(const NcDigestEntry *first, size_t count) {
+    QList<FolderFacts::Entry> entries;
+    entries.reserve(static_cast<qsizetype>(count));
+    for (size_t i = 0; i < count; ++i) {
+        const NcDigestEntry &entry = first[i];
+        entries.append({QByteArray(reinterpret_cast<const char *>(entry.below),
+                                   static_cast<qsizetype>(entry.below_length)),
+                        sumFrom(entry.sum), entry.modified, entry.is_folder});
+    }
+    return entries;
+}
+
+} // namespace
+
 bool isFarAway(const QByteArray &folder) {
     struct statfs info{};
     if (::statfs(folder.constData(), &info) != 0)
@@ -43,24 +60,6 @@ bool isFarAway(const QByteArray &folder) {
         return false;
     }
 }
-
-FolderFacts::Sum sumFrom(const NcSum &sum) {
-    return {sum.files, sum.bytes};
-}
-
-QList<FolderFacts::Entry> entriesFrom(const NcDigestEntry *first, size_t count) {
-    QList<FolderFacts::Entry> entries;
-    entries.reserve(static_cast<qsizetype>(count));
-    for (size_t i = 0; i < count; ++i) {
-        const NcDigestEntry &entry = first[i];
-        entries.append({QByteArray(reinterpret_cast<const char *>(entry.below),
-                                   static_cast<qsizetype>(entry.below_length)),
-                        sumFrom(entry.sum), entry.modified, entry.is_folder});
-    }
-    return entries;
-}
-
-} // namespace
 
 FolderDigest::FolderDigest(const QByteArray &folder, Reach reach, QObject *parent)
     : QObject(parent), m_folder(folder) {

@@ -13,6 +13,9 @@
 class Listing;
 struct NcDigest;
 
+/// Whether a folder or file comes over a network, or from another program. Asks the disk.
+bool isFarAway(const QByteArray &path);
+
 /// What is in a folder and everything below it, as far as it is known.
 struct FolderFacts {
     struct Sum {
