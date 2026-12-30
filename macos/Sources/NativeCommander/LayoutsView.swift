@@ -173,17 +173,17 @@ struct LayoutsView: View {
     }
 }
 
-/// The panes of an arrangement as small tiles.
-struct ArrangementPicture: View {
+/// The panes of an arrangement as small tiles. Not a `Canvas`: that needs a graphics chip, which not every
+/// virtual computer has.
+struct ArrangementPicture: Shape {
     let arrangement: Arrangement
 
-    var body: some View {
-        Canvas { context, size in
-            let area = CGRect(origin: .zero, size: size)
-            for pane in arrangement.places(in: area, gap: 2, least: 1) {
-                context.fill(Path(roundedRect: pane, cornerRadius: 1.5), with: .foreground)
-            }
+    nonisolated func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for pane in arrangement.places(in: rect, gap: 2, least: 1) {
+            path.addRoundedRect(in: pane, cornerSize: CGSize(width: 1.5, height: 1.5))
         }
+        return path
     }
 }
 
