@@ -323,6 +323,17 @@ final class Operations {
         return plan
     }
 
+    /// For everything that is to be copied to one side of a comparison; 0 if that is impossible.
+    func plan(
+        _ comparison: OpaquePointer, to hand: Comparison.Hand, _ check: Check, problem: inout String
+    ) -> PlanID {
+        var error = NcError()
+        let plan = nc_comparison_plan(
+            engine, comparison, hand.rawValue, UInt32(check.rawValue), &error)
+        problem = plan == 0 ? message(of: error) : ""
+        return plan
+    }
+
     /// Another folder and name; the sources are not counted again. False if it is impossible.
     func change(
         _ plan: PlanID, destination: String, newName: String, problem: inout String

@@ -104,6 +104,9 @@ extension MainWindowController {
                 command("file.permissions", "Permissions…", "lock") {
                     $0.askForPermissions($0.table.chosenPaths)
                 }.possible(hasChosenOnDisk),
+                command("file.compare", "Compare Folders…", "arrow.left.arrow.right.square", "shift+cmd+f2") {
+                    $0.compareFolders()
+                }.possible { [weak self] in self?.panes.count ?? 0 > 1 },
                 command("file.checksums", "Checksums…", "checkmark.seal") { $0.showChecksums($0.chosenFiles) }
                     .possible { [weak self] in self?.hasChosenFiles == true },
                 command("file.sizes", "Calculate Folder Sizes", "sum", "shift+cmd+s") {

@@ -385,7 +385,10 @@ extension MainWindowController {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
-        alert.beginSheetModal(for: window)
+        // A sheet may be open that stays.
+        var host = window
+        while let next = host.attachedSheet { host = next }
+        alert.beginSheetModal(for: host)
     }
 
     private func names(_ paths: [String]) -> String {
@@ -449,6 +452,7 @@ extension MainWindowController {
         updateExpected()
         updateBar()
         sheet?.look()
+        (sheetModel as? ComparisonModel)?.lookAtPlans()
         lookAtQuiet()
     }
 
