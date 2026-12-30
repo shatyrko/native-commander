@@ -1,6 +1,7 @@
 #include "file_view.h"
 
 #include "controls.h"
+#include "dialog.h"
 #include "folder_view.h"
 #include "format.h"
 #include "highlighter.h"
@@ -16,6 +17,7 @@
 #include <QPlainTextEdit>
 #include <QPromise>
 #include <QScrollBar>
+#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QThreadPool>
@@ -152,6 +154,16 @@ void FileView::applyLooks() {
 // ---- Reading ----
 
 void FileView::showFile(const QByteArray &path) {
+    if (m_isEditing && path == m_path) {
+        m_editor->lookAgain();
+        return;
+    }
+    if (path != m_path)
+        m_isEditWanted = false;
+    if (m_isEditing) {
+        m_isEditing = false;
+        emit editingChanged();
+    }
     stopReading();
     if (path != m_path)
         m_folder->leave();
@@ -196,6 +208,11 @@ void FileView::checkAgain(const Loaded &kept) {
 }
 
 void FileView::showNothing(const QString &text) {
+    m_isEditWanted = false;
+    if (m_isEditing) {
+        m_isEditing = false;
+        emit editingChanged();
+    }
     stopReading();
     m_folder->leave();
     ++m_request;
@@ -272,10 +289,17 @@ void FileView::present(const Loaded &preview) {
         break;
     }
     emit changed();
+    if (std::exchange(m_isEditWanted, false))
+        beginEditing();
 }
 
 void FileView::showOnly(QWidget *widget) {
     m_content = widget;
+    if (m_editor) {
+        m_editor->setVisible(widget == m_editor);
+        if (widget != m_editor)
+            m_editor->close();
+    }
     for (QWidget *one : QList<QWidget *>{m_picture, m_text, m_page, m_folder, m_message})
         one->setVisible(one == widget);
 #ifdef NC_PDF
@@ -294,7 +318,10 @@ void FileView::presentText() {
         showOnly(m_page);
         // The page scrolls to its text cursor, which stands at the end of what was put in.
         m_page->setTextCursor(QTextCursor(m_page->document()));
-        m_page->verticalScrollBar()->setValue(0);
+        const TextEditor::Place place = m_placeAfter.value_or(TextEditor::Place{});
+        m_placeAfter.reset();
+        QScrollBar *bar = m_page->verticalScrollBar();
+        bar->setValue(qRound(place.share * (bar->maximum() + bar->pageStep())));
         return;
     }
     const bool prose = preview.language.isEmpty() && preview.kind == Preview::Kind::Text;
@@ -305,6 +332,11 @@ void FileView::presentText() {
                                 : QPlainTextEdit::NoWrap);
     m_text->setPlainText(preview.text);
     showOnly(m_text);
+    if (m_placeAfter) {
+        const QTextBlock block = m_text->document()->findBlockByNumber(m_placeAfter->line);
+        m_text->verticalScrollBar()->setValue(block.firstLineNumber());
+        m_placeAfter.reset();
+    }
 }
 
 void FileView::presentPdf() {
@@ -328,6 +360,81 @@ void FileView::presentPdf() {
     showOnly(m_message);
 }
 
+// ---- Changing it ----
+
+bool FileView::canEdit() const {
+    return m_shown && !m_isEditing && m_shown->path == m_path && m_shown->archive.isEmpty() &&
+           !m_shown->isCut &&
+           (m_shown->kind == Preview::Kind::Text || m_shown->kind == Preview::Kind::Markdown);
+}
+
+void FileView::edit() {
+    if (m_isEditing || m_path.isEmpty())
+        return;
+    // What is shown may still be the file before.
+    if (m_shown && m_shown->path == m_path)
+        beginEditing();
+    else
+        m_isEditWanted = true;
+}
+
+void FileView::beginEditing() {
+    if (!canEdit()) {
+        const bool isText =
+            m_shown->kind == Preview::Kind::Text || m_shown->kind == Preview::Kind::Markdown;
+        showProblem(window(), tr("This cannot be changed here"),
+                    !isText ? tr("Only texts can be changed here.")
+                    : m_shown->isCut
+                        ? tr("Only texts up to 2 MB can be changed here.")
+                        : tr("The file is in an archive. Copy it out of there to change it."));
+        return;
+    }
+    if (!m_editor) {
+        m_editor = new TextEditor(this);
+        m_editor->hide();
+        layout()->addWidget(m_editor);
+        connect(m_editor, &TextEditor::opened, this, [this] {
+            const bool isNew = !std::exchange(m_isEditing, true);
+            showOnly(m_editor);
+            if (isNew) {
+                m_editor->takeKeys();
+                emit editingChanged();
+            }
+            emit changed();
+        });
+        connect(m_editor, &TextEditor::notOpened, this, [this](const QString &problem) {
+            m_editor->close();
+            showProblem(window(), tr("This cannot be changed here"), problem);
+        });
+        connect(m_editor, &TextEditor::zoomWanted, this, &FileView::zoom);
+        connect(m_editor, &TextEditor::stateChanged, this, &FileView::factsChanged);
+    }
+    TextEditor::Place place;
+    if (m_content == m_text) {
+        place.line = m_text->cursorForPosition({0, 0}).blockNumber();
+    } else {
+        const QScrollBar *bar = m_page->verticalScrollBar();
+        place.share = static_cast<double>(bar->value()) / (bar->maximum() + bar->pageStep());
+    }
+    m_editor->setSourceShown(m_asSource);
+    m_editor->setZoom(m_textZoom);
+    m_editor->open(m_path, m_shown->language, m_shown->kind == Preview::Kind::Markdown, place);
+}
+
+void FileView::endEditing() {
+    if (!m_isEditing)
+        return;
+    m_placeAfter = m_editor->place();
+    m_isEditing = false;
+    emit editingChanged();
+    m_kept.removeIf([this](const Loaded &kept) { return kept->path == m_path; });
+    // The text stays until the file is read again.
+    stopReading();
+    ++m_request;
+    m_slow.start();
+    readNow();
+}
+
 // ---- What is known about it ----
 
 QStringList FileView::details() const {
@@ -342,11 +449,11 @@ QStringList FileView::details() const {
         details << (m_document->pageCount() == 1 ? tr("1 page")
                                                  : tr("%1 pages").arg(m_document->pageCount()));
 #endif
-    if (preview.lines > 0)
-        details << (preview.lines == 1 ? tr("1 line")
-                                       : tr("%1 lines")
-                                             .arg(formatCount(preview.lines) +
-                                                  (preview.isCut ? u"+"_s : QString())));
+    if (const qsizetype lines = m_isEditing ? m_editor->lines() : preview.lines; lines > 0)
+        details << (lines == 1
+                        ? tr("1 line")
+                        : tr("%1 lines")
+                              .arg(formatCount(lines) + (preview.isCut ? u"+"_s : QString())));
     return details;
 }
 
@@ -367,6 +474,8 @@ QStringList FileView::facts() const {
 }
 
 bool FileView::hasSource() const {
+    if (m_isEditing)
+        return m_editor->isPage();
     return m_shown && m_shown->kind == Preview::Kind::Markdown;
 }
 
@@ -374,7 +483,10 @@ void FileView::setSourceShown(bool source) {
     if (source == m_asSource)
         return;
     m_asSource = source;
-    if (hasSource()) {
+    if (m_isEditing) {
+        m_editor->setSourceShown(source);
+        emit changed();
+    } else if (hasSource()) {
         presentText();
         emit changed();
     }
@@ -438,6 +550,8 @@ void FileView::zoom(int by) {
     } else if (m_content != m_message) {
         m_textZoom = by == 0 ? 0 : qBound(-5, m_textZoom + by, 24);
         applyLooks();
+        if (m_editor)
+            m_editor->setZoom(m_textZoom);
         m_folder->setZoom(m_textZoom);
         if (m_content == m_page)
             presentText();

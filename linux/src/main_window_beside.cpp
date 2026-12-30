@@ -7,6 +7,7 @@
 #include "file_panel.h"
 #include "format.h"
 #include "permissions_dialog.h"
+#include "quick_view.h"
 #include "side_card.h"
 
 using namespace Qt::StringLiterals;
@@ -26,6 +27,15 @@ void MainWindow::setUpBeside() {
     m_preview = new FilePanel(m_previewCard);
     m_previewCard->hide();
     connect(m_preview, &FilePanel::closeWanted, this, [this] { setPreviewShown(false); });
+    connect(m_preview->view(), &FileView::editingChanged, this, [this] {
+        m_preview->setHint(m_preview->isEditing() ? tr("Ctrl+S  save     Esc  back to reading")
+                                                  : QString());
+        if (m_preview->isEditing())
+            return;
+        list()->setFocus();
+        // The cursor may have gone to another file in the meantime.
+        m_follow.start();
+    });
     m_preview->view()->setCountsFarFolders(false);
     connect(m_preview->view(), &FileView::pathWanted, this, &MainWindow::goTo);
     connect(m_preview, &FilePanel::openWanted, this,
@@ -52,7 +62,21 @@ void MainWindow::setUpBeside() {
         .on = [this] { return m_store.settings.inspectorShown; };
 }
 
+/// Changes the text under the cursor where it is shown, or in Quick View if it is not.
+void MainWindow::editHere() {
+    if (m_previewCard->isVisible()) {
+        lookBeside();
+        m_preview->view()->edit();
+    } else if (QuickView *view = showQuickView(viewedIn(list()))) {
+        view->panel()->view()->edit();
+    }
+}
+
 void MainWindow::setPreviewShown(bool shown) {
+    if (!shown && m_preview->isEditing()) {
+        m_preview->leaveEditor([this] { setPreviewShown(false); });
+        return;
+    }
     m_previewShown = shown;
     if (shown) {
         // It needs a second place beside the list.
@@ -86,7 +110,8 @@ void MainWindow::lookBeside() {
     const QByteArray cursor = list()->cursorPath();
     const QByteArray path = cursor.isEmpty() ? QByteArray() : joined(folder, cursor);
 
-    if (m_previewShown) {
+    // What is not saved stays, wherever the cursor goes.
+    if (m_previewShown && !m_preview->isUnsaved()) {
         m_preview->setPath(path);
         if (path.isEmpty())
             m_preview->view()->showNothing(tr("The file under the cursor is shown here"));

@@ -127,6 +127,11 @@ QuickView::QuickView(QWidget *window, std::unique_ptr<ViewedFiles> files)
     connect(m_wideButton, &IconButton::clicked, this, [this] { setWide(!m_wide); });
     connect(m_panel->view(), &FileView::changed, this, &QuickView::presented);
     connect(m_panel->view(), &FileView::pathWanted, this, &QuickView::pathWanted);
+    connect(m_panel->view(), &FileView::editingChanged, this, [this] {
+        updateHint();
+        if (!m_panel->isEditing() && !m_closing)
+            setFocus();
+    });
     window->installEventFilter(this);
 
     m_wait.setSingleShot(true);
@@ -141,6 +146,9 @@ QuickView::QuickView(QWidget *window, std::unique_ptr<ViewedFiles> files)
             return;
         }
         m_card->show();
+        // A field that nobody sees cannot have the keys.
+        if (m_panel->isEditing())
+            m_panel->view()->editor()->takeKeys();
         update();
     });
 }
@@ -161,6 +169,10 @@ void QuickView::open() {
 void QuickView::done() {
     if (m_closing)
         return;
+    if (m_panel->isEditing()) {
+        m_panel->leaveEditor([this] { done(); });
+        return;
+    }
     m_closing = true;
     m_wait.stop();
     if (m_before)
@@ -185,14 +197,21 @@ void QuickView::openIt() {
 }
 
 void QuickView::updateHint() {
+    if (m_panel->isEditing()) {
+        m_panel->setHint(tr("Ctrl+S  save     Esc  back to reading"));
+        return;
+    }
     const bool folder = shown() && shown()->kind == Preview::Kind::Folder;
     m_panel->setHint(folder && followsPane()
                          ? tr("←  →  next file     Backspace  the folder around it     O  open")
+                     : m_panel->view()->canEdit()
+                         ? tr("←  →  next file     O  open     E  edit     F  fill the window")
                          : tr("←  →  next file     O  open     F  fill the window"));
 }
 
 void QuickView::catchUp() {
-    if (!m_going && !m_closing && !m_files->path().isEmpty() && m_files->path() != m_path)
+    if (!m_going && !m_closing && !m_panel->isEditing() && !m_files->path().isEmpty() &&
+        m_files->path() != m_path)
         look();
 }
 
@@ -315,7 +334,8 @@ bool QuickView::event(QEvent *event) {
 
 void QuickView::keyPressEvent(QKeyEvent *event) {
     event->accept();
-    if (m_panel->view()->handleKey(event))
+    // The rest of the keys would do something else than whoever writes expects.
+    if (m_panel->isEditing() || m_panel->view()->handleKey(event))
         return;
     switch (latinKey(event)) {
     case Qt::Key_Escape:
@@ -335,6 +355,9 @@ void QuickView::keyPressEvent(QKeyEvent *event) {
     case Qt::Key_Enter:
     case Qt::Key_O:
         openIt();
+        return;
+    case Qt::Key_E:
+        m_panel->view()->edit();
         return;
     case Qt::Key_Backspace:
         if (followsPane() && m_path != "/")

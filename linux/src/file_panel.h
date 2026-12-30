@@ -20,6 +20,13 @@ public:
     void addButton(QWidget *button);
     void setHint(const QString &hint);
     void switchView();
+
+    bool isEditing() const { return m_view->isEditing(); }
+    /// Whether something would be lost if the panel went away.
+    bool isUnsaved() const { return isEditing() && m_view->editor()->isUnsaved(); }
+    /// Goes on with `then` when the editor is closed. If something is not saved, the person decides
+    /// about it, and may also stay.
+    void leaveEditor(const std::function<void()> &then = [] {});
     /// What the panel needs around the file itself.
     QSize around() const;
     int titleHeight() const;
@@ -46,6 +53,8 @@ private:
     Choice *m_views;
     IconButton *m_smaller;
     IconButton *m_larger;
+    IconButton *m_edit;
+    Button *m_save;
     Button *m_open;
     IconButton *m_close;
     Label *m_facts;

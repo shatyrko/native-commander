@@ -35,4 +35,4 @@ $lib/gvfsd &
 sleep 1
 $lib/gvfsd-fuse $XDG_RUNTIME_DIR/gvfs -f &
 sleep 1
-/tmp/program $NC_ONLY
+QT_QPA_PLATFORM=offscreen /tmp/program $NC_ONLY

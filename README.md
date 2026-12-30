@@ -44,6 +44,9 @@ The first version is nearly done on both systems and has not been released yet.
 - **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
+- **Texts are changed where they are shown**: `E` in Quick View, or `Shift+F3`. Markdown looks like the finished page
+  while you write, and only the line with the cursor shows its signs. The ends of the lines, the permissions and
+  everything else about the file stay as they are. This is only on Linux so far.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.

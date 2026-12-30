@@ -71,6 +71,11 @@ row takes well below a microsecond, and a sort sends nothing across the border a
   counted only if the person asks for that.
 - **Windows inside of the window.** Questions, Quick View and the palette are drawn over the panes and take
   the keys until they are closed.
+- **Changing a text** (`TextEditor`) happens in place of the view that shows it. The core reads and writes the file
+  in the background: it keeps the ends of lines, permissions, attributes and links, writes a new file beside the old
+  one and changes their names, and says if somebody else was faster. A text that would not come back the same
+  from the field cannot be changed at all. `MarkdownStyler` only makes the signs of Markdown tiny; the text in the
+  field is always the text of the file. A preview with something unsaved stays, wherever the cursor goes.
 - **The list holds still** while a menu is open, files are dragged or a name is changed. Changes of the
   folder wait until then.
 - **Operations** (`Operations`) sends commands to the engine of the core and asks it for a picture of all jobs a

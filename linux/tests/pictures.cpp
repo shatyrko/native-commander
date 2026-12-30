@@ -335,6 +335,33 @@ int main(int argc, char *argv[]) {
         window.commands().run(u"file.sizes"_s);
         QTest::qWait(300);
     });
+    for (const auto &[name, mode] : {std::pair(u"edit-page"_s, Theme::Mode::Dark),
+                                     std::pair(u"edit-page-light"_s, Theme::Mode::Light)}) {
+        Theme::the().setMode(mode);
+        window.pane(0)->list()->setCursorPath("README.md");
+        QuickView *view = nullptr;
+        picture(name, [&] {
+            window.commands().run(u"file.editHere"_s);
+            QTest::qWait(900);
+            view = window.findChild<QuickView *>();
+            for (int i = 0; i < 2; ++i)
+                QTest::keyClick(window.focusWidget(), Qt::Key_Down);
+            QTest::keyClicks(window.focusWidget(), u"Nearly "_s);
+            QTest::qWait(100);
+        });
+        picture(name + u"-question"_s, [&] {
+            if (view)
+                view->done();
+        });
+        for (auto *dialog : window.findChildren<Dialog *>())
+            dialog->done();
+        if (view) {
+            view->panel()->view()->endEditing();
+            view->done();
+        }
+        QTest::qWait(300);
+    }
+    Theme::the().setMode(Theme::Mode::Dark);
     window.pane(0)->open(QFile::encodeName(projects.path()), "Boats");
     wait();
     picture(u"folder-beside"_s, [&] {

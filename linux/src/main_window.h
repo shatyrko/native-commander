@@ -25,6 +25,7 @@ class FilesOutside;
 class JobBar;
 class JobPanel;
 class Notice;
+class QuickView;
 class SideCard;
 class Shelf;
 class ShelfEdge;
@@ -137,6 +138,7 @@ private:
     void setUpBeside();
     void followCursor();
     void lookBeside();
+    void editHere();
     void setPaneCount(int count);
     void updateDestination();
     void walkInStep(const Pane *leader, const QByteArray &from, const QByteArray &to);
@@ -153,7 +155,7 @@ private:
     void openFile(const QByteArray &path);
     void openPath(const QByteArray &path);
     void editFile(const QByteArray &path);
-    void showQuickView(std::unique_ptr<ViewedFiles> files);
+    QuickView *showQuickView(std::unique_ptr<ViewedFiles> files);
     void goTo(const QByteArray &path);
 
     void addShelfCommands();

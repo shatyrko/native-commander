@@ -1,12 +1,14 @@
 #pragma once
 
 #include "preview.h"
+#include "text_editor.h"
 
 #include <QTimer>
 #include <QWidget>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class FolderView;
 class Highlighter;
@@ -19,8 +21,8 @@ class QPlainTextEdit;
 class QTextBrowser;
 
 /// Shows what is in one file: a picture, a text, a finished page of Markdown, a PDF, what fills a
-/// folder, or a few words about it. It has no buttons and never takes the keys. Files are read in
-/// the background.
+/// folder, or a few words about it. It has no buttons, and takes the keys only while somebody
+/// changes a text. Files are read in the background.
 class FileView : public QWidget {
     Q_OBJECT
 
@@ -51,6 +53,15 @@ public:
     bool isSourceShown() const { return m_asSource; }
     void setSourceShown(bool source);
 
+    /// Whether what is shown is a whole text that lies on a disk.
+    bool canEdit() const;
+    /// Opens the editor in place of the text, as soon as the text is there.
+    void edit();
+    /// Shows the file again as it is on the disk. What is not saved is lost.
+    void endEditing();
+    bool isEditing() const { return m_isEditing; }
+    TextEditor *editor() const { return m_editor; }
+
     bool canZoom() const;
     /// 1 larger, -1 smaller, 0 the usual size.
     void zoom(int by);
@@ -64,6 +75,8 @@ signals:
     void changed();
     /// It is the same file, but for example the zoom is different.
     void factsChanged();
+    /// The editor has come or is about to go, so somebody else may need the keys.
+    void editingChanged();
     /// Somebody wants to go to something inside of the folder.
     void pathWanted(const QByteArray &path);
 
@@ -78,6 +91,7 @@ private:
     void presentText();
     void presentPdf();
     void showOnly(QWidget *widget);
+    void beginEditing();
     void applyLooks();
 
     int m_request = 0;
@@ -97,7 +111,12 @@ private:
     Label *m_message;
     QPdfDocument *m_document = nullptr;
     QPdfView *m_pages = nullptr;
-    QWidget *m_content = nullptr; ///< The one of these that is shown.
+    QWidget *m_content = nullptr;   ///< The one of these that is shown.
+    TextEditor *m_editor = nullptr; ///< Made when somebody needs it.
+    bool m_isEditing = false;
+    bool m_isEditWanted = false;
+    /// Where the person was in the text that was changed just now.
+    std::optional<TextEditor::Place> m_placeAfter;
     bool m_asSource = false;
     int m_textZoom = 0;
 };

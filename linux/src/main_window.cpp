@@ -331,6 +331,10 @@ void MainWindow::addFileCommands() {
              [this] { active()->countSizes(); })
         .possible = [this] { return active()->canCountSizes(); };
     m_commands
+        .add(u"file.editHere"_s, file, tr("Edit Text Here"), Icon::Pencil, u"Shift+F3"_s,
+             [this] { editHere(); })
+        .possible = onFile;
+    m_commands
         .add(u"file.edit"_s, file, tr("Open in Editor"), Icon::Pencil, u"F4"_s,
              [this] { editFile(joined(active()->folder(), list()->cursorPath())); })
         .possible = onFile;
@@ -884,9 +888,9 @@ void MainWindow::openFile(const QByteArray &path) {
     });
 }
 
-void MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
+QuickView *MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
     if (files->path().isEmpty())
-        return;
+        return nullptr;
     auto *view = new QuickView(this, std::move(files));
     connect(view, &QuickView::openWanted, this, [this](const QByteArray &path) {
         if (path == joined(active()->folder(), list()->cursorPath()))
@@ -909,6 +913,7 @@ void MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
         });
     });
     view->open();
+    return view;
 }
 
 /// Shows the folder around something, with the cursor on it.
@@ -1267,7 +1272,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
                 else if (Archives::isName(exactName(*row)))
                     ids << "file.openOutside";
             }
-            addAll(ids << "go.reveal" << "file.view" << "file.edit" << "tab.newFromFolder"
+            addAll(ids << "go.reveal" << "file.view" << "file.editHere" << "file.edit" << "tab.newFromFolder"
                        << "go.inOther");
         }
         if (marks.folders > 0 || (marks.count == 0 && row && row->kind == NC_KIND_FOLDER))

@@ -11,6 +11,7 @@
 #include "copy_dialog.h"
 #include "dialog.h"
 #include "files_outside.h"
+#include "file_panel.h"
 #include "format.h"
 #include "history_window.h"
 #include "job_panel.h"
@@ -599,6 +600,11 @@ void MainWindow::markFailed(const QList<QByteArray> &paths) {
 
 /// Before the window closes. True if nothing is going on, or the person wants to quit anyway.
 bool MainWindow::mayQuit() {
+    for (FilePanel *panel : findChildren<FilePanel *>())
+        if (panel->isUnsaved()) {
+            panel->leaveEditor([this] { close(); });
+            return false;
+        }
     m_operations.refresh();
     if (m_quitAnyway)
         return true;

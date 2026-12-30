@@ -6,9 +6,11 @@
 #include "format.h"
 #include "listing.h"
 #include "operations.h"
+#include "text_editor.h"
 
 #include <QDir>
 #include <QFile>
+#include <QPlainTextEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -189,6 +191,31 @@ private slots:
         QVERIFY(QFileInfo::exists(there(u"box/large"_s)));
     }
 
+    void aTextIsSavedThere() {
+        put(u"texts/notes.txt"_s, "one\r\ntwo\r\n");
+        QVERIFY(QFile::setPermissions(there(u"texts/notes.txt"_s),
+                                      QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto permissions = QFile::permissions(there(u"texts/notes.txt"_s));
+        TextEditor editor;
+        QSignalSpy opened(&editor, &TextEditor::opened);
+        editor.open(here(u"texts/notes.txt"_s), {}, false, {});
+        QTRY_COMPARE(opened.count(), 1);
+        auto *field = editor.findChild<QPlainTextEdit *>();
+        for (const char *word : {"first ", "second "}) {
+            field->insertPlainText(QString::fromLatin1(word));
+            bool isSaved = false;
+            editor.save([&](bool saved) { isSaved = saved; });
+            QTRY_VERIFY(isSaved);
+            QVERIFY(!editor.isUnsaved());
+        }
+        QCOMPARE(read(there(u"texts/notes.txt"_s)), "first second one\r\ntwo\r\n");
+        QCOMPARE(QFile::permissions(there(u"texts/notes.txt"_s)), permissions);
+        // Nothing else is left there.
+        QCOMPARE(QDir(there(u"texts"_s))
+                     .entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot),
+                 QStringList{u"notes.txt"_s});
+    }
+
     void aNameThatIsTakenStays() {
         Operations operations(QFile::encodeName(m_data.path()));
         put(u"one"_s, "one");
@@ -213,5 +240,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(ServersRealTest)
+QTEST_MAIN(ServersRealTest)
 #include "servers_real_test.moc"
