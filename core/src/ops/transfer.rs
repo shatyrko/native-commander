@@ -18,7 +18,7 @@ mod unpack;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{CString, OsStr, OsString};
 use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -1541,7 +1541,11 @@ impl<'w> Transfer<'w> {
                 let name = self.tree.name(node);
                 let from = |error| self.source_failed(node, error);
                 let info = sys::info_at(&*outside, name).map_err(from)?;
-                (info, readlinkat(&*outside, name, Vec::new()).map_err(from)?)
+                let text = match self.tree.disguised(node) {
+                    Some(text) => CString::new(text.as_bytes()).map_err(|_| Errno::INVAL),
+                    None => readlinkat(&*outside, name, Vec::new()),
+                };
+                (info, text.map_err(from)?)
             }
         };
         let unfinished = self.unfinished_name(node);
@@ -2221,7 +2225,11 @@ impl<'w> Transfer<'w> {
             from: self.tree.path(node),
             to: self.target_path(node),
         });
-        sys::remove_file(&*folder, self.tree.name(node)).map_err(|error| {
+        let removed = match self.tree.disguised(node) {
+            Some(_) => sys::remove_disguised(&*folder, name),
+            None => sys::remove_file(&*folder, name),
+        };
+        removed.map_err(|error| {
             let path = self.tree.path(node);
             self.worker.void_after(fact, &path, error);
             self.source_failed(node, error)

@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::thread;
 
+use crate::disguised::Truth;
 use crate::entry::{Entry, Kind, Target, Timestamp};
 
 /// Below this many entries per thread, starting a thread costs more than it saves.
@@ -43,6 +44,7 @@ pub fn read_folder(path: &Path, options: ReadOptions) -> io::Result<Folder> {
     }
     let mut found = Vec::new();
     let mut complete = true;
+    let truth = Truth::of_path(path);
     let items = match fs::read_dir(path) {
         // A file is on the way: this may be a folder in an archive.
         Err(error) if error.raw_os_error() == Some(libc::ENOTDIR) => {
@@ -66,7 +68,7 @@ pub fn read_folder(path: &Path, options: ReadOptions) -> io::Result<Folder> {
         threads => threads,
     };
     let threads = wanted.min(found.len() / ENTRIES_PER_THREAD).max(1);
-    let entries = if threads == 1 {
+    let mut entries = if threads == 1 {
         describe_all(path, &found)
     } else {
         let part = found.len().div_ceil(threads);
@@ -85,7 +87,25 @@ pub fn read_folder(path: &Path, options: ReadOptions) -> io::Result<Folder> {
             entries
         })
     };
+    if let Truth::Links(_) = truth {
+        for entry in &mut entries {
+            if truth.link(entry.name()).is_some() {
+                reveal(entry);
+            }
+        }
+    }
     Ok(Folder { entries, complete })
+}
+
+/// Its file system shows this link as the thing it leads to.
+fn reveal(entry: &mut Entry) {
+    entry.target = match entry.kind {
+        Kind::Folder => Target::Folder,
+        Kind::Symlink => entry.target,
+        Kind::File | Kind::Other => Target::File,
+    };
+    entry.kind = Kind::Symlink;
+    entry.size = None;
 }
 
 fn describe_all(folder: &Path, items: &[DirEntry]) -> Vec<Entry> {

@@ -15,6 +15,7 @@ use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder, Sink
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
 use crate::archive::{self, Index, State};
+use crate::disguised::Truths;
 use crate::entry::{Entry, Kind, LineFound};
 use crate::listing::Listing;
 use crate::names::fold;
@@ -134,6 +135,7 @@ struct Shared {
     cut_off: AtomicBool,
     version: AtomicU64,
     found: Mutex<Vec<Found>>,
+    truths: Truths,
 }
 
 #[derive(Debug)]
@@ -196,6 +198,7 @@ impl Search {
             cut_off: AtomicBool::new(false),
             version: AtomicU64::new(0),
             found: Mutex::new(Vec::new()),
+            truths: Truths::default(),
         });
         let walk = walk_for(folder, query);
         let of_worker = Arc::clone(&shared);
@@ -451,6 +454,8 @@ fn look(walk: &WalkBuilder, tests: &Arc<Tests>, shared: &Arc<Shared>) {
             match item {
                 Ok(item) if item.depth() == 0 => {}
                 Ok(item) => {
+                    let is_folder = item.file_type().is_some_and(|kind| kind.is_dir());
+                    let is_closed = is_folder && !shared.truths.is_folder(item.path());
                     shared.looked_at.fetch_add(1, Ordering::Relaxed);
                     if let Some(entry) = test(&item, tests, matcher.as_ref(), &mut searcher, shared)
                     {
@@ -467,6 +472,9 @@ fn look(walk: &WalkBuilder, tests: &Arc<Tests>, shared: &Arc<Shared>) {
                             };
                             look_into(&place, tests, matcher.as_ref(), shared);
                         }
+                    }
+                    if is_closed {
+                        return WalkState::Skip;
                     }
                 }
                 Err(_) => shared.miss(1),

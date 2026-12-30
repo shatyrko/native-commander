@@ -4,6 +4,7 @@
 //! contains. So everything inside a folder is one piece of the list, and skipping a folder is one
 //! addition. Reading the list backwards gives the contents before their folder.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -17,6 +18,7 @@ use rustix::io::Errno;
 
 use super::sys::{self, Info, Item, Result};
 use crate::archive::{self, Index, Trouble};
+use crate::disguised::Truth;
 use crate::entry::{Kind, Timestamp};
 use crate::names::fold;
 use crate::pattern::Pattern;
@@ -87,6 +89,8 @@ pub struct Tree {
     packed: Vec<Option<std::result::Result<Arc<Index>, Trouble>>>,
     /// How many files and folders are not here, because nobody wants them.
     left_out: u64,
+    /// Links that their file system shows as something else, with the text in them.
+    disguised: HashMap<u32, OsString>,
 }
 
 /// How much was found so far.
@@ -134,6 +138,7 @@ struct Level {
     /// `None` if it was closed to save open files.
     folder: Option<Rc<OwnedFd>>,
     left: vec::IntoIter<OsString>,
+    truth: Truth,
 }
 
 /// More open folders than this are closed and opened again when they are needed.
@@ -170,15 +175,24 @@ impl Tree {
         let mut tree = Self::default();
         let mut found = Found::default();
         // Usually all sources are in one folder.
-        let mut last: Option<(&Path, Result<OwnedFd>)> = None;
+        let mut last: Option<(&Path, Result<OwnedFd>, Truth)> = None;
         for source in sources {
             let (outside, name) = split(source)?;
             let node = tree.next();
             tree.outside.push(outside.to_owned());
             tree.tops.push(node);
-            let folder = match &mut last {
-                Some((path, folder)) if *path == outside => folder,
-                last => &last.insert((outside, sys::open_folder(outside))).1,
+            let (folder, truth) = match &mut last {
+                Some((path, folder, truth)) if *path == outside => (&*folder, &*truth),
+                last => {
+                    let folder = sys::open_folder(outside);
+                    let truth = match &folder {
+                        // Whoever only renames does not have to know.
+                        Ok(folder) if depth != Depth::Sources => Truth::of(folder),
+                        _ => Truth::Plain,
+                    };
+                    let (_, folder, truth) = last.insert((outside, folder, truth));
+                    (&*folder, &*truth)
+                }
             };
             if unpack || matches!(folder, Err(Errno::NOTDIR)) {
                 if let Some((archive, inside)) = archive::split(source) {
@@ -201,7 +215,7 @@ impl Tree {
                 }
             };
             let info = sys::info_at(folder, name);
-            tree.add(OUTSIDE, name, info, Some(folder));
+            tree.add_true(OUTSIDE, name, info, folder, truth);
             if depth == Depth::Sources {
                 // Without a look inside, a folder counts as one thing.
                 tree.nodes[node as usize].files = 1;
@@ -219,7 +233,13 @@ impl Tree {
         tree.outside.push(PathBuf::new());
         tree.tops.push(0);
         tree.packed.push(None);
-        tree.add(OUTSIDE, name, sys::info_at(folder, name), None);
+        tree.add_true(
+            OUTSIDE,
+            name,
+            sys::info_at(folder, name),
+            folder,
+            &Truth::of(folder),
+        );
         let look = Look {
             depth: Depth::OneDisk,
             unpack: false,
@@ -346,7 +366,9 @@ impl Tree {
                 Err(Errno::NOENT) => continue,
                 info => info,
             };
-            let node = self.add(parent, &name, info, Some(&folder));
+            let truth = std::mem::replace(&mut level.truth, Truth::Plain);
+            let node = self.add_true(parent, &name, info, &folder, &truth);
+            level.truth = truth;
             self.count(node, found);
             if self.node(node).is_folder() && self.node(node).trouble().is_none() {
                 levels.extend(self.enter(node, &folder, look, found));
@@ -396,6 +418,7 @@ impl Tree {
                 found.left_out += gone;
                 Some(Level {
                     node,
+                    truth: Truth::of(&folder),
                     folder: Some(Rc::new(folder)),
                     left: names.into_iter(),
                 })
@@ -428,6 +451,28 @@ impl Tree {
             .ok()
             .filter(|&next| next < OUTSIDE)
             .expect("fewer than four billion files")
+    }
+
+    /// Adds something of which the file system may hide that it is a link.
+    fn add_true(
+        &mut self,
+        parent: u32,
+        name: &OsStr,
+        mut info: Result<Info>,
+        folder: &OwnedFd,
+        truth: &Truth,
+    ) -> u32 {
+        let link = truth.link(name);
+        if let (Ok(info), Some(_)) = (&mut info, link) {
+            info.kind = Kind::Symlink;
+        }
+        let node = self.add(parent, name, info, Some(folder));
+        if let Some(link) = link {
+            self.disguised.insert(node, link.to_owned());
+        } else if matches!(truth, Truth::Unknown) && self.node(node).is_folder() {
+            self.nodes[node as usize].trouble = Errno::OPNOTSUPP.raw_os_error();
+        }
+        node
     }
 
     fn add(
@@ -482,6 +527,11 @@ impl Tree {
         self.names.extend_from_slice(name.as_bytes());
         self.nodes.push(node);
         index
+    }
+
+    /// The text in a link that its file system shows as something else.
+    pub fn disguised(&self, node: u32) -> Option<&OsStr> {
+        self.disguised.get(&node).map(OsString::as_os_str)
     }
 
     /// Everything inside the folder is known: adds it up.

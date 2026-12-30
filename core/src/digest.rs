@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
+use crate::disguised::Truths;
 use crate::entry::Timestamp;
 use crate::order::extension;
 use crate::read::modified;
@@ -165,6 +166,7 @@ struct Shared {
     counted: Mutex<Counted>,
     /// Files with several names that were counted already.
     several: Mutex<HashSet<(u64, u64)>>,
+    truths: Truths,
 }
 
 #[derive(Debug, Default)]
@@ -340,11 +342,13 @@ impl Digest {
         let folder = std::fs::canonicalize(folder)?;
         let disk = std::fs::metadata(&folder)?.dev();
         let mut chosen = HashMap::new();
+        let truths = Truths::default();
         for path in inside {
             let Ok(metadata) = std::fs::symlink_metadata(folder.join(path)) else {
                 continue;
             };
-            if metadata.is_dir() && (other_disks || metadata.dev() == disk) {
+            let is_wanted = metadata.is_dir() && (other_disks || metadata.dev() == disk);
+            if is_wanted && truths.is_folder(&folder.join(path)) {
                 chosen.insert(path.clone(), metadata.dev());
             }
         }
@@ -365,6 +369,7 @@ impl Digest {
             other_disks: AtomicU64::new(0),
             counted: Mutex::default(),
             several: Mutex::default(),
+            truths: Truths::default(),
         });
         let worker = thread::Builder::new().name("digest".to_owned()).spawn({
             let shared = shared.clone();
@@ -527,6 +532,15 @@ fn visit(
     }
     if item.depth() == 0 {
         return WalkState::Continue;
+    }
+    if metadata.is_dir() && !shared.truths.is_folder(item.path()) {
+        // In truth this is a link, or nobody knows.
+        let link = Sum { files: 1, bytes: 0 };
+        match &shared.chosen {
+            Some(chosen) => counted.file_in(chosen, below, link),
+            None => counted.total.add(link),
+        }
+        return WalkState::Skip;
     }
     if metadata.is_dir() {
         let start = below.ancestors().nth(item.depth());

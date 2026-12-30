@@ -253,6 +253,15 @@ pub fn remove_file(folder: impl AsFd, name: &OsStr) -> Result<()> {
     fs::unlinkat(folder, name, AtFlags::empty())
 }
 
+/// Removes a link that its file system shows as something else. Such a one that leads to a folder is taken
+/// for a folder here too, but only the link goes.
+pub fn remove_disguised(folder: impl AsFd, name: &OsStr) -> Result<()> {
+    match remove_file(&folder, name) {
+        Err(Errno::ISDIR) => remove_folder(folder, name),
+        other => other,
+    }
+}
+
 /// Removes a folder, only if it is empty.
 pub fn remove_folder(folder: impl AsFd, name: &OsStr) -> Result<()> {
     match fs::unlinkat(folder, name, AtFlags::REMOVEDIR) {

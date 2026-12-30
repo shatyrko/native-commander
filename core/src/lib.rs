@@ -9,6 +9,7 @@
 
 pub mod archive;
 mod digest;
+mod disguised;
 mod entry;
 mod holders;
 mod listing;
@@ -26,6 +27,7 @@ mod tree;
 mod visits;
 
 pub use digest::{Digest, FileClass, FileFact, Part, Sum, Summary};
+pub use disguised::{LinkTeller, Links, tell_links_with};
 pub use entry::{Entry, Kind, LineFound, Target, Timestamp};
 pub use holders::{Holder, Whose, who_holds};
 pub use listing::Listing;

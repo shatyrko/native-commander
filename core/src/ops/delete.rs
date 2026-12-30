@@ -47,7 +47,9 @@ pub fn remove_tree(folder: &OwnedFd, name: &OsStr) -> Result<()> {
         let removed = folders
             .get(&tree, parent_of(&tree, node), &way)
             .and_then(|parent| {
-                if tree.node(node).is_folder() {
+                if tree.disguised(node).is_some() {
+                    sys::remove_disguised(&*parent, tree.name(node))
+                } else if tree.node(node).is_folder() {
                     sys::remove_folder(&*parent, tree.name(node))
                 } else {
                     sys::remove_file(&*parent, tree.name(node))
@@ -235,7 +237,11 @@ impl Removal<'_> {
             self.folders.forget(super::tree::Key::Node(node));
             sys::remove_folder(&*folder, name)
         } else {
-            match sys::remove_file(&*folder, name) {
+            let removed = match self.tree.disguised(node) {
+                Some(_) => sys::remove_disguised(&*folder, name),
+                None => sys::remove_file(&*folder, name),
+            };
+            match removed {
                 // It is gone already, which is what the person wants.
                 Err(Errno::NOENT) => Ok(()),
                 other => other,
