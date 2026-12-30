@@ -621,20 +621,27 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
         let path = previewed[index]
         if previewedShelf == nil, let listing = table.listing, table.isChoicePacked {
             let chosen = listing.chosen
-            if chosen.indices.contains(index), listing.isPacked(chosen[index]) { return outsidePreview(of: path) }
+            if chosen.indices.contains(index), listing.isPacked(chosen[index]) {
+                return outsidePreview(of: path, isPacked: true)
+            }
         }
-        return URL(fileURLWithPath: path) as NSURL
+        return LookPage.isPossible(path)
+            ? outsidePreview(of: path, isPacked: false) : URL(fileURLWithPath: path) as NSURL
     }
 
-    /// What Quick Look shows of a file in an archive: a copy, as soon as there is one.
-    private func outsidePreview(of path: String) -> OutsidePreview {
+    /// What Quick Look shows of a file in an archive, or of one that it does not know: a copy or a page, as soon
+    /// as there is one.
+    private func outsidePreview(of path: String, isPacked: Bool) -> OutsidePreview {
         if let known = outside[path] { return known }
         let item = OutsidePreview(path)
         outside[path] = item
         let goOn = item.goOn
         Task { [weak self] in
             let taken = await Paths.inBackground {
-                Result { try Archives.takeOut(path, atMost: FilesOutside.largest, goOn) }
+                Result { () throws -> String in
+                    let file = isPacked ? try Archives.takeOut(path, atMost: FilesOutside.largest, goOn) : path
+                    return LookPage.isPossible(path) ? LookPage.place(for: file, named: nameOf(path), goOn) : file
+                }
             }
             guard let self, outside[path] === item else { return }
             switch taken {
@@ -679,7 +686,7 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
     }
 }
 
-/// A file in an archive for Quick Look, which shows that it is waiting until there is a copy.
+/// A file for Quick Look that has to be made first. Until then it shows that it is waiting.
 final class OutsidePreview: NSObject, QLPreviewItem {
     let goOn = Archives.GoOn()
     var place: URL?

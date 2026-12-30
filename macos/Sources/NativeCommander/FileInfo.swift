@@ -17,6 +17,7 @@ final class FileInfoModel {
     enum Contents: Equatable {
         /// The file itself, or a copy of one that is in an archive.
         case at(String)
+        case model(Model3D)
         case unpacking
         case locked
         case not(String)
@@ -97,7 +98,7 @@ final class FileInfoModel {
         if self.brief != brief { self.brief = brief }
         if case .file(let before) = shown, before.path == facts.path {
             // Of a file in an archive perhaps nobody wanted to see the contents, or there was no password.
-            let isOpen = facts.isPacked && takingOut == nil && (contents == .locked || contents == .unpacking)
+            let isOpen = takingOut == nil && (contents == .locked || contents == .unpacking)
             if before == facts, !isOpen { return }
             if before.modified != facts.modified || before.size != facts.size { version += 1 }
         }
@@ -108,11 +109,13 @@ final class FileInfoModel {
         shown = .file(facts)
     }
 
-    /// A file in an archive has to be taken out before anybody can look into it.
+    /// A file in an archive has to be taken out before anybody can look into it, and for some files a page has
+    /// to be written.
     private func findContents(_ facts: FileFacts) {
         takingOut?.stop()
         takingOut = nil
-        guard facts.isPacked, !facts.isFolder else {
+        let hasPage = facts.exists && LookPage.isPossible(facts.path)
+        guard facts.isPacked || hasPage, !facts.isFolder else {
             contents = .at(facts.path)
             return
         }
@@ -121,6 +124,7 @@ final class FileInfoModel {
             return
         }
         let (goOn, path, most) = (Archives.GoOn(), facts.path, Self.mostUnpacked)
+        let isPacked = facts.isPacked
         takingOut = goOn
         Task { [weak self] in
             // Mostly it is quicker than this, and then nothing flickers.
@@ -128,11 +132,18 @@ final class FileInfoModel {
             if let self, takingOut === goOn { contents = .unpacking }
         }
         Task { [weak self] in
-            let taken = await Paths.inBackground { Result { try Archives.takeOut(path, atMost: most, goOn) } }
+            let taken = await Paths.inBackground {
+                Result { () throws -> (String, LookPage.Look) in
+                    let file = isPacked ? try Archives.takeOut(path, atMost: most, goOn) : path
+                    return (file, hasPage ? LookPage.look(at: file, named: nameOf(path), goOn) : .file)
+                }
+            }
             guard let self, takingOut === goOn else { return }
             takingOut = nil
             switch taken {
-            case .success(let copy): contents = .at(copy)
+            case .success((let file, .file)): contents = .at(file)
+            case .success((_, .page(let page))): contents = .at(page)
+            case .success((_, .model(let model))): contents = .model(model)
             case .failure(let error as Archives.Failure) where error.isLocked: contents = .locked
             case .failure(let error as Archives.Failure) where error.isTooLarge:
                 contents = .not("Too large to show it from an archive. Copy it out first.")
@@ -363,6 +374,8 @@ private struct ContentsView: View {
         switch model.contents {
         case .at(let path):
             QuickLookView(path: path, version: model.version, style: style)
+        case .model(let thing):
+            ModelView(model: thing).padding(8)
         case .unpacking:
             words { ProgressView().controlSize(.small) }
         case .locked:

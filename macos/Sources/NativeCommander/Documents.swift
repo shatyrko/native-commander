@@ -128,6 +128,11 @@ enum Documents {
         }
     }
 
+    /// Only as much as somebody looks at. It has to be a document of another program.
+    static func readForLook(_ path: String, _ goOn: Archives.GoOn) throws(Failure) -> Document {
+        try readDocument(path, whole: false, goOn)
+    }
+
     private static func readDocument(_ path: String, whole: Bool, _ goOn: Archives.GoOn) throws(Failure)
         -> Document
     {

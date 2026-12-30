@@ -181,6 +181,9 @@ enum Archives {
 
     // MARK: The folder for the copies
 
+    /// For something else that only this program needs, and only until it ends.
+    static var folderOfCopies: String { copies.folder }
+
     private static let copies = Copies()
 
     /// `folder` belongs to all windows of the program. Copies that a program has left there that did not end

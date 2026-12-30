@@ -1,23 +1,24 @@
 import AppKit
 
 /// The parts of a program text that get a color.
-enum CodePart: Sendable {
+enum CodePart: String, CaseIterable, Sendable {
     case keyword, string, number, comment, name, heading, removed
 
     /// They fit every theme of their brightness.
-    var color: NSColor {
+    var colors: (dark: RGB, light: RGB) {
         switch self {
-        case .keyword, .heading: Self.color(dark: 0xc792ea, light: 0x823fc9)
-        case .string: Self.color(dark: 0x9cd69a, light: 0x1b7a34)
-        case .number: Self.color(dark: 0xf2a96b, light: 0xb0540a)
-        case .comment: Self.color(dark: 0x8a939b, light: 0x6b747c)
-        case .name: Self.color(dark: 0x82b4ff, light: 0x1a5fc4)
-        case .removed: .systemRed
+        case .keyword, .heading: (0xc792ea, 0x823fc9)
+        case .string: (0x9cd69a, 0x1b7a34)
+        case .number: (0xf2a96b, 0xb0540a)
+        case .comment: (0x8a939b, 0x6b747c)
+        case .name: (0x82b4ff, 0x1a5fc4)
+        case .removed: (0xff7a75, 0xc62f2a)
         }
     }
 
-    private static func color(dark: RGB, light: RGB) -> NSColor {
-        NSColor(name: nil) { NSColor(rgb: $0.isDark ? dark : light) }
+    var color: NSColor {
+        let colors = colors
+        return NSColor(name: nil) { NSColor(rgb: $0.isDark ? colors.dark : colors.light) }
     }
 }
 

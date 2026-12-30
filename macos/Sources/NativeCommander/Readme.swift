@@ -78,14 +78,15 @@ struct Readme: Sendable, Equatable {
         blocks = isMarkdown ? Self.blocks(of: text, in: folder) : [.code(text)]
     }
 
-    static func blocks(of markdown: String, in folder: String?) -> [Block] {
+    /// `pictures` are those of a document, by the names in its text.
+    static func blocks(of markdown: String, in folder: String?, pictures: [String: Data] = [:]) -> [Block] {
         let base = folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
         guard let text = try? AttributedString(markdown: markdown, options: options, baseURL: base) else {
             return [.code(markdown)]
         }
-        var maker = Maker(folder: folder)
+        var maker = Maker(folder: folder, given: pictures)
         for (intent, range) in text.runs[\.presentationIntent] {
             maker.add(text[range], intent?.components ?? [])
         }
@@ -96,11 +97,12 @@ struct Readme: Sendable, Equatable {
     /// Makes parts out of the runs of a text, one after the other.
     private struct Maker {
         let folder: String?
+        let given: [String: Data]
         var blocks: [Block] = []
         private var point: Int?
         private var table: (id: Int, row: Int, rows: [[AttributedString]])?
 
-        init(folder: String?) { self.folder = folder }
+        init(folder: String?, given: [String: Data]) { (self.folder, self.given) = (folder, given) }
 
         mutating func add(_ part: AttributedSubstring, _ kinds: [PresentationIntent.IntentType]) {
             let (text, pictures) = Self.words(of: part)
@@ -189,17 +191,24 @@ struct Readme: Sendable, Equatable {
 
         /// Only files that are here: nobody should learn from a server that this folder was looked at.
         private mutating func addPictures(_ pictures: [(URL, String)]) {
-            guard folder != nil else { return }
-            for (url, title) in pictures where url.isFileURL {
-                if let image = Self.picture(at: url) { blocks.append(.picture(.init(image: image, title: title))) }
+            for (url, title) in pictures {
+                var image: CGImage?
+                if let data = given[url.relativeString.removingPercentEncoding ?? url.relativeString] {
+                    image = CGImageSourceCreateWithData(data as CFData, nil).flatMap(Self.picture)
+                } else if folder != nil, url.isFileURL {
+                    image = Self.picture(at: url)
+                }
+                if let image { blocks.append(.picture(.init(image: image, title: title))) }
             }
         }
 
         private static func picture(at url: URL) -> CGImage? {
             let facts = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard facts?.isRegularFile == true, facts?.fileSize ?? .max <= mostPicture,
-                let source = CGImageSourceCreateWithURL(url as CFURL, nil)
-            else { return nil }
+            guard facts?.isRegularFile == true, facts?.fileSize ?? .max <= mostPicture else { return nil }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(picture)
+        }
+
+        private static func picture(_ source: CGImageSource) -> CGImage? {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -214,7 +223,7 @@ struct Readme: Sendable, Equatable {
             for run in part.runs {
                 let how = run.inlinePresentationIntent ?? []
                 if let url = run.imageURL {
-                    pictures.append((url.absoluteURL, String(part[run.range].characters)))
+                    pictures.append((url, String(part[run.range].characters)))
                 } else if how.contains(.softBreak) {
                     text += AttributedString(" ")
                 } else if how.contains(.lineBreak) {
