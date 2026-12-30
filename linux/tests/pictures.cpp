@@ -1,4 +1,5 @@
 #include "comparison_dialog.h"
+#include "conversion.h"
 #include "copy_dialog.h"
 #include "dialog.h"
 #include "eject_dialog.h"
@@ -7,11 +8,13 @@
 #include "layout_menu.h"
 #include "main_window.h"
 #include "menu.h"
+#include "obsidian_dialog.h"
 #include "permissions_dialog.h"
 #include "quick_view.h"
 #include "search_bar.h"
 #include "server_dialogs.h"
 #include "servers.h"
+#include "sheet_view.h"
 #include "shelf_edge.h"
 #include "shelf_panel.h"
 #include "terminal_panel.h"
@@ -69,6 +72,7 @@ int main(int argc, char *argv[]) {
     QTemporaryDir home;
     qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(home.path()));
     qputenv("XDG_DATA_HOME", QFile::encodeName(home.filePath(u"data"_s)));
+    qputenv("XDG_CONFIG_HOME", QFile::encodeName(home.filePath(u"config"_s)));
     // Pictures are shown to others, so nothing of the real home folder may be in them.
     const QTemporaryDir person;
     for (const char *name : {"Desktop", "Documents", "Downloads", "Music", "Pictures"})
@@ -816,6 +820,73 @@ int main(int argc, char *argv[]) {
     });
     if (auto *dialog = window.findChild<EjectDialog *>())
         dialog->done();
+
+    // Documents of other programs.
+    const auto document = [&](const QString &name, const QByteArray &text) {
+        QFile file(person.filePath(name));
+        if (file.open(QIODevice::WriteOnly))
+            file.write(text);
+    };
+    document(u"Harbour report.html"_s,
+             "<h1>The harbour</h1><p>There are <b>two boats</b> in the harbour, and "
+             "<a href='https://example.org'>one of them</a> is for sale.</p><h2>Boats</h2><table>"
+             "<tr><th>Boat</th><th>Length</th><th>Built</th></tr>"
+             "<tr><td>Seagull</td><td>12.5 m</td><td>1998</td></tr>"
+             "<tr><td>Wind and Wave</td><td>9 m</td><td>2004</td></tr></table>"
+             "<h2>What to do</h2><ul><li>Paint the pier</li><li>Mend the crane<ul><li>Order the "
+             "rope</li></ul></li></ul><blockquote><p>The sea is calm today.</p></blockquote>"
+             "<pre>ahoy --all boats</pre>");
+    QByteArray sheets = "<office:document xmlns:office='o' xmlns:table='t' xmlns:text='x'>"
+                        "<office:body><office:spreadsheet>";
+    for (const char *name : {"Boats", "Crew", "Costs of the year"}) {
+        sheets += QByteArray("<table:table table:name='") + name + "'>";
+        for (int row = 0; row < 60; ++row) {
+            const QByteArray number = QByteArray::number(row);
+            const QList<QByteArray> cells =
+                row == 0 ? QList<QByteArray>{"Name", "Port", "Length", "Built", "Price", "Notes"}
+                         : QList<QByteArray>{"Boat " + number,
+                                             row % 3 ? "Hamburg" : "Odesa",
+                                             QByteArray::number(5 + row % 9) + ".5",
+                                             QByteArray::number(1960 + row),
+                                             QByteArray::number(12'000 + 731 * row),
+                                             row % 4 ? "" : "Needs new paint before the summer"};
+            sheets += "<table:table-row>";
+            for (const QByteArray &cell : cells)
+                sheets += "<table:table-cell><text:p>" + cell + "</text:p></table:table-cell>";
+            sheets += "</table:table-row>";
+        }
+        sheets += "</table:table>";
+    }
+    document(u"Fleet.fods"_s, sheets + "</office:spreadsheet></office:body></office:document>");
+    window.activate(0);
+    window.pane(0)->open(QFile::encodeName(person.path()));
+    wait();
+    const auto view = [&](const char *name) {
+        window.list()->setCursorPath(name);
+        window.setPreviewShown(true);
+        QTest::qWait(400);
+    };
+    picture(u"document"_s, [&] { view("Harbour report.html"); });
+    picture(u"sheet"_s, [&] {
+        view("Fleet.fods");
+        auto *sheet = window.preview()->findChild<SheetView *>();
+        QTest::mousePress(sheet->viewport(), Qt::LeftButton, {}, {px(160), px(100)});
+        QMouseEvent move(QEvent::MouseMove, QPointF(px(300), px(190)), QPointF(px(300), px(190)),
+                         Qt::LeftButton, Qt::LeftButton, {});
+        QApplication::sendEvent(sheet->viewport(), &move);
+    });
+    window.setPreviewShown(false);
+    picture(u"reading"_s, [&] {
+        (new ReadingDialog(&window))->setState(u"Contract of 1998.pdf"_s, 2, 3, 4, 12);
+    });
+    picture(u"languages"_s, [&] {
+        new LanguagesDialog(&window, {u"deu"_s, u"eng"_s, u"ukr"_s, u"chi_sim"_s}, u"eng+ukr"_s);
+    });
+    picture(u"obsidian"_s, [&] {
+        new ObsidianDialog(&window, store.settings, {"/home/me/Notes", "/home/me/Work"}, 3, 1);
+    });
+    window.pane(0)->open(QFile::encodeName(folder));
+    wait();
 
     picture(u"pending"_s, [&] {
         window.other()->list()->setExpected(

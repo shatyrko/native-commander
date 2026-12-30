@@ -53,6 +53,9 @@ typedef struct NcWish {
  */
 NcDocument *nc_document_read(const uint8_t *path, size_t path_length, const NcWish *wish, NcError *error);
 
+/* A document out of a text that is Markdown already, to save it like the others. */
+NcDocument *nc_document_from_text(const uint8_t *text, size_t length);
+
 /* The text. It belongs to the document. Pictures stand in it by the names that nc_document_picture gives. */
 const uint8_t *nc_document_markdown(const NcDocument *document, size_t *length);
 
@@ -63,8 +66,8 @@ const uint8_t *nc_document_picture(const NcDocument *document, size_t index, con
 
 /*
  * Writes the document into a folder as "name.md", and its pictures into a folder "name files" beside it. If a name
- * is taken, it gets a number: nothing is overwritten. The result is the path of the Markdown file, which the
- * caller frees, or nothing with an error.
+ * is taken, it gets a number: nothing is overwritten. The result is the path of the Markdown file, and then the one of
+ * the folder with the pictures if there are any, each ended by a zero; or nothing with an error. The caller frees it.
  */
 NcBytes nc_document_save(const NcDocument *document, const uint8_t *folder, size_t folder_length,
                          const uint8_t *name, size_t name_length, NcError *error);
@@ -104,7 +107,8 @@ void nc_pages_add(NcPages *pages, float height, const NcPiece *pieces, size_t co
 NcDocument *nc_pages_end(NcPages *pages);
 
 /*
- * The folders of notes in the list that Obsidian keeps (obsidian.json), each ended by a zero. The one that is open
+ * The folders of notes in the list that Obsidian keeps, each ended by a zero. list is the path of that file,
+ * obsidian.json. The one that is open
  * comes first, then the one used last.
  */
 NcBytes nc_obsidian_vaults(const uint8_t *list, size_t list_length);

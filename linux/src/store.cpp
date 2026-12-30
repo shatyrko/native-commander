@@ -121,6 +121,10 @@ void Store::load() {
     settings.packLevel = from.value("packLevel"_L1).toInt(usual.packLevel);
     settings.packToOther = flag("packToOther", usual.packToOther);
     settings.editor = from.value("editor"_L1).toString();
+    settings.recognizedLanguages = from.value("recognizedLanguages"_L1).toString();
+    settings.vault = from.value("vault"_L1).toString();
+    settings.vaultFolder = from.value("vaultFolder"_L1).toString();
+    settings.openInObsidian = flag("openInObsidian", usual.openInObsidian);
     settings.terminalShell = from.value("terminalShell"_L1).toString();
     settings.terminalFont = from.value("terminalFont"_L1).toString();
     settings.terminalFontSize =
@@ -228,6 +232,10 @@ void Store::saveNow() {
         {u"packLevel"_s, settings.packLevel},
         {u"packToOther"_s, settings.packToOther},
         {u"editor"_s, settings.editor},
+        {u"recognizedLanguages"_s, settings.recognizedLanguages},
+        {u"vault"_s, settings.vault},
+        {u"vaultFolder"_s, settings.vaultFolder},
+        {u"openInObsidian"_s, settings.openInObsidian},
         {u"terminalShell"_s, settings.terminalShell},
         {u"terminalFont"_s, settings.terminalFont},
         {u"terminalFontSize"_s, settings.terminalFontSize},

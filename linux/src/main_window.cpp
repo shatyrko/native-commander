@@ -1272,7 +1272,8 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
                 else if (Archives::isName(exactName(*row)))
                     ids << "file.openOutside";
             }
-            addAll(ids << "go.reveal" << "file.view" << "file.editHere" << "file.edit" << "tab.newFromFolder"
+            addAll(ids << "go.reveal" << "file.view" << "file.editHere" << "file.edit"
+                       << "tab.newFromFolder"
                        << "go.inOther");
         }
         if (marks.folders > 0 || (marks.count == 0 && row && row->kind == NC_KIND_FOLDER))
@@ -1280,6 +1281,7 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         add({"edit.copy", "edit.cut", "edit.paste"});
         add({"file.copy", "file.move", "file.copyHere", "shelf.add"});
         add({"archive.extractHere", "archive.extract", "archive.create"});
+        add({"file.toMarkdown", "file.toObsidian"});
         if (marks.count > 1)
             add({"edit.copyName", "edit.copyPath", "file.permissions"});
         else

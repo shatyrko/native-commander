@@ -59,7 +59,7 @@ fn a_document_is_read_and_saved() {
         let saved = save(b"note", &mut error);
         assert_eq!(
             slice::from_raw_parts(saved.data, saved.length),
-            temp.path().join("note.md").as_os_str().as_encoded_bytes()
+            format!("{0}/note.md\0{0}/note files\0", temp.path().display()).as_bytes()
         );
         nc_bytes_free(saved);
         assert!(temp.path().join("note files/image1.gif").exists());

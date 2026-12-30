@@ -114,8 +114,27 @@ void FilePanel::updateAll() {
     m_edit->setOn(isEditing());
     m_save->setVisible(isEditing());
     m_open->setVisible(!m_path.isEmpty() && !isEditing());
+    makeRoomForTitle();
     updateTitle();
     updateFacts();
+}
+
+/// In a narrow panel the name matters more than buttons that have keys, too.
+void FilePanel::makeRoomForTitle() {
+    const auto free = [this] {
+        int width = this->width() - px(26);
+        for (int i = 0; i < m_top->count(); ++i)
+            if (const QWidget *widget = m_top->itemAt(i)->widget();
+                widget && widget != m_title && widget->isVisibleTo(this))
+                width -= qMax(widget->sizeHint().width(), widget->minimumWidth()) + px(4);
+        return width - px(12);
+    };
+    for (const QList<QWidget *> &less : {QList<QWidget *>{m_smaller, m_larger}, {m_open}}) {
+        if (free() >= px(96))
+            return;
+        for (QWidget *widget : less)
+            widget->hide();
+    }
 }
 
 void FilePanel::updateTitle() {
@@ -184,6 +203,5 @@ void FilePanel::leaveEditor(const std::function<void()> &then) {
 }
 
 void FilePanel::resizeEvent(QResizeEvent *) {
-    updateTitle();
-    updateFacts();
+    updateAll();
 }

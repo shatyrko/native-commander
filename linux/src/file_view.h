@@ -19,6 +19,7 @@ class QPdfDocument;
 class QPdfView;
 class QPlainTextEdit;
 class QTextBrowser;
+class SheetView;
 
 /// Shows what is in one file: a picture, a text, a finished page of Markdown, a PDF, what fills a
 /// folder, or a few words about it. It has no buttons, and takes the keys only while somebody
@@ -48,7 +49,7 @@ public:
     /// What cannot be known from the outside: the size of a picture, the number of pages.
     QStringList details() const;
 
-    /// Markdown can be shown as a page or as it is written.
+    /// Markdown and web pages can be shown as a page or as they are written.
     bool hasSource() const;
     bool isSourceShown() const { return m_asSource; }
     void setSourceShown(bool source);
@@ -107,6 +108,7 @@ private:
     QPlainTextEdit *m_text;
     Highlighter *m_highlighter;
     QTextBrowser *m_page;
+    SheetView *m_sheets;
     FolderView *m_folder;
     Label *m_message;
     QPdfDocument *m_document = nullptr;

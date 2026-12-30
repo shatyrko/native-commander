@@ -51,9 +51,11 @@ add_library(window STATIC
     src/comparison_dialog.cpp
     src/conflicts_dialog.cpp
     src/controls.cpp
+    src/conversion.cpp
     src/copy_dialog.cpp
     src/dialog.cpp
     src/disks.cpp
+    src/documents.cpp
     src/eject_dialog.cpp
     src/key_set_dialog.cpp
     src/file_drag.cpp
@@ -80,6 +82,7 @@ add_library(window STATIC
     src/main_window_archives.cpp
     src/main_window_beside.cpp
     src/main_window_disks.cpp
+    src/main_window_documents.cpp
     src/main_window_files.cpp
     src/main_window_servers.cpp
     src/main_window_shelf.cpp
@@ -88,6 +91,7 @@ add_library(window STATIC
     src/markdown_styler.cpp
     src/menu.cpp
     src/notice.cpp
+    src/obsidian_dialog.cpp
     src/operations.cpp
     src/pale_readme.cpp
     src/palette.cpp
@@ -105,6 +109,7 @@ add_library(window STATIC
     src/server_dialogs.cpp
     src/servers.cpp
     src/settings_window.cpp
+    src/sheet_view.cpp
     src/shelf.cpp
     src/shelf_edge.cpp
     src/shelf_panel.cpp
@@ -164,7 +169,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor)
+        toolbar servers comparison editor documents)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

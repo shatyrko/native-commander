@@ -8,6 +8,7 @@
 #include "latin_key.h"
 #include "markdown.h"
 #include "picture_view.h"
+#include "sheet_view.h"
 #include "theme.h"
 #include "thin_scroll_bar.h"
 
@@ -40,21 +41,32 @@ class Page : public QTextBrowser {
 public:
     using QTextBrowser::QTextBrowser;
     QByteArray folder; ///< Empty for a page in an archive: unpacking here would hold up the window.
+    QHash<QString, QImage> pictures; ///< Those that a document brings with it.
 
 protected:
     QVariant loadResource(int type, const QUrl &name) override {
         if (type != QTextDocument::ImageResource)
             return {};
-        return pictureForPage(folder, name, qMax(px(200), viewport()->width() - px(80)));
+        const int widest = qMax(px(200), viewport()->width() - px(80));
+        if (const QImage mine = pictures.value(name.toString(QUrl::FullyDecoded)); !mine.isNull())
+            return mine.width() > widest ? mine.scaledToWidth(widest, Qt::SmoothTransformation)
+                                         : mine;
+        return pictureForPage(folder, name, widest);
     }
 };
+
+/// Whether the file is a text that a person can change.
+bool isWritten(const Preview &preview) {
+    return preview.kind == Preview::Kind::Text || preview.kind == Preview::Kind::Markdown ||
+           !preview.source.isEmpty();
+}
 
 } // namespace
 
 FileView::FileView(QWidget *parent)
     : QWidget(parent), m_picture(new PictureView(this)), m_text(new QPlainTextEdit(this)),
       m_highlighter(new Highlighter(m_text->document())), m_page(new Page(this)),
-      m_folder(new FolderView(this)),
+      m_sheets(new SheetView(this)), m_folder(new FolderView(this)),
       m_message(new Label({}, 14, Weight::Normal, Ink::Second, this)) {
     setFocusPolicy(Qt::NoFocus);
     auto *all = new QVBoxLayout(this);
@@ -63,6 +75,7 @@ FileView::FileView(QWidget *parent)
     all->addWidget(m_picture);
     all->addWidget(m_text);
     all->addWidget(m_page);
+    all->addWidget(m_sheets);
     all->addWidget(m_folder);
     all->addWidget(m_message);
     m_message->setAlignment(Qt::AlignCenter);
@@ -73,6 +86,8 @@ FileView::FileView(QWidget *parent)
     m_text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_page->setOpenLinks(false);
     m_page->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_sheets->setFocusPolicy(Qt::NoFocus);
+    m_sheets->setContextMenuPolicy(Qt::NoContextMenu);
     QList<QAbstractScrollArea *> areas{m_text, m_page};
 #ifdef NC_PDF
     m_document = new QPdfDocument(this);
@@ -275,6 +290,7 @@ void FileView::present(const Loaded &preview) {
         showOnly(m_picture);
         break;
     case Preview::Kind::Markdown:
+    case Preview::Kind::Document:
     case Preview::Kind::Text:
     case Preview::Kind::Bytes:
         presentText();
@@ -300,7 +316,7 @@ void FileView::showOnly(QWidget *widget) {
         if (widget != m_editor)
             m_editor->close();
     }
-    for (QWidget *one : QList<QWidget *>{m_picture, m_text, m_page, m_folder, m_message})
+    for (QWidget *one : QList<QWidget *>{m_picture, m_text, m_page, m_sheets, m_folder, m_message})
         one->setVisible(one == widget);
 #ifdef NC_PDF
     m_pages->setVisible(m_pages == widget);
@@ -309,12 +325,26 @@ void FileView::showOnly(QWidget *widget) {
 
 void FileView::presentText() {
     const Preview &preview = *m_shown;
-    if (preview.kind == Preview::Kind::Markdown && !m_asSource) {
-        m_page->clear();
-        static_cast<Page *>(m_page)->folder =
-            preview.archive.isEmpty() ? parentOf(preview.path) : QByteArray();
-        m_page->document()->setMarkdown(preview.text);
-        styleMarkdown(m_page->document(), m_textZoom);
+    const bool isDocument = preview.kind == Preview::Kind::Document;
+    if ((isDocument || preview.kind == Preview::Kind::Markdown) && !(m_asSource && hasSource())) {
+        m_placeAfter = isDocument ? std::nullopt : m_placeAfter;
+        if (!preview.sheets.isEmpty()) {
+            m_sheets->setSheets(preview.sheets);
+            showOnly(m_sheets);
+            return;
+        }
+        auto *page = static_cast<Page *>(m_page);
+        // Only a page that lies on the disk names pictures beside it.
+        page->folder = preview.archive.isEmpty() && (!isDocument || !preview.source.isEmpty())
+                           ? parentOf(preview.path)
+                           : QByteArray();
+        page->pictures = preview.pictures;
+        // A page that is finished before it is shown is laid out only once.
+        auto *document = new QTextDocument(m_page);
+        document->setDefaultFont(m_page->document()->defaultFont());
+        document->setMarkdown(preview.text);
+        styleMarkdown(document, m_textZoom);
+        m_page->setDocument(document);
         showOnly(m_page);
         // The page scrolls to its text cursor, which stands at the end of what was put in.
         m_page->setTextCursor(QTextCursor(m_page->document()));
@@ -326,11 +356,12 @@ void FileView::presentText() {
     }
     const bool prose = preview.language.isEmpty() && preview.kind == Preview::Kind::Text;
     m_text->clear();
-    m_highlighter->setLanguage(preview.text.size() > mostColoured ? QString() : preview.language);
+    const QString &text = isDocument ? preview.source : preview.text;
+    m_highlighter->setLanguage(text.size() > mostColoured ? QString() : preview.language);
     m_text->setLineWrapMode(prose || preview.kind == Preview::Kind::Markdown
                                 ? QPlainTextEdit::WidgetWidth
                                 : QPlainTextEdit::NoWrap);
-    m_text->setPlainText(preview.text);
+    m_text->setPlainText(text);
     showOnly(m_text);
     if (m_placeAfter) {
         const QTextBlock block = m_text->document()->findBlockByNumber(m_placeAfter->line);
@@ -364,8 +395,7 @@ void FileView::presentPdf() {
 
 bool FileView::canEdit() const {
     return m_shown && !m_isEditing && m_shown->path == m_path && m_shown->archive.isEmpty() &&
-           !m_shown->isCut &&
-           (m_shown->kind == Preview::Kind::Text || m_shown->kind == Preview::Kind::Markdown);
+           !m_shown->isCut && isWritten(*m_shown);
 }
 
 void FileView::edit() {
@@ -380,10 +410,8 @@ void FileView::edit() {
 
 void FileView::beginEditing() {
     if (!canEdit()) {
-        const bool isText =
-            m_shown->kind == Preview::Kind::Text || m_shown->kind == Preview::Kind::Markdown;
         showProblem(window(), tr("This cannot be changed here"),
-                    !isText ? tr("Only texts can be changed here.")
+                    !isWritten(*m_shown) ? tr("Only texts can be changed here.")
                     : m_shown->isCut
                         ? tr("Only texts up to 2 MB can be changed here.")
                         : tr("The file is in an archive. Copy it out of there to change it."));
@@ -476,7 +504,7 @@ QStringList FileView::facts() const {
 bool FileView::hasSource() const {
     if (m_isEditing)
         return m_editor->isPage();
-    return m_shown && m_shown->kind == Preview::Kind::Markdown;
+    return m_shown && (m_shown->kind == Preview::Kind::Markdown || !m_shown->source.isEmpty());
 }
 
 void FileView::setSourceShown(bool source) {
@@ -506,10 +534,13 @@ QSize FileView::wantedSize(const QSize &room) const {
         const int width = qMin(px(780), room.width());
         return {width, m_folder->heightFor(width)};
     }
+    if (m_content == m_sheets)
+        return m_sheets->contentSize().expandedTo({px(420), px(160)}).boundedTo(room);
     QSize wanted(px(874), room.height());
     if (m_content == m_text) {
         const int line = QFontMetrics(m_text->font()).lineSpacing();
-        const auto lines = static_cast<int>(qMin<qsizetype>(2000, m_shown->text.count(u'\n') + 2));
+        const auto lines = static_cast<int>(qMin<qsizetype>(
+            2000, (m_shown->source.isEmpty() ? m_shown->text : m_shown->source).count(u'\n') + 2));
         wanted.setHeight(lines * line + px(16));
 #ifdef NC_PDF
     } else if (m_content == m_pages && m_document->pageCount() > 0) {
@@ -553,6 +584,7 @@ void FileView::zoom(int by) {
         if (m_editor)
             m_editor->setZoom(m_textZoom);
         m_folder->setZoom(m_textZoom);
+        m_sheets->setZoom(m_textZoom);
         if (m_content == m_page)
             presentText();
     }
@@ -569,6 +601,8 @@ bool FileView::handleKey(QKeyEvent *event) {
     if (event->matches(QKeySequence::Copy)) {
         if (m_content == m_text)
             m_text->copy();
+        else if (m_content == m_sheets)
+            m_sheets->copy();
         else if (m_content == m_page)
             m_page->copy();
         return true;
@@ -576,10 +610,14 @@ bool FileView::handleKey(QKeyEvent *event) {
     if (event->matches(QKeySequence::SelectAll)) {
         if (m_content == m_text)
             m_text->selectAll();
+        else if (m_content == m_sheets)
+            m_sheets->selectAll();
         else if (m_content == m_page)
             m_page->selectAll();
         return true;
     }
+    if (m_content == m_sheets && m_sheets->handleKey(event))
+        return true;
     switch (latinKey(event)) {
     case Qt::Key_PageUp:
         return scroll(bar ? bar->value() - bar->pageStep() : 0);

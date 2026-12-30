@@ -8,6 +8,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextOption>
+#include <QTextTable>
 #include <QUrl>
 
 #include <array>
@@ -100,6 +101,8 @@ void styleMarkdown(QTextDocument *document, int zoom) {
             text.setForeground(code.string);
             cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             cursor.mergeCharFormat(text);
+        } else if (cursor.currentTable()) {
+            format.setLineHeight(125, QTextBlockFormat::ProportionalHeight);
         } else {
             if (!block.textList())
                 format.setBottomMargin(px(10));
@@ -107,6 +110,27 @@ void styleMarkdown(QTextDocument *document, int zoom) {
         }
         cursor.setPosition(block.position());
         cursor.setBlockFormat(format);
+    }
+    for (QTextFrame *frame : document->rootFrame()->childFrames()) {
+        auto *table = qobject_cast<QTextTable *>(frame);
+        if (!table)
+            continue;
+        QTextTableFormat format = table->format();
+        format.setBorderCollapse(true);
+        format.setBorder(1);
+        format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+        // Without a transparent color, because the lines of two cells lie on each other.
+        format.setBorderBrush(mixed(colors.pane, colors.text, 0.22));
+        format.setCellPadding(px(6));
+        format.setCellSpacing(0);
+        format.setBottomMargin(px(14));
+        table->setFormat(format);
+        for (int column = 0; column < table->columns(); ++column) {
+            QTextTableCell cell = table->cellAt(0, column);
+            QTextCharFormat head = cell.format();
+            head.setBackground(colors.tint(0.06));
+            cell.setFormat(head);
+        }
     }
     // Code inside of a line.
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {

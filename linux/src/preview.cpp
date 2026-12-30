@@ -1,9 +1,11 @@
 #include "preview.h"
 
+#include "documents.h"
 #include "format.h"
 #include "highlighter.h"
 #include "listing.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
 #include <QImageReader>
@@ -27,6 +29,9 @@ constexpr qsizetype longestLine = 4000;
 constexpr quint64 mostUnpacked = quint64(512) * 1024 * 1024;
 /// A longer README is a book, and a folder shows only its beginning.
 constexpr qint64 mostReadme = 128 * 1024;
+/// Of a document. The others are left out.
+constexpr int mostPictures = 60;
+constexpr int widestPicture = 1600;
 /// Bigger pictures are first read at about this size.
 constexpr int reducedSide = 3000;
 
@@ -164,6 +169,55 @@ bool readPicture(QFile &file, Preview &preview, bool whole) {
     return true;
 }
 
+/// Texts that somebody may want to see as they are written.
+bool isWrittenByHand(const QString &extension) {
+    static const QSet<QString> written{u"html"_s, u"htm"_s, u"xhtml"_s,
+                                       u"csv"_s,  u"tsv"_s, u"ipynb"_s};
+    return written.contains(extension);
+}
+
+/// Tables that people look at like in a spreadsheet.
+bool isSheet(const QString &extension) {
+    static const QSet<QString> sheets{u"csv"_s,  u"tsv"_s, u"xlsx"_s, u"xlsm"_s, u"xltx"_s,
+                                      u"xltm"_s, u"ods"_s, u"ots"_s,  u"fods"_s};
+    return sheets.contains(extension);
+}
+
+/// Reads a document as a page. Without one the file is shown like any other.
+bool readDocument(Preview &preview, const Archives::GoOn &goOn) {
+    Documents::Wish wish;
+    wish.goOn = goOn;
+    const Documents::Result result = Documents::read(preview.file, wish);
+    preview.isGivenUp = result.code == NC_ERROR_STOPPED;
+    if (result.code == NC_ERROR_LOCKED) {
+        preview.kind = Preview::Kind::Problem;
+        preview.text = translated("This document is protected by a password. Open it in another "
+                                  "application to read it.");
+        return true;
+    }
+    if (result.code != NC_OK || result.markdown.isEmpty())
+        return preview.isGivenUp;
+    preview.kind = Preview::Kind::Document;
+    preview.text = result.markdown;
+    if (isSheet(extensionOf(preview.path)))
+        preview.sheets = sheetsIn(preview.text);
+    int shown = 0;
+    for (auto it = result.pictures.cbegin(); it != result.pictures.cend(); ++it) {
+        if (++shown > mostPictures)
+            break;
+        QBuffer buffer;
+        buffer.setData(it.value());
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        reader.setDecideFormatFromContent(true);
+        if (const QSize size = reader.size(); size.width() > widestPicture)
+            reader.setScaledSize(size.scaled(widestPicture, size.height(), Qt::KeepAspectRatio));
+        if (const QImage picture = reader.read(); !picture.isNull())
+            preview.pictures.insert(it.key(), picture);
+    }
+    return true;
+}
+
 } // namespace
 
 Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::GoOn &goOn) {
@@ -251,6 +305,19 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         return preview;
     }
     const bool isText = looksLikeText(head);
+    if (Documents::readingOf(path) == Documents::Reading::Document && !head.isEmpty() &&
+        readDocument(preview, goOn)) {
+        if (preview.kind == Preview::Kind::Document && isText && isWrittenByHand(extension)) {
+            preview.isCut = info.st_size > mostText;
+            file.seek(0);
+            preview.source = decoded(file.read(mostText), preview.isCut);
+            preview.source.replace("\r\n"_L1, "\n"_L1);
+            preview.lines = preview.source.count(u'\n') + 1;
+            preview.source = withoutEndlessLines(preview.source);
+            preview.language = Highlighter::languageOf(readable(nameOf(path)), {});
+        }
+        return preview;
+    }
     if ((isPictureName(extension) || !isText) && !head.isEmpty() &&
         readPicture(file, preview, wholePicture))
         return preview;
@@ -276,6 +343,20 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         preview.text = withoutEndlessLines(preview.text);
     }
     return preview;
+}
+
+std::optional<QString> readText(const QByteArray &path, qint64 most, QString &problem) {
+    struct stat info{};
+    if (::stat(path.constData(), &info) == 0 && !S_ISREG(info.st_mode))
+        return std::nullopt;
+    QFile file(readable(path));
+    if (!file.open(QIODevice::ReadOnly)) {
+        problem = file.errorString();
+        return std::nullopt;
+    }
+    if (file.size() > most || !looksLikeText(file.peek(8192)))
+        return std::nullopt;
+    return decoded(file.readAll(), false).replace("\r\n"_L1, "\n"_L1);
 }
 
 QByteArray readmeIn(const Listing &listing) {

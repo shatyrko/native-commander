@@ -53,12 +53,21 @@ fn escaped(name: &str) -> String {
     out
 }
 
+/// What was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saved {
+    /// The Markdown file.
+    pub file: PathBuf,
+    /// The folder with the pictures, if there are any.
+    pub pictures: Option<PathBuf>,
+}
+
 /// Writes a document into a folder as `name.md`, or `name 2.md` if that is taken. Nothing is ever overwritten.
-/// Pictures go into a folder `name files` beside it. The result is the path of the Markdown file.
+/// Pictures go into a folder `name files` beside it.
 ///
 /// # Errors
 /// If something could not be written. Then nothing of the document is left there.
-pub fn save(document: &Document, folder: &Path, name: &str) -> io::Result<PathBuf> {
+pub fn save(document: &Document, folder: &Path, name: &str) -> io::Result<Saved> {
     let mut markdown = document.markdown.clone();
     let mut made = None;
     if !document.pictures.is_empty() {
@@ -74,10 +83,13 @@ pub fn save(document: &Document, folder: &Path, name: &str) -> io::Result<PathBu
         made = Some(beside);
     }
     let written = write_all(document, folder, name, &markdown, made.as_deref());
-    if let (Err(_), Some(beside)) = (&written, made) {
+    if let (Err(_), Some(beside)) = (&written, &made) {
         let _ = fs::remove_dir_all(beside);
     }
-    written
+    Ok(Saved {
+        file: written?,
+        pictures: made,
+    })
 }
 
 fn write_all(
@@ -155,8 +167,12 @@ mod tests {
                 bytes: vec![1, 2],
             }],
         };
-        let first = save(&document, folder.path(), "My (old) notes").unwrap();
-        let second = save(&document, folder.path(), "My (old) notes").unwrap();
+        let first = save(&document, folder.path(), "My (old) notes")
+            .unwrap()
+            .file;
+        let second = save(&document, folder.path(), "My (old) notes")
+            .unwrap()
+            .file;
         assert_eq!(first, folder.path().join("My (old) notes.md"));
         assert_eq!(second, folder.path().join("My (old) notes 2.md"));
         assert_eq!(

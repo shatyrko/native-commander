@@ -140,6 +140,7 @@ void MainWindow::addOperationCommands() {
         .possible = [] { return hasFilesOnClipboard() || hasContentsOnClipboard(); };
 
     addArchiveCommands();
+    addDocumentCommands();
     // Nothing can be changed in an archive.
     const auto chosenHere = [this] { return list()->isChoicePacked(); };
     const auto here = [this] { return !active()->archive().isEmpty(); };

@@ -1,11 +1,15 @@
 #pragma once
 
 #include "archives.h"
+#include "sheet_view.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QImage>
 #include <QSize>
 #include <QString>
+
+#include <optional>
 
 class Listing;
 
@@ -26,6 +30,7 @@ struct Preview {
         Picture,
         Text,
         Markdown,
+        Document, ///< Of another program, read as Markdown.
         Pdf,
         Folder,
         Bytes,
@@ -45,10 +50,14 @@ struct Preview {
     qint64 stamp = 0;
 
     QImage picture;
-    QSize pictureSize;  ///< Of the file; the picture itself may be smaller.
-    QString text;       ///< Of a text, or what is wrong.
-    QString language;   ///< Of a program text, see Highlighter.
-    bool isCut = false; ///< Only the beginning was read.
+    QSize pictureSize; ///< Of the file; the picture itself may be smaller.
+    QString text;      ///< Of a text, or what is wrong.
+    QString language;  ///< Of a program text, see Highlighter.
+    /// Of a document that people also read as it is written, such as a web page.
+    QString source;
+    QList<Sheet> sheets;             ///< Of a document that is nothing but tables.
+    QHash<QString, QImage> pictures; ///< Of a document, by the names in its text.
+    bool isCut = false;              ///< Only the beginning was read.
     qsizetype lines = 0;
     size_t folders = 0;
     size_t files = 0;
@@ -62,6 +71,9 @@ struct Preview {
 /// archive has to be unpacked first, which `goOn` can end.
 Preview loadPreview(const QByteArray &path, bool wholePicture = false,
                     const Archives::GoOn &goOn = {});
+/// The text of a file, or nothing if it is something else, longer than `most` or, with a `problem`,
+/// if it cannot be read. Slow, like every look into a file.
+std::optional<QString> readText(const QByteArray &path, qint64 most, QString &problem);
 /// The name of the README in a folder; empty if there is none.
 QByteArray readmeIn(const Listing &listing);
 /// Reads its beginning. Slow, like every look into a file.

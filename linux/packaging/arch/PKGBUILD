@@ -15,7 +15,9 @@ optdepends=("qt6-svg: icons of the desktop's theme"
             "qt6-wayland: windows on Wayland"
             "gvfs: servers with SFTP and FTP"
             "gvfs-dnssd: servers with WebDAV"
-            "gvfs-smb: folders that Windows shares")
+            "gvfs-smb: folders that Windows shares"
+            "poppler: PDF files as Markdown"
+            "tesseract: letters in scans and pictures")
 provides=(native-commander)
 conflicts=(native-commander)
 # Without a second package for debugging.

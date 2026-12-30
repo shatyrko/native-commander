@@ -47,6 +47,12 @@ The first version is nearly done on both systems and has not been released yet.
 - **Texts are changed where they are shown**: `E` in Quick View, or `Shift+F3`. Markdown looks like the finished page
   while you write, and only the line with the cursor shows its signs. The ends of the lines, the permissions and
   everything else about the file stay as they are. This is only on Linux so far.
+- **Documents of other programs are shown at once**: Word, Excel, PowerPoint, OpenDocument, books, RTF, web pages,
+  notebooks and CSV, without starting an office. Tables look like in a spreadsheet, and cells can be copied.
+  This is only on Linux so far.
+- **Any of them becomes Markdown**, also a PDF, a scan or a picture with letters in it: with pictures, tables and
+  headings, as a file beside it, as a text to paste, or as a note in Obsidian. Nothing leaves your computer. This is
+  only on Linux so far.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.
@@ -67,6 +73,7 @@ Settings, tabs and the journal of the operations are in `~/.native-commander`.
                           |
              core/   the core (Rust): folders, sorting, marks, copying, the trash, undo,
                     archives, terminals
+             documents/   documents of other programs as Markdown (Rust)
                           |
              bench/  nc-bench: test folder and measurements
 ```
@@ -75,8 +82,9 @@ The windows hold no list of files. They ask the core for each row they draw.
 [docs/architecture.md](docs/architecture.md) explains the rules of the interface,
 [docs/operations.md](docs/operations.md) how files are copied, moved and thrown away,
 [docs/archives.md](docs/archives.md) what may come out of an archive,
-[docs/terminal.md](docs/terminal.md) what a terminal may do, and
-[docs/servers.md](docs/servers.md) how servers become folders.
+[docs/terminal.md](docs/terminal.md) what a terminal may do,
+[docs/servers.md](docs/servers.md) how servers become folders, and
+[docs/documents.md](docs/documents.md) how documents are read.
 
 ## macOS
 
@@ -100,7 +108,8 @@ access to folders like Documents after every build.
 
 Needs Qt 6.8, GLib, libarchive, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all
 of them. With the PDF module of Qt, Quick View also shows PDF files. Servers are connected by the GVfs of the
-system, which most desktops bring along; the window names the package if something is missing.
+system, which most desktops bring along; the window names the package if something is missing. To turn PDF files
+into texts it uses `pdftohtml` of Poppler, and to recognize letters Tesseract, both only if they are installed.
 
 ```
 linux/test.sh                                      # build, test, measure, print the results, clean up

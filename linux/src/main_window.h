@@ -3,6 +3,7 @@
 #include "archives.h"
 #include "arrangement.h"
 #include "commands.h"
+#include "conversion.h"
 #include "listing.h"
 #include "operations.h"
 #include "pane.h"
@@ -184,6 +185,14 @@ private:
     void goInTerminal();
     bool askAboutTerminals();
 
+    void addDocumentCommands();
+    QList<QByteArray> chosenFiles() const;
+    void lookForVaults();
+    void convertToMarkdown(const QList<QByteArray> &files);
+    void copyTextOf(const QList<QByteArray> &files);
+    void sendToObsidian(const QList<QByteArray> &paths);
+    void tellAboutNotes(const QList<Conversion::Outcome> &done, const QString &text);
+
     void addArchiveCommands();
     QList<QByteArray> chosenArchives() const;
     QByteArray folderForCopies() const;
@@ -288,6 +297,7 @@ private:
     bool m_quitAnyway = false;
     /// Where the cursor was when a new archive was begun.
     QHash<Operations::JobId, std::pair<QPointer<Pane>, QByteArray>> m_packing;
+    bool m_hasVaults = false;
     /// A file that is being unpacked for another program; empty if there is none.
     Archives::GoOn m_takingOut;
     /// The old and the new path of every rename that is under way.

@@ -152,6 +152,8 @@ protected:
         qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(m_home->path()));
         // The trash of the person must stay out of this.
         qputenv("XDG_DATA_HOME", QFile::encodeName(m_home->filePath(u"data"_s)));
+        // Neither do the notes of the person belong to a test.
+        qputenv("XDG_CONFIG_HOME", QFile::encodeName(m_home->filePath(u"config"_s)));
         ServerSystem::set(std::make_unique<NoServers>());
         m_store = std::make_unique<Store>();
         m_store->applyLooks();

@@ -44,6 +44,7 @@ protected:
 private:
     void updateAll();
     void updateTitle();
+    void makeRoomForTitle();
     void updateFacts();
 
     QByteArray m_path;

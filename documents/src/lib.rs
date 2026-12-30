@@ -28,7 +28,7 @@ use std::path::Path;
 
 pub use layout::{Piece, Sheet as PrintedPage, markdown_of_pages};
 use package::Package;
-pub use save::{Vault, save, vaults};
+pub use save::{Saved, Vault, save, vaults};
 pub use scan::languages;
 
 /// A picture that belongs to a document. The Markdown names it like a file beside it.
@@ -248,6 +248,17 @@ pub fn read_with(path: &Path, limits: Limits, wish: &mut Wish<'_>) -> Result<Doc
     if std::fs::metadata(path).map_err(Problem::System)?.len() == 0 {
         return Ok(Document::default());
     }
+    // Nobody reads a table line by line, so more of it is wanted.
+    let is_sheet = matches!(kind, Kind::Excel | Kind::OpenSheet | Kind::Table);
+    let limits = if is_sheet && limits == Limits::LOOK {
+        Limits {
+            rows: 5000,
+            text: 3_000_000,
+            ..limits
+        }
+    } else {
+        limits
+    };
     let mut document = match kind {
         Kind::Word => word::read(&mut Package::open(path)?, limits),
         Kind::Excel => sheet::read(&mut Package::open(path)?, limits),
@@ -274,8 +285,10 @@ fn cut(markdown: &mut String, most: usize) {
     while !markdown.is_char_boundary(end) {
         end -= 1;
     }
+    // A long table is cut between two rows. It would be a pity to lose all of it.
     let end = markdown[..end]
         .rfind("\n\n")
+        .filter(|&at| at > end / 10 * 8)
         .or_else(|| markdown[..end].rfind('\n'))
         .unwrap_or(end);
     markdown.truncate(end);

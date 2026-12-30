@@ -75,6 +75,11 @@ struct Settings {
     int terminalFontSize = 13;
     int terminalHistory = 10'000; ///< Lines.
     QString editor;               ///< A command; empty for the program of the system.
+    /// In which languages letters were recognized the last time, such as "eng+ukr".
+    QString recognizedLanguages;
+    QString vault;       ///< Of Obsidian, the one used last.
+    QString vaultFolder; ///< In that vault; empty for its top.
+    bool openInObsidian = true;
 
     KeySet keySet = KeySet::Commander;
     QMap<QString, QStringList> keys;

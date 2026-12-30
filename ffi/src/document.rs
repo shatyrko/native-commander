@@ -239,6 +239,22 @@ pub unsafe extern "C" fn nc_document_picture(
     bytes.as_ptr()
 }
 
+/// A document out of a text that is Markdown already.
+///
+/// # Safety
+/// `text` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_document_from_text(text: *const u8, length: usize) -> *mut NcDocument {
+    // SAFETY: the same promise.
+    let text = unsafe { bytes(text, length) };
+    guarded(ptr::null_mut(), || {
+        Box::into_raw(Box::new(NcDocument(Document {
+            markdown: String::from_utf8_lossy(text).into_owned(),
+            pictures: Vec::new(),
+        })))
+    })
+}
+
 /// Writes a document into a folder.
 ///
 /// # Safety
@@ -264,10 +280,15 @@ pub unsafe extern "C" fn nc_document_save(
     let save = || match (document, std::str::from_utf8(name)) {
         (Some(document), Ok(name)) if !name.is_empty() && !name.contains('/') => {
             match nc_documents::save(&document.0, folder, name) {
-                Ok(path) => (
-                    NcBytes::new(path.into_os_string().into_vec()),
-                    NcError::none(),
-                ),
+                Ok(saved) => {
+                    let mut paths = saved.file.into_os_string().into_vec();
+                    paths.push(0);
+                    if let Some(pictures) = saved.pictures {
+                        paths.extend(pictures.into_os_string().into_vec());
+                        paths.push(0);
+                    }
+                    (NcBytes::new(paths), NcError::none())
+                }
                 Err(problem) => (NcBytes::empty(), NcError::from(&problem)),
             }
         }
