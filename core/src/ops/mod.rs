@@ -6,6 +6,7 @@
 mod compare;
 mod copy;
 mod delete;
+mod differences;
 mod engine;
 mod history;
 mod job;
@@ -30,6 +31,9 @@ mod types;
 mod undo;
 mod volume;
 
+pub use differences::{
+    Comparing, Course, Difference, Differences, Fact, Hand, Hopeless, Line, Overview, Tally, Wish,
+};
 pub use engine::{Config, Engine};
 pub use mode::summary_of_modes;
 pub use pack::proposed_name;

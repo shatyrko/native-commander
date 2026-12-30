@@ -4,7 +4,7 @@
 //! contains. So everything inside a folder is one piece of the list, and skipping a folder is one
 //! addition. Reading the list backwards gives the contents before their folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -89,6 +89,8 @@ pub struct Tree {
     packed: Vec<Option<std::result::Result<Arc<Index>, Trouble>>>,
     /// How many files and folders are not here, because nobody wants them.
     left_out: u64,
+    /// The folders in which they are.
+    gaps: Vec<u32>,
     /// Links that their file system shows as something else, with the text in them.
     disguised: HashMap<u32, OsString>,
 }
@@ -416,6 +418,9 @@ impl Tree {
                 let gone = (all - names.len()) as u64;
                 self.left_out += gone;
                 found.left_out += gone;
+                if gone > 0 {
+                    self.gaps.push(node);
+                }
                 Some(Level {
                     node,
                     truth: Truth::of(&folder),
@@ -549,6 +554,18 @@ impl Tree {
             child = node.end;
         }
         self.nodes[folder as usize] = sum;
+    }
+
+    /// Every folder that has something in it, at any depth, that was left out here.
+    pub fn with_gaps(&self) -> HashSet<u32> {
+        let mut all = HashSet::new();
+        for &gap in &self.gaps {
+            let mut at = gap;
+            while at != OUTSIDE && all.insert(at) {
+                at = self.node(at).parent;
+            }
+        }
+        all
     }
 
     pub fn node(&self, node: u32) -> &Node {

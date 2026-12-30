@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::compare::Order;
+use super::differences::{Differences, Hand};
 use super::history::{History, Way};
 use super::job::{Again, Job, lock};
 use super::journal::{Fact, Library, Peek};
@@ -21,8 +22,8 @@ use super::sys;
 use super::trash::{SystemTrash, Trashes};
 use super::tree::split;
 use super::types::{
-    Answer, Check, Expected, JobId, JobKind, JobSnapshot, JobState, Label, ModeChange, PackFormat,
-    PackRequest, PlanId, PlanSnapshot, Refused, Relation, Request, Step, TransferKind,
+    Answer, Check, Expected, JobId, JobKind, JobSnapshot, JobState, Label, Manner, ModeChange,
+    PackFormat, PackRequest, PlanId, PlanSnapshot, Refused, Relation, Request, Step, TransferKind,
 };
 use super::volume::{SystemVolumes, Volumes};
 use crate::archive;
@@ -251,6 +252,34 @@ impl Engine {
         }
         let id = PlanId(self.new_id());
         let plan = Arc::new(Plan::new(request));
+        plan.begin(&self.shared);
+        lock(&self.plans).insert(id, plan);
+        Ok(id)
+    }
+
+    /// Plans to copy what a comparison of two folders wants on one of its sides. Everything keeps its place, and
+    /// what the person has seen there is replaced without another question.
+    pub fn plan_differences(
+        &self,
+        differences: &Differences,
+        to: Hand,
+        check: Check,
+    ) -> Result<PlanId, Refused> {
+        let (sources, seen) = differences.sources_to(to);
+        check_paths(&sources)?;
+        let request = Request {
+            kind: TransferKind::Copy,
+            sources,
+            destination: differences.root(to).to_owned(),
+            new_name: None,
+            manner: Manner {
+                check,
+                without: differences.without().to_owned(),
+                make_destination: false,
+            },
+        };
+        let id = PlanId(self.new_id());
+        let plan = Arc::new(Plan::new(request).with_seen(seen));
         plan.begin(&self.shared);
         lock(&self.plans).insert(id, plan);
         Ok(id)

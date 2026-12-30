@@ -12,6 +12,7 @@ use std::time::Duration;
 use rustix::io::pread;
 
 use super::compare::{Comparison, Goal, Order, ToDo, compare, default_answer};
+use super::differences::Seen;
 use super::engine::Shared;
 use super::job::lock;
 use super::sys;
@@ -51,6 +52,8 @@ pub struct Plan {
     /// What a person has selected.
     pub sources: Vec<PathBuf>,
     without: Option<Pattern>,
+    /// If the sources come from a comparison of two folders.
+    seen: Option<Seen>,
     inner: Mutex<Inner>,
     wake: Condvar,
     stop: AtomicBool,
@@ -89,6 +92,7 @@ impl Plan {
             kind: request.kind,
             sources: request.sources,
             without: pattern_of(&request.manner),
+            seen: None,
             inner: Mutex::new(Inner {
                 manner: request.manner,
                 destination: request.destination,
@@ -112,6 +116,14 @@ impl Plan {
             stop: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             helpers: Mutex::default(),
+        }
+    }
+
+    /// The sources keep their way below a folder, and what a person has seen there may be replaced.
+    pub fn with_seen(self, seen: Seen) -> Self {
+        Self {
+            seen: Some(seen),
+            ..self
         }
     }
 
@@ -160,13 +172,17 @@ impl Plan {
             let pairs: (Vec<PathBuf>, Vec<OsString>) = inner.unpacked.iter().cloned().unzip();
             pairs
         };
-        let goals = names.into_iter().map(|name| Goal {
-            folder: inner.destination.clone(),
+        let goals = names.into_iter().zip(&sources).map(|(name, source)| Goal {
+            folder: match &self.seen {
+                Some(seen) => inner.destination.join(seen.way_of(source)),
+                None => inner.destination.clone(),
+            },
             name: inner.name.clone().unwrap_or(name),
         });
+        let goals = goals.collect();
         Order {
             kind: self.kind,
-            goals: goals.collect(),
+            goals,
             sources,
             manner: inner.manner.clone(),
         }
@@ -472,7 +488,9 @@ impl Plan {
                 inner.set_places(&comparison);
                 let taken = &comparison.taken;
                 let answer = |taken: &super::compare::Taken| {
-                    default_answer(taken.conflict.relation, self.kind)
+                    let seen = self.seen.as_ref();
+                    let agreed = seen.and_then(|seen| seen.answer(&taken.conflict, &taken.item));
+                    agreed.or_else(|| default_answer(taken.conflict.relation, self.kind))
                 };
                 inner.answers = taken.iter().map(answer).collect();
                 inner.contents = vec![Contents::Unknown; taken.len()];
