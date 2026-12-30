@@ -37,6 +37,8 @@ final class Pane: NSObject {
     var onOpenFile: (String) -> Void = { _ in }
     var onActivate: () -> Void = {}
     var onStateChange: () -> Void = {}
+    /// A person went from one folder to another, but not back or forward.
+    var onMove: (_ from: String, _ to: String) -> Void = { _, _ in }
     var onSelectionChange: () -> Void = {}
 
     private static let historyLength = 100
@@ -93,12 +95,14 @@ final class Pane: NSObject {
     /// Shows a folder in the current tab. The cursor goes to the entry with this name.
     func open(_ folder: String, cursor: String = "") {
         guard !folder.isEmpty else { return }
-        if self.folder != folder {
-            tabs[current].back.append(self.folder)
+        let before = self.folder
+        if before != folder {
+            tabs[current].back.append(before)
             if tabs[current].back.count > Self.historyLength { tabs[current].back.removeFirst() }
             tabs[current].forward = []
         }
         load(folder, cursor: cursor)
+        if before != folder { onMove(before, folder) }
     }
 
     /// Opens the folder of a file and puts the cursor on it.
@@ -347,6 +351,26 @@ final class Pane: NSObject {
         load(to, cursor: parentOf(folder) == to ? nameOf(folder) : "")
     }
 
+    private var walk: Task<Void, Never>?
+
+    /// Goes the way that another pane has gone, if there is such a folder here.
+    func follow(from: String, to: String) {
+        let (down, up) = (inside(of: from, to), inside(of: to, from))
+        guard down != nil || up != nil else { return }
+        let before = walk
+        walk = Task { [weak self] in
+            // One step after the other, or the second would begin where the first has begun.
+            await before?.value
+            guard var folder = self?.folder else { return }
+            if let up {
+                for _ in up.split(separator: "/") { folder = parentOf(folder) }
+            }
+            if let down { folder = joined(folder, down) }
+            guard folder != self?.folder, await Paths.isFolder(folder) else { return }
+            self?.open(folder)
+        }
+    }
+
     // MARK: Tabs
 
     var isTabStripAlways = false { didSet { updateTabs() } }
@@ -436,21 +460,25 @@ final class Pane: NSObject {
 
     // MARK: Keeping it for the next start
 
-    var state: WindowState.Pane {
-        var state = WindowState.Pane()
-        state.tabs = tabs.enumerated().map { index, tab in
+    /// `allTabs`: not only the one that is shown.
+    func state(allTabs: Bool = true) -> ViewState.Pane {
+        var state = ViewState.Pane()
+        state.tabs = tabs.enumerated().filter { allTabs || $0.offset == current }.map { index, tab in
             let isCurrent = index == current
-            return WindowState.Tab(
+            return ViewState.Tab(
                 folder: tab.folder, sort: (isCurrent ? table.sortColumn : tab.sort).rawValue,
                 descending: !(isCurrent ? table.isAscending : tab.isAscending))
         }
-        state.current = current
+        state.current = allTabs ? current : 0
         state.hiddenColumns = table.hiddenColumns
         state.widths = table.columnWidths
+        state.tint = view.tint
         return state
     }
 
-    func restore(_ state: WindowState.Pane, folder: String?) {
+    func restore(_ state: ViewState.Pane, folder: String?) {
+        view.tint = state.tint
+        closed = []
         table.setColumns(hidden: state.hiddenColumns, widths: state.widths)
         let before = state.tabs.filter { $0.folder.hasPrefix("/") }.map {
             Tab(
@@ -494,6 +522,17 @@ final class Pane: NSObject {
 
 /// Paths of files that the system names by URL.
 enum Paths {
+    /// A disk that does not answer lets this wait, so it is asked in the background.
+    static func isFolder(_ path: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var isFolder: ObjCBool = false
+                let isThere = FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
+                continuation.resume(returning: isThere && isFolder.boolValue)
+            }
+        }
+    }
+
     static func of(_ url: URL) -> String {
         let path = url.path(percentEncoded: false)
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path

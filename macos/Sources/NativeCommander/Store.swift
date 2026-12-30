@@ -38,6 +38,7 @@ struct Settings: Codable, Equatable {
     /// The path of a program; empty for the one that macOS uses for a file.
     var editor = ""
     var favorites = Settings.usualFavorites
+    var workspaces: [Workspace] = []
     /// The keys of a command that differ from the usual ones.
     var keys: [String: [String]] = [:]
 
@@ -47,25 +48,23 @@ struct Settings: Codable, Equatable {
     init(from decoder: any Decoder) throws {
         self.init()
         let from = try decoder.container(keyedBy: CodingKeys.self)
-        func read<T: Decodable>(_ key: CodingKeys, _ into: inout T) {
-            if let value = try? from.decode(T.self, forKey: key) { into = value }
-        }
-        read(.mode, &mode)
-        read(.paneStyle, &paneStyle)
-        read(.textSize, &textSize)
+        from.read(.mode, into: &mode)
+        from.read(.paneStyle, into: &paneStyle)
+        from.read(.textSize, into: &textSize)
         textSize = min(max(textSize, Self.textSizes.lowerBound), Self.textSizes.upperBound)
-        read(.hiddenShown, &hiddenShown)
-        read(.striped, &striped)
-        read(.tabStripAlways, &tabStripAlways)
-        read(.restoreTabs, &restoreTabs)
-        read(.recentShown, &recentShown)
-        read(.returnKey, &returnKey)
-        read(.askBeforeCopy, &askBeforeCopy)
-        read(.askBeforeTrash, &askBeforeTrash)
-        read(.showDone, &showDone)
-        read(.editor, &editor)
-        read(.favorites, &favorites)
-        read(.keys, &keys)
+        from.read(.hiddenShown, into: &hiddenShown)
+        from.read(.striped, into: &striped)
+        from.read(.tabStripAlways, into: &tabStripAlways)
+        from.read(.restoreTabs, into: &restoreTabs)
+        from.read(.recentShown, into: &recentShown)
+        from.read(.returnKey, into: &returnKey)
+        from.read(.askBeforeCopy, into: &askBeforeCopy)
+        from.read(.askBeforeTrash, into: &askBeforeTrash)
+        from.read(.showDone, into: &showDone)
+        from.read(.editor, into: &editor)
+        from.read(.favorites, into: &favorites)
+        from.read(.workspaces, into: &workspaces)
+        from.read(.keys, into: &keys)
     }
 
     static let textSizes = 10.0...24.0
@@ -78,28 +77,84 @@ struct Settings: Codable, Equatable {
     }
 }
 
-/// What was open last time. It may be lost without harm.
-struct WindowState: Codable {
-    struct Tab: Codable {
+/// The panes, how they stand, and what each of them shows.
+struct ViewState: Codable, Equatable {
+    struct Tab: Codable, Equatable {
         var folder: String
         var sort = Column.name.rawValue
         var descending = false
+
+        init(folder: String, sort: String = Column.name.rawValue, descending: Bool = false) {
+            (self.folder, self.sort, self.descending) = (folder, sort, descending)
+        }
+
+        init(from decoder: any Decoder) throws {
+            let from = try decoder.container(keyedBy: CodingKeys.self)
+            folder = try from.decode(String.self, forKey: .folder)
+            from.read(.sort, into: &sort)
+            from.read(.descending, into: &descending)
+        }
     }
 
-    struct Pane: Codable {
+    struct Pane: Codable, Equatable {
         var tabs: [Tab] = []
         var current = 0
         var hiddenColumns: [String] = [Column.kind.rawValue]
         var widths: [String: Double] = [:]
+        /// The name of the color on its ground.
+        var tint = ""
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let from = try decoder.container(keyedBy: CodingKeys.self)
+            from.read(.tabs, into: &tabs)
+            from.read(.current, into: &current)
+            from.read(.hiddenColumns, into: &hiddenColumns)
+            from.read(.widths, into: &widths)
+            from.read(.tint, into: &tint)
+        }
     }
 
+    var arrangement = Arrangement()
     var panes: [Pane] = []
     var active = 0
+    /// The pane into which files go from the active one.
+    var destination = 1
+    var inStep = false
+
+    init(_ arrangement: Arrangement = Arrangement()) { self.arrangement = arrangement }
+
+    init(from decoder: any Decoder) throws {
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        from.read(.arrangement, into: &arrangement)
+        from.read(.panes, into: &panes)
+        from.read(.active, into: &active)
+        from.read(.destination, into: &destination)
+        from.read(.inStep, into: &inStep)
+    }
+}
+
+/// A view that a person has given a name.
+struct Workspace: Codable, Equatable {
+    var name: String
+    var view: ViewState
+}
+
+/// What was open last time. It may be lost without harm.
+struct WindowState: Codable {
+    var view = ViewState()
     var onePane = false
-    /// The share of the left pane, from 0 to 1.
-    var split = 0.5
-    var frame = ""
     var recent: [String] = []
+
+    init() {}
+
+    init(from decoder: any Decoder) throws {
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        from.read(.view, into: &view)
+        from.read(.onePane, into: &onePane)
+        from.read(.recent, into: &recent)
+    }
 }
 
 /// Keeps the settings and what was open in one folder, ~/.native-commander. The variable

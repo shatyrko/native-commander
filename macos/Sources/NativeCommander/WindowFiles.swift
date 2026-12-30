@@ -254,7 +254,7 @@ extension MainWindowController {
     // MARK: Questions
 
     /// Asks for one line of text.
-    private func ask(
+    func ask(
         _ title: String, _ detail: String, text: String, button: String,
         _ done: @escaping @MainActor (String) -> Void
     ) {
@@ -369,7 +369,7 @@ extension MainWindowController {
         lookAtQuiet()
     }
 
-    /// Shows the files that are on their way in the lists of both panes.
+    /// Shows the files that are on their way in the lists.
     func updateExpected() {
         for pane in panes { pane.table.setExpected(operations.expected(in: pane.folder)) }
     }
@@ -403,7 +403,13 @@ extension MainWindowController {
         }
         guard job.state == .done else { return }  // The bar says it.
         if !NSApplication.shared.isActive { NSApplication.shared.requestUserAttention(.informationalRequest) }
-        if store.settings.showDone { bar.show(done: job) }
+        if store.settings.showDone {
+            let canUndo = operations.undoLabel != nil && job.kind != .undo
+            bar.show(
+                .init(
+                    text: Texts.title(of: job),
+                    undo: canUndo ? { [weak self] in self?.operations.undo() } : nil))
+        }
         // Its line is shown for a moment, and nobody has to take it out of the list.
         if job.notes.isEmpty, !bar.isListOpen { operations.dismiss(job.id) }
     }

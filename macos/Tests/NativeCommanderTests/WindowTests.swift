@@ -136,7 +136,12 @@ final class WindowTests: WindowTestCase {
         controller.other.table.sort(by: .size, ascending: false)
         try await opened()
         controller.activate(1)
-        controller.panesView.share = 0.3
+        controller.rearrange { arrangement in
+            let area = CGRect(x: 0, y: 0, width: 1000, height: 500)
+            let border = arrangement.borders(in: area, gap: 0, least: 1)[0]
+            arrangement.drag(border, to: CGPoint(x: 300, y: 0), in: area, gap: 0, least: 1)
+        }
+        let arrangement = controller.arrangement
         close()
         try start(folders: false)
         try await opened()
@@ -146,7 +151,8 @@ final class WindowTests: WindowTestCase {
         XCTAssertEqual(controller.panes[1].table.sortColumn, .size)
         XCTAssertFalse(controller.panes[1].table.isAscending)
         XCTAssertEqual(controller.activeIndex, 1)
-        XCTAssertEqual(controller.panesView.share, 0.3, accuracy: 0.01)
+        XCTAssertEqual(controller.arrangement, arrangement)
+        XCTAssertEqual(arrangement.groups.map(\.share), [0.6, 1.4])
     }
 
     func testADamagedSettingsFileIsKeptAside() async throws {

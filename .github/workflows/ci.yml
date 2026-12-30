@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Only the window for macOS, on one computer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +28,7 @@ env:
 jobs:
   core:
     name: Core (${{ matrix.system }})
+    if: ${{ !inputs.mac }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +67,7 @@ jobs:
 
   linux:
     name: Linux window (Debian 13, Qt 6.8)
+    if: ${{ !inputs.mac }}
     runs-on: ubuntu-24.04
     container:
       image: debian:trixie
@@ -111,7 +118,9 @@ jobs:
       matrix:
         # Apple silicon and Intel, each with the newest and the oldest system that GitHub offers. The
         # older ones also have an older Swift.
-        system: [macos-26, macos-15, macos-26-intel, macos-15-intel]
+        system: >-
+          ${{ fromJSON(inputs.mac && '["macos-26"]'
+          || '["macos-26", "macos-15", "macos-26-intel", "macos-15-intel"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 30
     steps:
@@ -145,6 +154,7 @@ jobs:
 
   macos-universal:
     name: macOS app for Apple silicon and Intel
+    if: ${{ !inputs.mac }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -192,6 +202,7 @@ jobs:
 
   appimage:
     name: AppImage (built on Ubuntu 22.04)
+    if: ${{ !inputs.mac }}
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 30

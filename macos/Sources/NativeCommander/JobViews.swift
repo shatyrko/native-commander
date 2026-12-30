@@ -5,8 +5,12 @@ import SwiftUI
 @Observable
 final class JobBarModel {
     let operations: Operations
-    /// Something has worked, and can be undone. It goes away by itself.
-    private(set) var notice: Operations.Job?
+    /// Something has worked, and perhaps it can be undone. It goes away by itself.
+    struct Notice {
+        let text: String
+        var undo: (@MainActor () -> Void)?
+    }
+    private(set) var notice: Notice?
     var isListOpen = false
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored var onChange: () -> Void = {}
@@ -23,8 +27,8 @@ final class JobBarModel {
     var others: Int { operations.jobs.count { $0.isActive } - (job?.isActive == true ? 1 : 0) }
     var isUseful: Bool { job != nil || notice != nil }
 
-    func show(done job: Operations.Job) {
-        notice = job
+    func show(_ notice: Notice) {
+        self.notice = notice
         later?.cancel()
         later = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -46,7 +50,6 @@ struct JobActions {
     var answer: (Operations.JobID) -> Void
     var reveal: (Operations.Job) -> Void
     var remove: ([String]) -> Void
-    var undo: () -> Void
 }
 
 struct JobBar: View {
@@ -59,13 +62,13 @@ struct JobBar: View {
         HStack(spacing: 10) {
             if let job = model.job {
                 line(job)
-            } else if let job = model.notice {
+            } else if let notice = model.notice {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text(Texts.title(of: job)).lineLimit(1).truncationMode(.middle)
+                Text(notice.text).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                if model.operations.undoLabel != nil, job.kind != .undo {
+                if let undo = notice.undo {
                     Button("Undo") {
-                        actions.undo()
+                        undo()
                         model.forgetNotice()
                     }
                 }

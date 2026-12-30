@@ -3,7 +3,7 @@ import AppKit
 /// The menu bar: what every program on the Mac has, with the commands of this one in it.
 @MainActor
 enum MainMenu {
-    static func make(appName: String, commands: Commands) -> NSMenu {
+    static func make(appName: String, commands: Commands, workspaces: NSMenu) -> NSMenu {
         let bar = NSMenu()
         let app = NSApplication.shared
         bar.addItem(
@@ -35,6 +35,12 @@ enum MainMenu {
                             continue
                         }
                         menu.addItem(CommandItem(command, in: commands, inMenuBar: true))
+                    }
+                    if group.title == "Panes" {
+                        let item = NSMenuItem(title: "Workspaces", action: nil, keyEquivalent: "")
+                        workspaces.supermenu?.items.first { $0.submenu === workspaces }?.submenu = nil
+                        item.submenu = workspaces
+                        menu.addItem(item)
                     }
                     if group.title == "View" {
                         menu.addItem(.separator())
@@ -83,4 +89,23 @@ enum MainMenu {
         item.submenu = menu
         return item
     }
+}
+
+/// A menu that is made anew each time before it opens.
+@MainActor
+final class FillingMenu: NSMenu, NSMenuDelegate {
+    private let fill: @MainActor (NSMenu) -> Void
+
+    init(_ fill: @escaping @MainActor (NSMenu) -> Void) {
+        self.fill = fill
+        super.init(title: "")
+        delegate = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("menus are made in code")
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { fill(menu) }
 }

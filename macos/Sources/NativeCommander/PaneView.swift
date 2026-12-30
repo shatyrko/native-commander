@@ -25,12 +25,32 @@ final class PaneView: NSView {
     }
     /// With a single pane nobody has to be told which one is active.
     var isAlone = false { didSet { needsDisplay = true } }
+    /// Whether files go here from the active pane. It is said only where that is not obvious.
+    var isDestination = false {
+        didSet {
+            destination.isHidden = !isDestination
+            place()
+        }
+    }
+    /// The name of a color for the ground, or nothing.
+    var tint = "" {
+        didSet {
+            tintView.color = Self.tints.first { $0.name == tint }?.color
+        }
+    }
 
+    static let tints: [(name: String, color: NSColor)] = [
+        ("Red", .systemRed), ("Orange", .systemOrange), ("Yellow", .systemYellow),
+        ("Green", .systemGreen), ("Blue", .systemBlue), ("Purple", .systemPurple), ("Pink", .systemPink),
+    ]
+
+    private let destination = NSImageView()
+    private let tintView = TintView()
     private var list: NSView?
     private var message: MessageView?
 
     private static let countHeight: CGFloat = 22
-    private static let radius: CGFloat = 8
+    fileprivate static let radius: CGFloat = 8
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,7 +59,12 @@ final class PaneView: NSView {
         count.textColor = .secondaryLabelColor
         count.alignment = .center
         count.lineBreakMode = .byTruncatingTail
-        [strip, path, count].forEach(addSubview)
+        destination.image = NSImage(
+            systemSymbolName: "square.and.arrow.down", accessibilityDescription: "Destination")
+        destination.contentTintColor = .controlAccentColor
+        destination.toolTip = "Files are copied and moved here"
+        destination.isHidden = true
+        [strip, path, count, destination, tintView].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -51,7 +76,7 @@ final class PaneView: NSView {
 
     func put(_ list: NSView) {
         self.list = list
-        addSubview(list)
+        addSubview(list, positioned: .below, relativeTo: tintView)
     }
 
     private var headerHeight: CGFloat {
@@ -60,7 +85,7 @@ final class PaneView: NSView {
 
     private func place() {
         let inner = bounds.insetBy(dx: 3, dy: 3)
-        guard inner.width > 40, inner.height > 100 else { return }
+        guard inner.width > 40, inner.height > 70 else { return }
         var top = inner.minY + 3
         if isStripShown {
             strip.frame = NSRect(
@@ -73,11 +98,15 @@ final class PaneView: NSView {
         let listPlace = NSRect(
             x: inner.minX + 1, y: listTop, width: inner.width - 2, height: listBottom - listTop)
         list?.frame = listPlace
+        tintView.frame = bounds.insetBy(dx: 2, dy: 2)
         message?.frame = listPlace
         let height = count.intrinsicContentSize.height
         count.frame = NSRect(
             x: inner.minX + 8, y: listBottom + ((Self.countHeight - height) / 2).rounded(),
             width: inner.width - 16, height: height)
+        destination.frame = NSRect(
+            x: inner.maxX - 26, y: listBottom + ((Self.countHeight - 16) / 2).rounded(), width: 18,
+            height: 16)
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
@@ -127,6 +156,20 @@ final class PaneView: NSView {
 
     /// For the tests.
     var shownMessage: String? { message?.title }
+}
+
+/// A breath of color over the whole pane. Clicks go through it.
+@MainActor
+private final class TintView: NSView {
+    var color: NSColor? { didSet { needsDisplay = true } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let color else { return }
+        color.withAlphaComponent(0.1).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: PaneView.radius, yRadius: PaneView.radius).fill()
+    }
 }
 
 /// Why there is no list, in the middle of the pane. It lies over the empty list, which keeps the keys.

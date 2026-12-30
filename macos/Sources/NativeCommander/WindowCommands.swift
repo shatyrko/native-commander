@@ -25,6 +25,7 @@ extension MainWindowController {
         addEditCommands()
         addSelectCommands()
         addViewCommands()
+        addPaneCommands()
         addGoCommands()
     }
 
@@ -35,7 +36,7 @@ extension MainWindowController {
         { [weak self] in self?.table.listing?.marks.count ?? 0 > 0 }
     }
 
-    private func command(
+    func command(
         _ id: String, _ title: String, _ symbol: String = "", _ keys: String = "",
         _ action: @escaping (MainWindowController) -> Void
     ) -> Command {
@@ -250,13 +251,6 @@ extension MainWindowController {
                     self?.splitController.splitViewItems.first?.isCollapsed == true
                         ? "Show Sidebar" : "Hide Sidebar"
                 },
-                command("view.onePane", "One Pane", "rectangle", "shift+cmd+1") {
-                    $0.showOnePane(!$0.isOnePane)
-                }.on { [weak self] in self?.isOnePane == true },
-                command("pane.equal", "Equal Pane Widths", "rectangle.split.2x1") {
-                    $0.panesView.share = 0.5
-                    $0.panesView.onMove()
-                }.possible { [weak self] in self?.isOnePane == false },
                 command("view.jobs", "Show Jobs", "list.bullet", "cmd+j") { $0.showJobs() },
                 nil,
                 command("view.larger", "Larger Text", "plus.magnifyingglass", "cmd++ cmd+= shift+cmd+=", zoom { $0 + 1 }),
@@ -299,12 +293,6 @@ extension MainWindowController {
                 command("go.inOther", "Open in Other Pane", "rectangle.split.2x1", "opt+cmd+o") { window in
                     window.other.open(window.cursorFolder ?? window.active.folder)
                 },
-                command("pane.next", "Other Pane", "arrow.left.arrow.right", "tab") {
-                    $0.activate(1 - $0.activeIndex)
-                },
-                command("pane.left", "Left Pane", "", "ctrl+1 opt+f1") { $0.activate(0) },
-                command("pane.right", "Right Pane", "", "ctrl+2 opt+f2") { $0.activate(1) },
-                command("pane.swap", "Swap Panes", "arrow.triangle.swap", "ctrl+cmd+u") { $0.swapPanes() },
                 nil,
                 command("tab.next", "Next Tab", "", "ctrl+tab shift+cmd+]") { $0.active.nextTab(1) }
                     .possible { [weak self] in self?.active.tabs.count ?? 1 > 1 },
@@ -404,13 +392,7 @@ extension MainWindowController {
             let isOn = !tags.isEmpty && tags.allSatisfy { $0.contains(tag.name) }
             let item = ActionItem(tag.name) { [weak self] in self?.setTag(tag.name, !isOn, of: paths) }
             item.state = isOn ? .on : .off
-            if let color = Tags.color(tag.number) {
-                item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { place in
-                    color.setFill()
-                    NSBezierPath(ovalIn: place.insetBy(dx: 1, dy: 1)).fill()
-                    return true
-                }
-            }
+            if let color = Tags.color(tag.number) { item.image = Self.dot(color) }
             menu.addItem(item)
         }
         return menu
@@ -424,18 +406,19 @@ extension MainWindowController {
         menu.addItem(item("Open in New Tab", "plus.square.on.square") { pane.newTab(path) })
         menu.addItem(
             item("Open in Other Pane", "rectangle.split.2x1") { [weak self] in
-                self?.panes.first { $0 !== pane }?.open(path)
+                self?.neighbour(of: pane)?.open(path)
             })
         menu.addItem(item("Add to Sidebar", "star") { [weak self] in self?.sidebar.addFavorite(path) })
         menu.addItem(.separator())
         menu.addItem(item("Edit Path", "pencil") { pane.view.path.startEditing() })
+        menu.addItem(tintMenu(of: pane))
         return menu
     }
 
     func tabMenu(_ index: Int, in pane: Pane) -> NSMenu {
         let menu = NSMenu()
         let folder = pane.tabs[index].folder
-        let there = panes.first { $0 !== pane }
+        let there = neighbour(of: pane)
         menu.addItem(item("Duplicate Tab") { pane.newTab(folder) })
         menu.addItem(item("Open in Other Pane") { there?.newTab(folder) })
         let move = item("Move to Other Pane") {
@@ -447,6 +430,7 @@ extension MainWindowController {
         for one in [move, close, others] where pane.tabs.count > 1 { menu.addItem(one) }
         menu.addItem(.separator())
         menu.addItem(item("Copy as Pathname") { Clipboard.put(text: folder) })
+        menu.addItem(tintMenu(of: pane))
         return menu
     }
 

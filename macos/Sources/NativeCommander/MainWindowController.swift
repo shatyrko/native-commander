@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The window: the sidebar, two panes, the toolbar, and what belongs to all of them. The commands are in
-/// WindowCommands.swift, and what happens to files is in WindowFiles.swift.
+/// The window: the sidebar, the panes, the toolbar, and what belongs to all of them. The commands are in
+/// WindowCommands.swift, what happens to files is in WindowFiles.swift, and the panes are in
+/// WindowPanes.swift.
 @MainActor
 final class MainWindowController: NSWindowController {
     static let appName = "Native Commander"
@@ -14,8 +15,17 @@ final class MainWindowController: NSWindowController {
     let sidebar: Sidebar
     let visits: Visits
     let bar: JobBarModel
-    private(set) var panes: [Pane]
-    private(set) var activeIndex = 0
+    var panes: [Pane] = []
+    var activeIndex = 0
+    /// Files go into this pane from the active one.
+    var destinationIndex = 1
+    /// Only the active pane is shown, and the others wait behind it.
+    var isOnePane = false
+    /// The other panes go into the same folders as the active one.
+    var isInStep = false
+    /// What was shown before another view was chosen.
+    var viewBefore: ViewState?
+    var layouts: NSPopover?
     let panesView: PanesView
     let splitController = NSSplitViewController()
     var settingsWindow: SettingsWindow?
@@ -25,17 +35,15 @@ final class MainWindowController: NSWindowController {
     var quiet: [CopyModel] = []
     var mayQuitNow = false
     private var isStarted = false
+    private lazy var workspaceMenu = FillingMenu { [weak self] in self?.fillWorkspaceMenu($0) }
 
     /// Called when a folder was read in the active pane, with a message if that failed.
     var onOpened: (String?) -> Void = { _ in }
 
     let filterItem = NSSearchToolbarItem(itemIdentifier: .init("filter"))
 
-    var active: Pane { panes[activeIndex] }
-    var other: Pane { panes[1 - activeIndex] }
     var table: FileTable { active.table }
     var readMilliseconds: Double { active.readMilliseconds }
-    var isOnePane: Bool { panesView.alone != nil }
 
     init(store: Store) {
         self.store = store
@@ -43,9 +51,8 @@ final class MainWindowController: NSWindowController {
         sidebar = Sidebar(store: store)
         visits = Visits(file: joined(store.folder, "visits"))
         bar = JobBarModel(operations)
-        panes = [Pane(icons: icons), Pane(icons: icons)]
         let barHolder = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: JobBar.height))
-        panesView = PanesView(panes: panes.map(\.view), bar: barHolder)
+        panesView = PanesView(bar: barHolder)
 
         let window = MainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
@@ -55,6 +62,8 @@ final class MainWindowController: NSWindowController {
         fill(barHolder)
         fill(window)
         connect()
+        setPaneCount(2)
+        place(Arrangement())
         addCommands()
         window.commands = commands
         applySettings()
@@ -96,8 +105,7 @@ final class MainWindowController: NSWindowController {
         let actions = JobActions(
             answer: { [weak self] in self?.answerQuestions(of: $0) },
             reveal: { [weak self] in self?.reveal($0) },
-            remove: { [weak self] in self?.askToRemove($0) },
-            undo: { [weak self] in self?.operations.undo() })
+            remove: { [weak self] in self?.askToRemove($0) })
         let view = NSHostingView(rootView: JobBar(model: bar, actions: actions))
         // Its size comes from the window and not the other way round.
         view.sizingOptions = []
@@ -106,41 +114,48 @@ final class MainWindowController: NSWindowController {
         holder.addSubview(view)
     }
 
-    private func connect() {
-        for pane in panes {
-            pane.table.commands = commands
-            pane.onActivate = { [weak self, weak pane] in
-                guard let self, let pane, pane !== active else { return }
-                activate(panes.firstIndex { $0 === pane } ?? 0, takeKeys: false)
-            }
-            pane.onOpened = { [weak self, weak pane] error in
-                guard let self, let pane else { return }
-                if error == nil { remember(pane.folder) }
-                updateExpected()
-                if pane === active { onOpened(error) }
-            }
-            pane.onFolderChange = { [weak self] in self?.updateFolder() }
-            pane.onOpenFile = { [weak self] in self?.openFile($0) }
-            pane.onStateChange = { [weak self] in self?.saveState() }
-            pane.onSelectionChange = { [weak self, weak pane] in
-                if let self, pane === active { selectionChanged() }
-            }
-            pane.table.onKey = { [weak self] in self?.pressed($0) ?? false }
-            pane.table.onMenu = { [weak self] in self?.entryMenu(onEntry: $0) }
-            pane.table.onRename = { [weak self, weak pane] path, name in
-                if let pane { self?.rename(path, to: name, in: pane) }
-            }
-            pane.table.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
-            pane.table.onDragToTrash = { [weak self] in self?.trash($0) }
-            pane.view.path.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
-            pane.view.path.onMenu = { [weak self, weak pane] path in
-                pane.flatMap { self?.pathMenu(path, in: $0) }
-            }
-            pane.view.strip.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
-            pane.view.strip.onMenu = { [weak self, weak pane] index in
-                pane.flatMap { self?.tabMenu(index, in: $0) }
-            }
+    /// Panes come and go and change their places, so nothing here may remember the number of one.
+    func connect(_ pane: Pane) {
+        pane.table.commands = commands
+        pane.onActivate = { [weak self, weak pane] in
+            guard let self, let pane, pane !== active,
+                let index = panes.firstIndex(where: { $0 === pane })
+            else { return }
+            activate(index, takeKeys: false)
         }
+        pane.onOpened = { [weak self, weak pane] error in
+            guard let self, let pane else { return }
+            if error == nil { remember(pane.folder) }
+            updateExpected()
+            if pane === active { onOpened(error) }
+        }
+        pane.onFolderChange = { [weak self] in self?.updateFolder() }
+        pane.onMove = { [weak self, weak pane] from, to in
+            if let pane { self?.moved(pane, from: from, to: to) }
+        }
+        pane.onOpenFile = { [weak self] in self?.openFile($0) }
+        pane.onStateChange = { [weak self] in self?.saveState() }
+        pane.onSelectionChange = { [weak self, weak pane] in
+            if let self, pane === active { selectionChanged() }
+        }
+        pane.table.onKey = { [weak self] in self?.pressed($0) ?? false }
+        pane.table.onMenu = { [weak self] in self?.entryMenu(onEntry: $0) }
+        pane.table.onRename = { [weak self, weak pane] path, name in
+            if let pane { self?.rename(path, to: name, in: pane) }
+        }
+        pane.table.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
+        pane.table.onDragToTrash = { [weak self] in self?.trash($0) }
+        pane.view.path.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
+        pane.view.path.onMenu = { [weak self, weak pane] path in
+            pane.flatMap { self?.pathMenu(path, in: $0) }
+        }
+        pane.view.strip.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
+        pane.view.strip.onMenu = { [weak self, weak pane] index in
+            pane.flatMap { self?.tabMenu(index, in: $0) }
+        }
+    }
+
+    private func connect() {
         icons.onArrival = { [weak self] in
             self?.panes.forEach { $0.table.refreshRows() }
             self?.showFolderInTitle()
@@ -159,17 +174,22 @@ final class MainWindowController: NSWindowController {
 
     /// Shows what was open last time, or these folders.
     func start(folders: [String] = []) {
-        let before = store.settings.restoreTabs ? store.state.panes : []
+        let before = store.state.view
+        // The panes stand as before, also if they shall start in the home folder.
+        let arrangement = before.arrangement.count < folders.count ? Arrangement() : before.arrangement
+        setPaneCount(arrangement.count)
         for (index, pane) in panes.enumerated() {
-            let kept = store.state.panes.indices.contains(index) ? store.state.panes[index] : .init()
-            var state = before.indices.contains(index) ? before[index] : .init()
-            (state.hiddenColumns, state.widths) = (kept.hiddenColumns, kept.widths)
+            var state = before.panes.indices.contains(index) ? before.panes[index] : .init()
+            if !store.settings.restoreTabs { state.tabs = [] }
             let folder = folders.indices.contains(index) ? fullPath(folders[index]) : nil
             pane.restore(state, folder: folder)
         }
-        panesView.share = min(max(0.1, store.state.split), 0.9)
-        activate(folders.isEmpty ? min(max(0, store.state.active), 1) : 0)
-        if store.state.onePane { panesView.alone = activeIndex }
+        isOnePane = store.state.onePane && panes.count > 1
+        isInStep = before.inStep
+        activeIndex = folders.isEmpty ? min(max(0, before.active), panes.count - 1) : 0
+        destinationIndex = before.destination
+        place(arrangement)
+        activate(activeIndex)
         isStarted = true
     }
 
@@ -180,31 +200,9 @@ final class MainWindowController: NSWindowController {
     /// Reads the folder in the background and shows it when it is there.
     func openFolder(_ path: String) { active.open(fullPath(path)) }
 
-    // MARK: The panes
+    // MARK: What is open
 
-    func activate(_ index: Int, takeKeys: Bool = true) {
-        activeIndex = index
-        for (place, pane) in panes.enumerated() { pane.view.isActive = place == index }
-        if isOnePane, panesView.alone != index { panesView.alone = index }
-        if takeKeys { active.takeKeys() }
-        updateFolder()
-        selectionChanged()
-    }
-
-    func showOnePane(_ one: Bool) {
-        panesView.alone = one ? activeIndex : nil
-        saveState()
-    }
-
-    func swapPanes() {
-        panes.reverse()
-        activeIndex = 1 - activeIndex
-        panesView.swap()
-        active.takeKeys()
-        saveState()
-    }
-
-    private func updateFolder() {
+    func updateFolder() {
         guard let window else { return }
         window.title = Pane.title(of: active.folder)
         window.subtitle = active.folder == "/" ? "" : shortPath(parentOf(active.folder))
@@ -227,12 +225,10 @@ final class MainWindowController: NSWindowController {
         if store.settings.recentShown { sidebar.rebuild() }
     }
 
-    private func saveState() {
+    func saveState() {
         guard isStarted else { return }
-        store.state.panes = panes.map(\.state)
-        store.state.active = activeIndex
+        store.state.view = view()
         store.state.onePane = isOnePane
-        store.state.split = panesView.share
         store.save()
     }
 
@@ -247,14 +243,16 @@ final class MainWindowController: NSWindowController {
         operations.close()
     }
 
+    func use(_ settings: Settings, in pane: Pane) {
+        pane.table.showHidden(settings.hiddenShown)
+        pane.table.use(textSize: settings.textSize, striped: settings.striped)
+        pane.isTabStripAlways = settings.tabStripAlways
+        pane.view.style = settings.paneStyle
+    }
+
     func applySettings(before: Settings? = nil) {
         let settings = store.settings
-        for pane in panes {
-            pane.table.showHidden(settings.hiddenShown)
-            pane.table.use(textSize: settings.textSize, striped: settings.striped)
-            pane.isTabStripAlways = settings.tabStripAlways
-            pane.view.style = settings.paneStyle
-        }
+        for pane in panes { use(settings, in: pane) }
         NSApplication.shared.appearance =
             switch settings.mode {
             case .auto: nil
@@ -266,7 +264,8 @@ final class MainWindowController: NSWindowController {
         }
         if before?.keys != settings.keys {
             commands.use(settings.keys)
-            NSApplication.shared.mainMenu = MainMenu.make(appName: Self.appName, commands: commands)
+            NSApplication.shared.mainMenu = MainMenu.make(
+                appName: Self.appName, commands: commands, workspaces: workspaceMenu)
         }
     }
 
@@ -307,11 +306,13 @@ final class MainWindowController: NSWindowController {
 
 extension MainWindowController: NSToolbarDelegate {
     private static let usual = [
-        "go.back", "go.forward", "file.copy", "file.move", "file.newFolder", "file.view", "file.trash",
+        "go.back", "go.forward", "view.layouts", "file.copy", "file.move", "file.newFolder", "file.view",
+        "file.trash",
     ]
     private static let more = [
         "go.up", "go.home", "go.refresh", "go.folder", "file.newFile", "file.rename", "file.edit",
-        "file.info", "edit.undo", "edit.redo", "view.onePane", "view.hidden", "pane.swap", "view.jobs",
+        "file.info", "edit.undo", "edit.redo", "view.onePane", "view.hidden", "pane.swap", "pane.inStep",
+        "pane.add", "pane.remove", "view.jobs",
     ]
 
     private func makeToolbar() -> NSToolbar {
@@ -353,7 +354,8 @@ extension MainWindowController: NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator] + Self.identifiers(["go.back", "go.forward"])
-            + [.flexibleSpace] + Self.identifiers(["file.copy", "file.move", "file.newFolder"])
+            + [.flexibleSpace] + Self.identifiers(["view.layouts"])
+            + [.space] + Self.identifiers(["file.copy", "file.move", "file.newFolder"])
             + [.space] + Self.identifiers(["file.view", "share", "file.trash"])
             + [.space, filterItem.itemIdentifier]
     }
