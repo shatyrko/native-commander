@@ -34,7 +34,7 @@ extension MainWindowController {
 
     func makeInspector() -> NSSplitViewItem {
         let holder = NSViewController()
-        holder.view = NSHostingView(rootView: FileInfoPage(model: inspector))
+        holder.view = NSHostingView(rootView: InspectorPage(model: inspector))
         let item = NSSplitViewItem(inspectorWithViewController: holder)
         item.minimumThickness = 220
         item.maximumThickness = 420

@@ -324,12 +324,24 @@ final class MainWindowController: NSWindowController {
         pane.isTabStripAlways = settings.tabStripAlways
         pane.isArchiveOpened = settings.archivesOpened
         pane.view.style = settings.paneStyle
+        pane.view.looksChanged()
     }
 
     func applySettings(before: Settings? = nil) {
         let settings = store.settings
+        let areColorsNew = Looks.shared.use(settings) || before == nil
         for pane in panes { use(settings, in: pane) }
         terminal.applySettings()
+        if areColorsNew {
+            window?.backgroundColor = Look.now.window
+            for pane in panes {
+                pane.table.refreshRows()
+                pane.columns.refreshRows()
+            }
+            terminal.looksChanged()
+            sidebar.looksChanged()
+            shelfPanel.needsDisplay = true
+        }
         NSApplication.shared.appearance =
             switch settings.mode {
             case .auto: nil
@@ -452,7 +464,10 @@ extension MainWindowController: NSToolbarDelegate {
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator] + Self.identifiers(Self.usual + Self.more + ["share"])
+        // First the ones that most people want, then every other command that has a picture.
+        let first = Self.usual + Self.more
+        let others = commands.all.filter { !$0.symbol.isEmpty && !first.contains($0.id) }.map(\.id)
+        return [.toggleSidebar, .sidebarTrackingSeparator] + Self.identifiers(first + ["share"] + others)
             + [filterItem.itemIdentifier, .space, .flexibleSpace]
     }
 }

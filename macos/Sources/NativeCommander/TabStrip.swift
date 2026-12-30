@@ -68,14 +68,14 @@ final class TabStrip: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let track = NSRect(x: 0, y: 2, width: bounds.width - 32, height: Self.height - 4)
-        NSColor.quaternarySystemFill.setFill()
+        Look.now.fill.setFill()
         NSBezierPath(roundedRect: track, xRadius: 7, yRadius: 7).fill()
         for index in titles.indices { drawTab(index) }
         if isPlusHovered {
-            NSColor.quaternarySystemFill.setFill()
+            Look.now.fill.setFill()
             NSBezierPath(roundedRect: plusRect, xRadius: 6, yRadius: 6).fill()
         }
-        draw(symbol: "plus", in: plusRect, size: 12, color: .secondaryLabelColor)
+        draw(symbol: "plus", in: plusRect, size: 12, color: Look.now.second)
     }
 
     private func drawTab(_ index: Int) {
@@ -90,11 +90,12 @@ final class TabStrip: NSView {
             shadow.shadowBlurRadius = 1.5
             shadow.shadowOffset = NSSize(width: 0, height: -0.5)
             shadow.set()
-            NSColor.controlColor.blended(withFraction: 0.5, of: .controlBackgroundColor)?.setFill()
+            (Look.now.raised ?? NSColor.controlColor.blended(withFraction: 0.5, of: .controlBackgroundColor))?
+                .setFill()
             raised.fill()
             NSGraphicsContext.restoreGraphicsState()
         } else if index > 0, index != current + 1 {
-            NSColor.separatorColor.setFill()
+            Look.now.line.setFill()
             NSRect(x: place.minX, y: place.minY + 6, width: 1, height: place.height - 12).fill()
         }
         let style = NSMutableParagraphStyle()
@@ -109,14 +110,14 @@ final class TabStrip: NSView {
                 height: height),
             withAttributes: [
                 .font: font, .paragraphStyle: style,
-                .foregroundColor: isCurrent ? NSColor.labelColor : .secondaryLabelColor,
+                .foregroundColor: isCurrent ? Look.now.text : Look.now.second,
             ])
         if hovered == index, titles.count > 1 {
             if isCloseHovered {
-                NSColor.tertiarySystemFill.setFill()
+                Look.now.strongFill.setFill()
                 NSBezierPath(roundedRect: closeRect(index), xRadius: 4, yRadius: 4).fill()
             }
-            draw(symbol: "xmark", in: closeRect(index), size: 9, color: .secondaryLabelColor)
+            draw(symbol: "xmark", in: closeRect(index), size: 9, color: Look.now.second)
         }
     }
 

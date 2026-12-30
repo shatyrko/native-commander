@@ -6,8 +6,7 @@ typealias RGB = UInt32
 
 /// The colors of a terminal, chosen so that each of them can be read on its ground.
 enum TerminalColors {
-    /// Black, red, green, yellow, blue, magenta, cyan, white, and the same in bright. On a light ground
-    /// "white" is a gray, because programs write with it.
+    /// Without a theme, in the order of `Shades.named`.
     private static let onDark: [RGB] = [
         0x2b3032, 0xff6961, 0x5fcf8f, 0xf0c04a, 0x5aa9ff, 0xc792ea, 0x56c8d8, 0xcdd3d1, 0x7a8482, 0xff8a83,
         0x85dfab, 0xf7d57e, 0x8cc4ff, 0xdab4f2, 0x86dbe7, 0xf4f7f6,
@@ -18,19 +17,21 @@ enum TerminalColors {
     ]
 
     /// Asks the system, so it has to be called while the appearance of the view is the current one.
-    static func palette(isDark: Bool) -> NcPalette {
-        let ground = rgb(.controlBackgroundColor)
+    @MainActor
+    static func palette(_ look: Look = Look.now, isDark: Bool) -> NcPalette {
+        let ground = rgb(look.console)
+        let colors = look.theme?.shades(isDark: isDark).named ?? (isDark ? onDark : onLight)
         var palette = NcPalette()
-        let named = (isDark ? onDark : onLight).enumerated().map { index, color in
+        let named = colors.enumerated().map { index, color in
             // Black on a dark ground is meant as a ground itself. Bright black is what hints are written in.
             index == 0 && isDark ? color : readable(color, on: ground, atLeast: index == 8 ? 3 : 3.8)
         }
         withUnsafeMutableBytes(of: &palette.named) { place in
             named.withUnsafeBytes { place.copyMemory(from: $0) }
         }
-        palette.foreground = rgb(.textColor, on: ground)
+        palette.foreground = rgb(look.theme == nil ? .textColor : look.text, on: ground)
         palette.background = ground
-        palette.cursor = rgb(.controlAccentColor, on: ground)
+        palette.cursor = rgb(look.accent, on: ground)
         return palette
     }
 

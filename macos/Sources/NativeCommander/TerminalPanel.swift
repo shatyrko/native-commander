@@ -405,6 +405,12 @@ final class TerminalPanel: NSView {
         }
     }
 
+    func looksChanged() {
+        for tab in tabs { tab.view.looksChanged() }
+        strip.needsDisplay = true
+        needsDisplay = true
+    }
+
     override var isFlipped: Bool { true }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -452,17 +458,18 @@ final class TerminalPanel: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(
             roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: Self.radius, yRadius: Self.radius)
-        NSColor.controlBackgroundColor.setFill()
+        let look = Look.now
+        look.console.setFill()
         shape.fill()
         if isActive, store.settings.paneStyle == .painted {
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+            look.accent.withAlphaComponent(0.22).setFill()
             NSRect(x: 0, y: 0, width: bounds.width, height: Self.barHeight + 4).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
         let isOutlined = isActive && store.settings.paneStyle == .outline
-        (isOutlined ? NSColor.controlAccentColor : .separatorColor).setStroke()
+        (isOutlined ? look.accent : look.line).setStroke()
         shape.lineWidth = isOutlined ? 2 : 1
         shape.stroke()
     }

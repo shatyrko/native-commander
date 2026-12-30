@@ -41,8 +41,8 @@ The first version is nearly done on both systems and has not been released yet.
 - **A folder describes itself** with the same key: how much is in it, what fills it, its largest and latest files,
   and its README. A click goes there. `Ctrl+Alt+S` fills in the sizes of folders. On Linux; the Mac follows.
 - **Go to a folder by two or three letters** with `Ctrl+P`, or `Cmd+P` on macOS.
-- Nine themes on Linux, light and dark, and a toolbar that can be put together from all commands. The Mac
-  version looks like macOS.
+- Nine themes, light and dark, and a toolbar that can be put together from all commands. The Mac version looks
+  like macOS, unless you choose a theme.
 
 Settings, tabs and the journal of the operations are in `~/.native-commander`.
 

@@ -154,6 +154,17 @@ final class FileInfoModel {
 }
 
 /// A file with everything there is to know about it, from top to bottom.
+/// Beside the panes, with the ground that a theme has there.
+struct InspectorPage: View {
+    let model: FileInfoModel
+
+    var body: some View {
+        FileInfoPage(model: model).background {
+            if let side = Look.now.side { Color(nsColor: side).ignoresSafeArea() }
+        }
+    }
+}
+
 struct FileInfoPage: View {
     let model: FileInfoModel
 
@@ -257,9 +268,9 @@ struct PreviewPage: View {
                 FileInfoPage(model: model)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: Look.now.ground))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: Look.now.line)))
         .padding(2)
     }
 }

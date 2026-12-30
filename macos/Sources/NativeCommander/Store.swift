@@ -23,6 +23,10 @@ struct Settings: Codable, Equatable {
     }
 
     var mode = Mode.auto
+    /// The name of a `Theme`; empty for the colors of macOS.
+    var theme = ""
+    /// A theme with the accent color that is chosen in macOS instead of its own.
+    var accentOfSystem = false
     var paneStyle = PaneStyle.outline
     /// The size of the text in the lists, in points.
     var textSize = 13.0
@@ -68,6 +72,8 @@ struct Settings: Codable, Equatable {
         self.init()
         let from = try decoder.container(keyedBy: CodingKeys.self)
         from.read(.mode, into: &mode)
+        from.read(.theme, into: &theme)
+        from.read(.accentOfSystem, into: &accentOfSystem)
         from.read(.paneStyle, into: &paneStyle)
         from.read(.textSize, into: &textSize)
         textSize = min(max(textSize, Self.textSizes.lowerBound), Self.textSizes.upperBound)

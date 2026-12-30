@@ -203,14 +203,14 @@ final class TerminalView: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            isDark = effectiveAppearance.isDark
             palette = TerminalColors.palette(isDark: isDark)
             accent = palette.cursor
             warning = TerminalColors.rgb(.systemOrange)
         }
     }
 
-    private func looksChanged() {
+    func looksChanged() {
         updateColors()
         glyphs = TerminalGlyphs(choice, scale: window?.backingScaleFactor ?? 2)
         if let terminal {

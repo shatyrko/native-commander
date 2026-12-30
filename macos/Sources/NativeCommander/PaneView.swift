@@ -92,6 +92,15 @@ final class PaneView: NSView {
         addSubview(list, positioned: .below, relativeTo: tintView)
     }
 
+    func looksChanged() {
+        count.textColor = Look.now.second
+        destination.contentTintColor = Look.now.accent
+        message?.looksChanged()
+        strip.needsDisplay = true
+        list?.needsDisplay = true
+        needsDisplay = true
+    }
+
     private var headerHeight: CGFloat {
         PathBar.height + 6 + (isStripShown ? TabStrip.height : 0)
     }
@@ -139,24 +148,24 @@ final class PaneView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(
             roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: Self.radius, yRadius: Self.radius)
-        NSColor.controlBackgroundColor.setFill()
+        let look = Look.now
+        look.ground.setFill()
         shape.fill()
 
         let isMarked = isActive && !isAlone && !areKeysElsewhere
         if style == .painted {
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            let color =
-                isMarked ? NSColor.controlAccentColor.withAlphaComponent(0.22) : .quaternarySystemFill
+            let color = isMarked ? look.accent.withAlphaComponent(0.22) : look.fill
             color.setFill()
             NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight + 3).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
         if isMarked, style == .outline {
-            NSColor.controlAccentColor.setStroke()
+            look.accent.setStroke()
             shape.lineWidth = 2
         } else {
-            NSColor.separatorColor.setStroke()
+            look.line.setStroke()
             shape.lineWidth = 1
         }
         shape.stroke()
@@ -204,19 +213,24 @@ private final class TintView: NSView {
 private final class MessageView: NSView {
     let title: String
     var onClick: () -> Void = {}
+    private let heading: NSTextField
+    private let text: NSTextField
     private let stack: NSStackView
     private let actions: [@MainActor () -> Void]
+
+    func looksChanged() {
+        heading.textColor = Look.now.second
+        text.textColor = Look.now.quiet
+    }
 
     init(title: String, detail: String, buttons: [(String, @MainActor () -> Void)]) {
         self.title = title
         actions = buttons.map(\.1)
-        let heading = NSTextField(wrappingLabelWithString: title)
+        heading = NSTextField(wrappingLabelWithString: title)
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
-        heading.textColor = .secondaryLabelColor
         heading.alignment = .center
         heading.isSelectable = false
-        let text = NSTextField(wrappingLabelWithString: detail)
-        text.textColor = .tertiaryLabelColor
+        text = NSTextField(wrappingLabelWithString: detail)
         text.alignment = .center
         let row = NSStackView()
         row.spacing = 8
@@ -224,6 +238,7 @@ private final class MessageView: NSView {
         stack.orientation = .vertical
         stack.spacing = 8
         super.init(frame: .zero)
+        looksChanged()
         text.isHidden = detail.isEmpty
         row.isHidden = buttons.isEmpty
         for (index, button) in buttons.enumerated() {

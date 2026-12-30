@@ -73,6 +73,21 @@ final class FileRowView: NSTableRowView {
         didSet { updateColors() }
     }
 
+    // A theme has its own stripes and selection. The table draws the stripes, below the rows.
+
+    override var isOpaque: Bool { Look.now.theme == nil && super.isOpaque }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        if Look.now.theme == nil { super.drawBackground(in: dirtyRect) }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        let look = Look.now
+        guard look.theme != nil else { return super.drawSelection(in: dirtyRect) }
+        (isEmphasized ? look.selection : look.restingSelection).setFill()
+        bounds.intersection(dirtyRect).fill()
+    }
+
     private func updateColors() {
         content.onAccentColor = isSelected && isEmphasized
     }
@@ -158,7 +173,7 @@ private final class FileRowContent: NSView {
             color.setFill()
             NSBezierPath(ovalIn: dot).fill()
             if onAccentColor {
-                NSColor.alternateSelectedControlTextColor.setStroke()
+                Look.now.onSelection.setStroke()
                 NSBezierPath(ovalIn: dot).stroke()
             }
             right -= 6
@@ -181,7 +196,7 @@ private final class FileRowContent: NSView {
         path.lineWidth = 1.5
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
-        (onAccentColor ? NSColor.alternateSelectedControlTextColor : .tertiaryLabelColor).setStroke()
+        (onAccentColor ? Look.now.onSelection : Look.now.quiet).setStroke()
         path.stroke()
     }
 
@@ -189,7 +204,7 @@ private final class FileRowContent: NSView {
     private func drawProgress(_ share: Double) {
         var filled = bounds.insetBy(dx: 6, dy: 1)
         filled.size.width *= min(max(share, 0), 1)
-        let color = onAccentColor ? NSColor.alternateSelectedControlTextColor : .controlAccentColor
+        let color = onAccentColor ? Look.now.onSelection : Look.now.accent
         color.withAlphaComponent(0.18).setFill()
         NSBezierPath(roundedRect: filled, xRadius: 4, yRadius: 4).fill()
     }
@@ -197,13 +212,13 @@ private final class FileRowContent: NSView {
     private func attributes(of column: Column) -> [NSAttributedString.Key: Any] {
         let color: NSColor
         if onAccentColor {
-            color = .alternateSelectedControlTextColor
+            color = Look.now.onSelection
         } else if contents.isBroken && column == .name {
             color = .systemRed
         } else if contents.isPale || column != .name {
-            color = .secondaryLabelColor
+            color = Look.now.second
         } else {
-            color = .labelColor
+            color = Look.now.text
         }
         return [
             .font: font, .foregroundColor: color,

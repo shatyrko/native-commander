@@ -74,6 +74,7 @@ final class Sidebar: NSViewController {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         view = scroll
+        looksChanged()
 
         let center = NSWorkspace.shared.notificationCenter
         for name in [
@@ -84,6 +85,13 @@ final class Sidebar: NSViewController {
         }
         rebuild()
         volumesChanged(nil)
+    }
+
+    func looksChanged() {
+        guard let scroll = viewIfLoaded as? NSScrollView else { return }
+        let side = Look.now.side
+        scroll.drawsBackground = side != nil
+        scroll.backgroundColor = side ?? .clear
     }
 
     @objc private func volumesChanged(_ notification: Notification?) {

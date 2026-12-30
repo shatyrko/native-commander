@@ -25,7 +25,7 @@ final class FileGrid: NSObject {
         view.isSelectable = true
         view.allowsMultipleSelection = true
         view.allowsEmptySelection = true
-        view.backgroundColors = [.controlBackgroundColor]
+        view.backgroundColors = [Look.now.ground]
         view.dataSource = self
         view.delegate = self
         view.registerForDraggedTypes(FileTable.draggedTypes)
@@ -37,6 +37,11 @@ final class FileGrid: NSObject {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         sizeChanged()
+    }
+
+    func looksChanged() {
+        view.backgroundColors = [Look.now.ground]
+        refresh()
     }
 
     private func sizeChanged() {
@@ -456,10 +461,10 @@ final class GridCell: NSView {
         let place = Self.picturePlace(in: bounds, side: side)
         if isSelected || isDropTarget {
             let plate = NSBezierPath(roundedRect: place.insetBy(dx: -6, dy: -5), xRadius: 8, yRadius: 8)
-            NSColor.quaternaryLabelColor.setFill()
+            (Look.now.theme == nil ? .quaternaryLabelColor : Look.now.strongFill).setFill()
             plate.fill()
             if isDropTarget {
-                NSColor.controlAccentColor.setStroke()
+                Look.now.accent.setStroke()
                 plate.lineWidth = 2
                 plate.stroke()
             }
@@ -483,18 +488,18 @@ final class GridCell: NSView {
             respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         if picture.isContents {
             // A white page would have no edge on a white ground.
-            NSColor.separatorColor.setStroke()
+            Look.now.line.setStroke()
             NSBezierPath(rect: frame.insetBy(dx: 0.5, dy: 0.5)).stroke()
         }
     }
 
     private func drawProgress(_ share: Double, below place: NSRect) {
         let track = NSRect(x: place.minX, y: place.maxY - 5, width: place.width, height: 5)
-        NSColor.quaternaryLabelColor.setFill()
+        (Look.now.theme == nil ? .quaternaryLabelColor : Look.now.strongFill).setFill()
         NSBezierPath(roundedRect: track, xRadius: 2.5, yRadius: 2.5).fill()
         var filled = track
         filled.size.width *= min(max(share, 0), 1)
-        NSColor.controlAccentColor.setFill()
+        Look.now.accent.setFill()
         NSBezierPath(roundedRect: filled, xRadius: 2.5, yRadius: 2.5).fill()
     }
 
@@ -510,16 +515,14 @@ final class GridCell: NSView {
         let widest = min(width, lines.map { Self.width(of: $0, font) }.max() ?? 0).rounded(.up)
         let left = (place.midX - (widest + dots) / 2 + dots).rounded()
 
-        var color: NSColor =
-            contents.isBroken ? .systemRed : contents.isPale ? .secondaryLabelColor : .labelColor
+        let look = Look.now
+        var color: NSColor = contents.isBroken ? .systemRed : contents.isPale ? look.second : look.text
         if isSelected {
-            let ground: NSColor =
-                isEmphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor
-            ground.setFill()
+            (isEmphasized ? look.selection : look.restingSelection).setFill()
             let plate = NSRect(
                 x: left - 4, y: place.minY - 1, width: widest + 8, height: height * CGFloat(lines.count) + 2)
             NSBezierPath(roundedRect: plate, xRadius: 4, yRadius: 4).fill()
-            if isEmphasized { color = .alternateSelectedControlTextColor }
+            if isEmphasized { color = look.onSelection }
         }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: color, .paragraphStyle: Self.paragraph,

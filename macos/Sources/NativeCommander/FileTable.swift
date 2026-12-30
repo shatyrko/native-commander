@@ -104,7 +104,9 @@ final class FileTable: NSObject {
     private var isStriped = true
     /// What a person has hidden in the list. The view with columns shows only names.
     private var hidden: Set<String> = [Column.kind.rawValue]
+    /// The one of macOS, and the one for a theme.
     private var header: NSTableHeaderView?
+    private lazy var themedHeader = ThemedHeader(frame: header?.frame ?? .zero)
     /// The row that was selected last, where the table cannot know it.
     private var lead: Int?
     private var held = 0
@@ -212,7 +214,7 @@ final class FileTable: NSObject {
         scrollView.isHidden = mode == .icons
         grid?.scrollView.isHidden = mode != .icons
 
-        tableView.headerView = mode == .columns ? nil : header
+        showHeader()
         scrollView.tile()
         for column in tableView.tableColumns { column.isHidden = isHidden(column) }
         use(textSize: font.pointSize, striped: isStriped)
@@ -360,12 +362,35 @@ final class FileTable: NSObject {
 
     func use(textSize: Double, striped: Bool) {
         isStriped = striped
-        tableView.usesAlternatingRowBackgroundColors = striped && mode != .columns
+        looksChanged()
         guard font.pointSize != textSize else { return }
         font = .systemFont(ofSize: textSize)
         tableView.rowHeight = (textSize * 1.7).rounded()
         grid?.font = font
         refreshRows()
+    }
+
+    /// The colors, the stripes, or what belongs to them.
+    func looksChanged() {
+        let look = Look.now
+        let isThemed = look.theme != nil
+        let isStriped = isStriped && mode != .columns
+        tableView.usesAlternatingRowBackgroundColors = isStriped && !isThemed
+        tableView.stripes = isStriped ? look.stripe : nil
+        if isThemed || tableView.isThemed {
+            tableView.backgroundColor = look.ground
+            scrollView.backgroundColor = look.ground
+        }
+        tableView.isThemed = isThemed
+        showHeader()
+        grid?.looksChanged()
+    }
+
+    private func showHeader() {
+        let wanted = mode == .columns ? nil : Look.now.theme == nil ? header : themedHeader
+        guard tableView.headerView !== wanted else { return }
+        tableView.headerView = wanted
+        scrollView.tile()
     }
 
     private func sortListing() {
@@ -1034,9 +1059,24 @@ enum Drops {
 @MainActor
 final class FileTableView: NSTableView {
     fileprivate weak var files: FileTable?
+    /// The stripes of a theme, also below the last row.
+    fileprivate(set) var stripes: NSColor? { didSet { if stripes != oldValue { needsDisplay = true } } }
+    fileprivate var isThemed = false
     private var renameLater: Task<Void, Never>?
 
     override var acceptsFirstResponder: Bool { files?.onPick == nil }
+
+    override func drawBackground(inClipRect clipRect: NSRect) {
+        super.drawBackground(inClipRect: clipRect)
+        let height = rowHeight + intercellSpacing.height
+        guard let stripes, height > 0 else { return }
+        stripes.setFill()
+        var row = max(0, Int(clipRect.minY / height) - 1) | 1
+        while CGFloat(row) * height < clipRect.maxY {
+            NSRect(x: clipRect.minX, y: CGFloat(row) * height, width: clipRect.width, height: height).fill()
+            row += 2
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let done = super.becomeFirstResponder()
@@ -1175,9 +1215,9 @@ final class ListHolder: NSView {
     override func resizeSubviews(withOldSize oldSize: NSSize) { onPlace(bounds) }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.controlBackgroundColor.setFill()
+        Look.now.ground.setFill()
         dirtyRect.fill()
-        NSColor.separatorColor.setFill()
+        Look.now.line.setFill()
         for left in lines { NSRect(x: left, y: 0, width: 1, height: bounds.height).fill() }
     }
 }

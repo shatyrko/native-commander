@@ -74,6 +74,12 @@ final class ShelfPanel: NSView {
         needsLayout = true
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        guard let side = Look.now.side else { return }
+        side.setFill()
+        dirtyRect.fill()
+    }
+
     override func layout() {
         super.layout()
         // The toolbar lies over the top of the window.

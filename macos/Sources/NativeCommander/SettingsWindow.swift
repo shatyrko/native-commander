@@ -111,6 +111,15 @@ private struct LooksPage: View {
                 }
                 .pickerStyle(.segmented)
             }
+            Section("Theme") {
+                ThemeTiles(chosen: $store.settings.theme)
+                Picker("Accent color", selection: $store.settings.accentOfSystem) {
+                    Text("From the theme").tag(false)
+                    Text("From macOS").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .disabled(Theme.named(store.settings.theme) == nil)
+            }
             Section {
                 LabeledContent("Text size") {
                     Stepper(
