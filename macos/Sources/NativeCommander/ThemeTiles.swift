@@ -5,7 +5,7 @@ struct ThemeTiles: View {
     @Binding var chosen: String
     @Environment(\.colorScheme) private var scheme
 
-    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 5)
+    private static let columns = Array(repeating: SwiftUI.GridItem(.flexible(), spacing: 10), count: 5)
 
     var body: some View {
         LazyVGrid(columns: Self.columns, spacing: 10) {

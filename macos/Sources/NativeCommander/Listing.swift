@@ -117,6 +117,9 @@ final class Listing: @unchecked Sendable {
         Archives.isQuick(archive.isEmpty ? Archives.named(in: "/" + path(of: id)) ?? "" : archive)
     }
 
+    /// Puts what a counting knows by now into the sizes of the folders. Says whether something is new.
+    func takeSizes(of digest: OpaquePointer) -> Bool { nc_listing_take_sizes(handle, digest) }
+
     func showHidden(_ shown: Bool) {
         nc_listing_show_hidden(handle, shown)
     }

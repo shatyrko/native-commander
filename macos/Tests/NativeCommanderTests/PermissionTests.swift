@@ -168,11 +168,26 @@ final class PermissionTests: WindowTestCase {
         try await until("the sheet is gone") { window.attachedSheet == nil }
     }
 
+    func testNobodyStaysOnADiskThatIsGone() async throws {
+        controller.active.newTab(joined(left, "Alpha"))
+        try await opened()
+        controller.active.enterTab(0)
+        try await opened()
+        // As if this folder were a disk.
+        controller.ejected("left", left, nil)
+        XCTAssertEqual(controller.active.tabs.map(\.folder), [NSHomeDirectory(), NSHomeDirectory()])
+        XCTAssertEqual(controller.other.folder, right)
+        XCTAssertFalse(isInside("/Volumes/Stick 2", disk: "/Volumes/Stick"))
+        XCTAssertTrue(isInside("/Volumes/Stick/a", disk: "/Volumes/Stick"))
+    }
+
     func testThisProgramIsFoundOnItsOwnDisk() throws {
         // It has files open where its settings are.
         var about = statfs()
         XCTAssertEqual(statfs(root, &about), 0)
-        let mounted = withUnsafeBytes(of: about.f_mntonname) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+        let mounted = withUnsafeBytes(of: about.f_mntonname) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
         XCTAssertTrue(DiskUser.all(on: mounted).contains { $0.whose == .ours }, mounted)
     }
 }

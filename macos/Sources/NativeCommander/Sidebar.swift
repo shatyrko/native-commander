@@ -188,6 +188,20 @@ final class Sidebar: NSViewController {
 
     func eject(_ entry: Entry) { onEject(entry.title, entry.path) }
 
+    var hasEjectable: Bool { volumes.contains(where: \.isEjectable) }
+
+    /// The disk that a person means: the line with the keys, or the one of a folder, or the only one there is.
+    func diskToEject(near folder: String) -> Volume? {
+        let disks = volumes.filter(\.isEjectable)
+        if view.window?.firstResponder === outline, let entry = outline.item(atRow: outline.selectedRow) as? Entry,
+            let disk = disks.first(where: { $0.path == entry.path })
+        {
+            return disk
+        }
+        let around = disks.filter { isInside(folder, disk: $0.path) }.max { $0.path.count < $1.path.count }
+        return around ?? (disks.count == 1 ? disks.first : nil)
+    }
+
     @objc fileprivate func ejectClicked(_ sender: NSButton) {
         if let entry = outline.item(atRow: outline.row(for: sender)) as? Entry { eject(entry) }
     }

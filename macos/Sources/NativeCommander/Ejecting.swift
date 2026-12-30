@@ -107,8 +107,10 @@ struct EjectSheet: View {
             Text("“\(model.name)” Is Still in Use").font(.headline)
             Text(
                 model.users.isEmpty
-                    ? "Some program uses it, but macOS does not say which one. Close what has files of it open and try again."
-                    : "Close its files in these programs. As soon as nobody uses it any more, it is ejected by itself."
+                    ? "Some program uses it, but macOS does not say which one. Close what has files of it open "
+                        + "and try again."
+                    : "Close its files in these programs. As soon as nobody uses it any more, it is ejected "
+                        + "by itself."
             )
             .foregroundStyle(.secondary)
             if !model.users.isEmpty {
@@ -152,6 +154,7 @@ extension MainWindowController {
         switch problem {
         case nil:
             ejecting?.end()
+            panes.forEach { $0.leave(disk: path) }
         case .inUse where ejecting?.mounted == path:
             ejecting?.stillInUse()
         case .inUse where window?.attachedSheet == nil:

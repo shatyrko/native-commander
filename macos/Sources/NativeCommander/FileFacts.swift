@@ -7,6 +7,8 @@ struct FileFacts: Sendable, Equatable {
     var path: String
     var exists = false
     var isFolder = false
+    /// A folder that macOS shows as one file, such as a program.
+    var isPackage = false
     /// It is in an archive, which knows only its size and its date.
     var isPacked = false
     /// "PDF document"
@@ -26,6 +28,9 @@ struct FileFacts: Sendable, Equatable {
     var from: String?
     /// What Spotlight knows, such as the size of a picture.
     var more: [Fact] = []
+
+    /// Whether the system can show what is in it.
+    var hasContents: Bool { !isFolder || isPackage }
 
     struct Fact: Sendable, Equatable {
         let name: String
@@ -64,6 +69,8 @@ struct FileFacts: Sendable, Equatable {
         facts.user = user(about.st_uid)
         facts.group = group(about.st_gid)
         let url = URL(fileURLWithPath: path)
+        facts.isPackage =
+            facts.isFolder && (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true
         let kind = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey])
         facts.kind = (kind?.localizedTypeDescription).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
         facts.tags = Tags.names(of: path)

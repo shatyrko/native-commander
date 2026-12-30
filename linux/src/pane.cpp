@@ -393,8 +393,12 @@ void Pane::countSizesOf(const QList<QByteArray> &folders, bool otherDisks, bool 
                 if (!m_list->listing())
                     return;
                 const bool isNew = m_sizes->takeInto(*m_list->listing());
-                if (isNew || m_sizes->isDone())
-                    m_list->sizesChanged(m_sizes->isDone() ? QSet<QByteArray>() : growing);
+                const bool isDone = m_sizes->isDone();
+                if (isNew || isDone)
+                    m_list->sizesChanged(isDone ? QSet<QByteArray>() : growing);
+                // Later, because it replaces the object that says this.
+                if (isDone && m_sizesAgain)
+                    QMetaObject::invokeMethod(this, &Pane::countNewSizes, Qt::QueuedConnection);
             });
 }
 
@@ -407,7 +411,10 @@ void Pane::setSizesCounted(bool always) {
 
 /// All folders whose size is not known yet, if the person wants that everywhere.
 void Pane::countNewSizes() {
-    if (!m_sizesCounted || !canCountSizes() || tab().search || (m_sizes && !m_sizes->isDone()))
+    if (!m_sizesCounted || !canCountSizes() || tab().search)
+        return;
+    m_sizesAgain = m_sizes && !m_sizes->isDone();
+    if (m_sizesAgain)
         return;
     const Listing &listing = *m_list->listing();
     QList<QByteArray> folders;

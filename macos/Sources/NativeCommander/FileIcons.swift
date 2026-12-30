@@ -82,6 +82,13 @@ final class FileIcons {
         return look.type == .folder ? nil : ready[Look(type: .data, isLarge: look.isLarge)]
     }
 
+    /// Whether the small icon in a list can show what is in the file.
+    func hasPicture(_ row: FileRow) -> Bool {
+        guard row.kind == .file, let ending = row.fileExtension else { return false }
+        let type = type(ofExtension: ending)
+        return type.conforms(to: .image) || type.conforms(to: .pdf)
+    }
+
     func tags(of path: String) -> [Int] {
         details[path]?.tags ?? []
     }

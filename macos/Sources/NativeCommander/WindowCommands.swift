@@ -104,6 +104,9 @@ extension MainWindowController {
                 command("file.permissions", "Permissions…", "lock") {
                     $0.askForPermissions($0.table.chosenPaths)
                 }.possible(hasChosenOnDisk),
+                command("file.sizes", "Calculate Folder Sizes", "sum", "shift+cmd+s") {
+                    $0.active.countSizes()
+                }.possible { [weak self] in self?.active.canCountSizes == true },
                 command("file.reveal", "Show in Finder", "", "") { window in
                     NSWorkspace.shared.activateFileViewerSelecting(
                         window.table.chosenPaths.map { URL(fileURLWithPath: $0) })
@@ -331,6 +334,13 @@ extension MainWindowController {
                     window.sidebar.takeKeys()
                 },
                 command("go.refresh", "Refresh", "arrow.clockwise", "cmd+r") { $0.active.reread() },
+                command("go.eject", "Eject Disk", "eject", "cmd+e") { window in
+                    if let disk = window.sidebar.diskToEject(near: window.active.folder) {
+                        window.eject(disk.name, disk.path)
+                    }
+                }.possible { [weak self] in
+                    self.map { $0.sidebar.diskToEject(near: $0.active.folder) != nil } ?? false
+                },
                 nil,
                 command("go.inOther", "Open in Other Pane", "rectangle.split.2x1", "opt+cmd+o") { window in
                     window.other.open(window.cursorFolder ?? window.active.folder)
@@ -406,6 +416,7 @@ extension MainWindowController {
         if !chosenArchives.isEmpty { add(["archive.extractHere", "archive.extract"], to: menu) }
         add(["archive.create", nil, "file.view"], to: menu)
         if !isPacked {
+            if cursorFolder != nil || paths.count > 1 { add(["file.sizes"], to: menu) }
             add(["file.info", "file.permissions"], to: menu)
             let share = NSSharingServicePicker(items: paths.map { URL(fileURLWithPath: $0) })
             menu.addItem(share.standardShareMenuItem)

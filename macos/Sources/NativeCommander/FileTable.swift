@@ -102,6 +102,9 @@ final class FileTable: NSObject {
     private(set) var rows = Rows.folder
     private(set) var tile: CGFloat = 96
     private var isStriped = true
+    var arePicturesShown = true { didSet { if arePicturesShown != oldValue { refreshRows() } } }
+    /// The README of a small folder, below its files.
+    let readme = PaleReadme()
     /// What a person has hidden in the list. The view with columns shows only names.
     private var hidden: Set<String> = [Column.kind.rawValue]
     /// The one of macOS, and the one for a theme.
@@ -113,6 +116,8 @@ final class FileTable: NSObject {
     private var expected: [Operations.Expected] = []
     /// Entries that are there already and still grow, such as a folder that files are copied into.
     private var growing: [String: Double] = [:]
+    /// Folders whose sizes are being counted, by their paths from the folder.
+    private var counted: Set<String> = []
     /// Files that were cut, by full path: drawn pale until they are pasted.
     private var cut: Set<String> = []
     private var isSelecting = false
@@ -175,6 +180,7 @@ final class FileTable: NSObject {
         scrollView.drawsBackground = true
         header = tableView.headerView
         view.addSubview(scrollView)
+        view.addSubview(readme)
         view.onPlace = { [weak self] in self?.place($0) }
     }
 
@@ -192,6 +198,7 @@ final class FileTable: NSObject {
         scrollView.frame = area
         grid?.place(area)
         if mode == .columns { fitColumns() }
+        placeReadme()
     }
 
     func use(_ mode: ViewMode) {
@@ -223,6 +230,7 @@ final class FileTable: NSObject {
         grid?.reload()
         refreshRows()
         scroll(to: row)
+        placeReadme()
     }
 
     /// Only the list can show a folder inside of another one.
@@ -270,6 +278,18 @@ final class FileTable: NSObject {
         }
     }
 
+    /// Only the list has room below its files, and only if all of them are on the screen.
+    func placeReadme() {
+        guard mode == .list, rows == .folder, listing != nil, readme.hasText else {
+            readme.isHidden = true
+            return
+        }
+        let last = shownCount == 0 ? NSRect.zero : tableView.rect(ofRow: shownCount - 1)
+        let top = view.convert(NSPoint(x: 0, y: last.maxY), from: tableView).y + 18
+        readme.place(
+            in: NSRect(x: 16, y: top, width: view.bounds.width - 32, height: view.bounds.height - top - 4))
+    }
+
     // MARK: What is shown
 
     var sortColumn: Column {
@@ -285,6 +305,7 @@ final class FileTable: NSObject {
         typed = ""
         expected = []
         growing = [:]
+        counted = []
         if let listing {
             // What a search has found a person wants to see.
             if !isHiddenShown, rows == .folder { listing.showHidden(false) }
@@ -298,6 +319,7 @@ final class FileTable: NSObject {
         // Beside the list of the pane nothing is chosen until somebody goes there.
         select(rows: onPick != nil && row == nil ? [] : [row ?? 0])
         scroll(to: row ?? 0)
+        readme.show(nil)
         onChange()
     }
 
@@ -327,6 +349,7 @@ final class FileTable: NSObject {
             rows = [min(rowBefore, count - 1)]
         }
         select(rows: rows)
+        placeReadme()
         onChange()
     }
 
@@ -393,6 +416,24 @@ final class FileTable: NSObject {
         scrollView.tile()
     }
 
+    /// The sizes of these folders are being counted; the listing has what is known by now.
+    func sizesChanged(counted folders: Set<String>) {
+        counted = folders
+        // Nobody could follow rows that change their places while the numbers grow.
+        if folders.isEmpty, sortColumn == .size, !isHeldStill {
+            keepingPlace { sortListing() }
+        } else {
+            refreshRows()
+        }
+    }
+
+    private func keepingPlace(_ change: () -> Void) {
+        let (cursor, scroll) = (cursorPath, scrollPosition)
+        change()
+        rowsChanged(cursor: cursor)
+        scrollPosition = scroll
+    }
+
     private func sortListing() {
         let stopwatch = Stopwatch()
         if let key = sortColumn.sortKey { listing?.sort(by: key, ascending: isAscending) }
@@ -429,6 +470,9 @@ final class FileTable: NSObject {
         if !listing.isPacked(file.id) { icons.want(path) }
         var contents = RowContents()
         for column in Column.usual { contents.texts[column] = text(of: file, in: column) }
+        if !counted.isEmpty, file.isFolderLike, counted.contains(listing.path(of: file.id)) {
+            contents.texts[.size] = file.size.map { sizes.string(fromByteCount: $0) + "…" } ?? "…"
+        }
         if rows != .folder, let found = listing.found(file.id) {
             contents.texts[.place] = found.place
             if let line = found.line {
@@ -437,6 +481,14 @@ final class FileTable: NSObject {
             }
         }
         contents.icon = icons.icon(for: file, path: path)
+        if arePicturesShown, icons.hasPicture(file), !listing.isPacked(file.id) {
+            let wish = Thumbnails.Wish(
+                path: path, stamp: stamp(of: file), side: Thumbnails.side(for: RowPlaces.icon),
+                scale: tableView.window?.backingScaleFactor ?? 2, isPacked: false)
+            if let picture = icons.thumbnails.find(wish), picture.isContents {
+                contents.picture = picture.image
+            }
+        }
         contents.depth = file.depth
         contents.isOpened = file.isFolderLike ? file.isOpened : nil
         contents.isBroken = file.kind == .brokenLink
@@ -463,10 +515,15 @@ final class FileTable: NSObject {
         let isPossible = !isPacked || (!file.isFolderLike && listing.isQuick(file.id))
         let wish = Thumbnails.Wish(
             path: joined(folder, listing.path(of: file.id)),
-            stamp: "\(file.size ?? -1) \(file.modified?.timeIntervalSince1970 ?? 0)",
+            stamp: stamp(of: file),
             side: Thumbnails.side(for: side), scale: scale, isPacked: isPacked)
         return (isPossible ? icons.thumbnails.find(wish) : nil)
             ?? icons.largeIcon(for: file).map { .init(image: $0, isContents: false) }
+    }
+
+    /// Says whether a picture is still right. The size of a folder is only what somebody has counted.
+    private func stamp(of file: FileRow) -> String {
+        "\(file.isFolderLike ? -1 : file.size ?? -1) \(file.modified?.timeIntervalSince1970 ?? 0)"
     }
 
     private func expectedContents(index: Int) -> RowContents {
@@ -485,7 +542,7 @@ final class FileTable: NSObject {
         switch column {
         case .name: name(of: file)
         case .place, .line: ""
-        case .size: file.isFolderLike ? "--" : file.size.map(sizes.string(fromByteCount:)) ?? ""
+        case .size: file.size.map(sizes.string(fromByteCount:)) ?? (file.isFolderLike ? "--" : "")
         case .modified: file.modified.map(dates.string(from:)) ?? ""
         case .kind: mode == .columns ? "" : icons.kind(of: file)
         }
@@ -510,6 +567,7 @@ final class FileTable: NSObject {
             tableView.noteNumberOfRowsChanged()
             isSelecting = false
             grid?.reload()
+            placeReadme()
             onChange()
         }
         refreshRows()

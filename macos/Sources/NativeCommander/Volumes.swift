@@ -14,6 +14,10 @@ struct Volume: Equatable, Sendable {
     }
 }
 
+func isInside(_ folder: String, disk: String) -> Bool {
+    folder == disk || folder.hasPrefix(disk.hasSuffix("/") ? disk : disk + "/")
+}
+
 enum Volumes {
     private static let keys: Set<URLResourceKey> = [
         .volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsLocalKey,

@@ -129,9 +129,7 @@ final class PermissionsModel {
         }
         var parts: [String] = []
         if modes.files > 0 { parts.append(Texts.files(modes.files)) }
-        if modes.folders > 0 {
-            parts.append(modes.folders == 1 ? "1 folder" : "\(Texts.count(modes.folders)) folders")
-        }
+        if modes.folders > 0 { parts.append(Texts.folders(modes.folders)) }
         let text = parts.joined(separator: " and ")
         return switch modes.links {
         case 0: text
@@ -161,7 +159,8 @@ final class PermissionsModel {
         if modes.foreign > 0 {
             return modes.files + modes.folders == 1
                 ? "It belongs to somebody else. Only an administrator can change it."
-                : "\(Texts.count(modes.foreign)) of them belong to somebody else. Only an administrator can change those."
+                : "\(Texts.count(modes.foreign)) of them belong to somebody else. "
+                    + "Only an administrator can change those."
         }
         if modes.folders > 0, change.take & Self.openBits != 0 {
             return "Afterwards you cannot look into the folder any more. Undo opens it again."

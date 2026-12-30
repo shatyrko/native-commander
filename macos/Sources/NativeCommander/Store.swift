@@ -31,6 +31,12 @@ struct Settings: Codable, Equatable {
     /// The size of the text in the lists, in points.
     var textSize = 13.0
     var hiddenShown = false
+    /// How large the folders in a list are is counted by itself, except on a network.
+    var sizesCounted = false
+    /// Photos and PDF files in a list show what is in them. The icons of the grid always do.
+    var picturesShown = true
+    /// Below the files of a small folder.
+    var readmeShown = true
     var striped = true
     var tabStripAlways = false
     var restoreTabs = true

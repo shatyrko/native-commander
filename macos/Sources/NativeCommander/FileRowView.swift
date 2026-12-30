@@ -4,6 +4,8 @@ import AppKit
 struct RowContents {
     var texts: [Column: String] = [:]
     var icon: NSImage?
+    /// What is in the file, in place of the icon.
+    var picture: NSImage?
     /// How deep it lies in opened folders.
     var depth = 0
     /// Nothing for files; for folders whether their contents are shown below.
@@ -160,9 +162,10 @@ private final class FileRowContent: NSView {
         let place = NSRect(
             x: cell.minX + RowPlaces.iconLeft(depth: depth, isColumn: contents.isColumn),
             y: ((bounds.height - size) / 2).rounded(), width: size, height: size)
-        contents.icon?.draw(
-            in: place, from: .zero, operation: .sourceOver, fraction: contents.isPale ? 0.5 : 1,
-            respectFlipped: true, hints: nil)
+        let image = contents.picture ?? contents.icon
+        image?.draw(
+            in: contents.picture.map { Self.fit($0.size, into: place) } ?? place, from: .zero,
+            operation: .sourceOver, fraction: contents.isPale ? 0.5 : 1, respectFlipped: true, hints: nil)
         let left = RowPlaces.textLeft(depth: depth, isColumn: contents.isColumn)
         cell.origin.x += left
         cell.size.width -= left + (contents.isColumn ? RowPlaces.arrow : 0)
@@ -179,6 +182,13 @@ private final class FileRowContent: NSView {
             right -= 6
             cell.size.width -= 8
         }
+    }
+
+    private static func fit(_ size: NSSize, into place: NSRect) -> NSRect {
+        guard size.width > 0, size.height > 0 else { return place }
+        let scale = min(place.width / size.width, place.height / size.height)
+        let (width, height) = (size.width * scale, size.height * scale)
+        return NSRect(x: place.midX - width / 2, y: place.midY - height / 2, width: width, height: height)
     }
 
     private func drawArrow(isOpened: Bool, left: CGFloat) {

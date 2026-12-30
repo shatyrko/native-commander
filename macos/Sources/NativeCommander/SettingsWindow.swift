@@ -56,6 +56,10 @@ private struct GeneralPage: View {
             Section {
                 Toggle("Reopen last tabs at startup", isOn: $store.settings.restoreTabs)
                 Toggle("Show hidden files", isOn: $store.settings.hiddenShown)
+                Toggle(isOn: $store.settings.sizesCounted) {
+                    Text("Always calculate folder sizes")
+                    Text("Not on network disks. The command for it is in the File menu.")
+                }
                 Toggle("Show recent folders in the sidebar", isOn: $store.settings.recentShown)
                 Toggle("Open archives like folders", isOn: $store.settings.archivesOpened)
                 Toggle("Drop Zone at the edge while dragging", isOn: $store.settings.shelfAtEdge)
@@ -127,6 +131,14 @@ private struct LooksPage: View {
                         in: Settings.textSizes, step: 1)
                 }
                 Toggle("Striped rows", isOn: $store.settings.striped)
+                Toggle(isOn: $store.settings.picturesShown) {
+                    Text("Small pictures in the list")
+                    Text("Photos and PDF files show what is in them.")
+                }
+                Toggle(isOn: $store.settings.readmeShown) {
+                    Text("README below the files")
+                    Text("In pale ink, if a small folder leaves room for it.")
+                }
                 Toggle("Always show tabs", isOn: $store.settings.tabStripAlways)
             }
         }

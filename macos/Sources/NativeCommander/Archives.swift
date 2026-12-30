@@ -159,7 +159,7 @@ enum Archives {
         if !done { throw Failure(code: error.code, message: error.text) }
     }
 
-    private static func withTexts<T>(_ texts: [String], _ body: (UnsafeBufferPointer<NcText>) -> T) -> T {
+    static func withTexts<T>(_ texts: [String], _ body: (UnsafeBufferPointer<NcText>) -> T) -> T {
         let parts = texts.map { Array($0.utf8) }
         return parts.flatMap { $0 }.withUnsafeBufferPointer { all in
             var (list, start): ([NcText], Int) = ([], 0)

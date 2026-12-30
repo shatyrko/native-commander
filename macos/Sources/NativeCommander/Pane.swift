@@ -48,6 +48,14 @@ final class Pane: NSObject {
     /// The search whose results are in the list.
     private var shown: Search?
     private var foundWhileHeld = false
+    /// Counts how large folders in the list are.
+    var sizes: FolderDigest?
+    /// Whether a small folder shows its README below its files.
+    var isReadmeShown = true { didSet { if isReadmeShown != oldValue { lookForReadme() } } }
+    /// Something came while they were being counted.
+    var areSizesWantedAgain = false
+    /// Whether that is done without anybody asking.
+    var areSizesCounted = false { didSet { if areSizesCounted, !oldValue { countNewSizes() } } }
     private var typing: Task<Void, Never>?
     var search: SearchBar { view.search }
     /// The folder that is being read just now, which may be in an archive.
@@ -259,6 +267,8 @@ final class Pane: NSObject {
         expectedCursor = nil
         changedWhileHeld = []
         foundWhileHeld = false
+        sizes = nil
+        areSizesWantedAgain = false
         refreshing = []
         refreshAgain = []
         typing?.cancel()
@@ -287,6 +297,8 @@ final class Pane: NSObject {
             columns.arrive()
             if let wantedScroll { table.scrollPosition = wantedScroll }
             watchFolders()
+            countNewSizes()
+            lookForReadme()
             onOpened(nil)
         case .failure(let failure):
             table.show(nil, folder: folder)
@@ -437,6 +449,8 @@ final class Pane: NSObject {
             self.expectedCursor = nil
         }
         watchFolders()
+        countNewSizes()
+        if changed == folder { lookForReadme() }
         updateCount()
         if refreshAgain.remove(changed) != nil { refresh(changed) }
     }
@@ -462,6 +476,7 @@ final class Pane: NSObject {
                 if listing.openFolder(id, contents: contents) {
                     table.rowsChanged(cursor: cursor)
                     watchFolders()
+                    countNewSizes()
                 }
             case .failure:
                 NSSound.beep()
@@ -486,7 +501,27 @@ final class Pane: NSObject {
     /// Before the pane goes away.
     func end() {
         stopReading()
+        sizes = nil
         watcher.stop()
+    }
+
+    /// The disk is not there any more, so nobody stays on it.
+    func leave(disk: String) {
+        let home = NSHomeDirectory()
+        for index in tabs.indices {
+            tabs[index].back.removeAll { isInside($0.folder, disk: disk) }
+            tabs[index].forward.removeAll { isInside($0.folder, disk: disk) }
+            let tab = tabs[index]
+            guard isInside(tab.folder, disk: disk) || (tab.isSearching && isInside(tab.searchedFrom, disk: disk))
+            else { continue }
+            tabs[index].isSearching = false
+            if index == current {
+                load(home, cursor: "")
+            } else {
+                (tabs[index].folder, tabs[index].cursor, tabs[index].search) = (home, "", nil)
+            }
+        }
+        updateTabs()
     }
 
     // MARK: Going around
@@ -848,7 +883,7 @@ final class Pane: NSObject {
 
     // MARK: How much there is
 
-    private func updateCount() {
+    func updateCount() {
         guard let listing = table.listing else {
             view.count.stringValue = ""
             return

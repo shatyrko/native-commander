@@ -19,6 +19,10 @@ enum Texts {
         number == 1 ? "1 file" : "\(count(number)) files"
     }
 
+    static func folders(_ number: some BinaryInteger) -> String {
+        number == 1 ? "1 folder" : "\(count(number)) folders"
+    }
+
     static func duration(_ seconds: UInt64) -> String {
         if seconds < 60 { return "\(max(1, seconds)) s" }
         if seconds < 3600 { return "\((seconds + 30) / 60) min" }

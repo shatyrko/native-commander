@@ -21,7 +21,7 @@ The first version is nearly done on both systems and has not been released yet.
   files to other programs, `Alt+F9` extracts, `Alt+F5` makes a new one, also with a password.
 - **Search** by name and by what is in the files, also with patterns and inside archives. The hits are a list
   like any other. `Ctrl+Alt+F` shows the files of all folders below as one list.
-- **Paste makes a file** when a text or a picture is on the clipboard. On Linux; the Mac follows.
+- **Paste makes a file** when a text or a picture is on the clipboard.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
   `Ctrl+Click` on a name shows the file in the pane, and on an address opens it. On macOS it is `Cmd+Click`.
 - **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, on macOS
@@ -31,15 +31,16 @@ The first version is nearly done on both systems and has not been released yet.
   happens before the originals go. A copy can also leave out names such as `node_modules`.
 - **A disk or network folder that goes away** does not end a job. It waits, and goes on when the disk is back.
   Large files continue where they stopped.
-- **Disks are ejected with `Ctrl+E`** or their button in Places. If one is still in use, the window says by which
-  program, and ejects it as soon as nobody uses it any more. On Linux; on the Mac without the names so far.
+- **Disks are ejected with `Ctrl+E`**, on macOS `Cmd+E`, or their button in Places. If one is still in use, the
+  window says by which program, and ejects it as soon as nobody uses it any more.
 - **Permissions** of one file or of many at once, also of everything in a folder: with a click, or as a number
-  such as `640`. On Linux; the Mac follows.
-- **Undo** for copying, moving, renaming, permissions and the trash. On Linux the history undoes any step, also after days.
+  such as `640`.
+- **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
-- **A folder describes itself** with the same key: how much is in it, what fills it, its largest and latest files,
-  and its README. A click goes there. `Ctrl+Alt+S` fills in the sizes of folders. On Linux; the Mac follows.
+- **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
+  largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
+  the sizes of folders.
 - **Go to a folder by two or three letters** with `Ctrl+P`, or `Cmd+P` on macOS.
 - Nine themes, light and dark, and a toolbar that can be put together from all commands. The Mac version looks
   like macOS, unless you choose a theme.

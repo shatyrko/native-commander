@@ -25,6 +25,11 @@ final class FileInfoModel {
     private(set) var shown = Shown.nothing
     private(set) var contents = Contents.unpacking
     private(set) var digest: FolderDigest?
+    /// Counts the same folder again. What was known stays on the screen until this one knows more.
+    @ObservationIgnored private var next: FolderDigest?
+    /// Of a folder, if somebody wants to see that.
+    private(set) var brief: FolderBrief?
+    @ObservationIgnored var isFolderDescribed = false
     /// Grows when the file was changed, so that its contents are shown again.
     private(set) var version = 0
     /// Whether what is in the file is shown too.
@@ -36,6 +41,8 @@ final class FileInfoModel {
     @ObservationIgnored var onUnlock: (String) -> Void = { _ in }
     /// Somebody wants to change who may do what with this file.
     @ObservationIgnored var onPermissions: (String) -> Void = { _ in }
+    /// A click on something that is in the folder.
+    @ObservationIgnored var onWanted: (String) -> Void = { _ in }
 
     /// Bytes. Nobody wants to wait for a look at a larger file in an archive.
     private static let mostUnpacked: UInt64 = 512 << 20
@@ -47,23 +54,53 @@ final class FileInfoModel {
         let now = request
         Task { [weak self] in
             let facts = await FileFacts.read(path)
+            guard self?.request == now else { return }
+            let isDescribed = self?.isFolderDescribed == true && facts.isFolder && !facts.isPackage
+            let brief = isDescribed ? await FolderBrief.read(path) : nil
+            guard self?.request == now else { return }
+            let new = self?.newDigest(facts)
+            if isDescribed { await new?.settle() }
             guard let self, now == request else { return }
-            present(facts)
+            present(facts, brief)
+            if let new { take(new) }
         }
     }
 
-    private func present(_ facts: FileFacts) {
+    /// Nothing if there is nothing to count, or if that is being done.
+    private func newDigest(_ facts: FileFacts) -> FolderDigest? {
+        guard facts.exists, facts.isFolder, !facts.isPacked else { return nil }
+        guard let digest, digest.folder == facts.path else { return FolderDigest(facts.path, .notFar) }
+        return digest.isDone && next == nil ? FolderDigest(facts.path, digest.reach) : nil
+    }
+
+    private func take(_ new: FolderDigest) {
+        guard let digest, digest.folder == new.folder, !new.isDone else {
+            (digest, next) = (new, nil)
+            return
+        }
+        next = new
+        new.onProgress = { [weak self, weak new] in
+            guard let self, let new, new.isDone, next === new else { return }
+            (digest, next) = (new, nil)
+        }
+    }
+
+    /// A folder on a network is only counted when somebody asks for it.
+    func countAnyway() {
+        if let path { (digest, next) = (FolderDigest(path, .everywhere), nil) }
+    }
+
+    private func present(_ facts: FileFacts, _ brief: FolderBrief?) {
+        if self.brief != brief { self.brief = brief }
         if case .file(let before) = shown, before.path == facts.path {
             // Of a file in an archive perhaps nobody wanted to see the contents, or there was no password.
             let isOpen = facts.isPacked && takingOut == nil && (contents == .locked || contents == .unpacking)
-            if before == facts, digest?.isDone != true, !isOpen { return }
+            if before == facts, !isOpen { return }
             if before.modified != facts.modified || before.size != facts.size { version += 1 }
         }
         findContents(facts)
-        if !facts.isFolder || !facts.exists || facts.isPacked {
-            digest = nil
-        } else if digest?.folder != facts.path || digest?.isDone == true {
-            digest = FolderDigest(facts.path, .notFar)
+        if !facts.isFolder || !facts.exists || facts.isPacked || digest?.folder != facts.path {
+            (digest, next) = (nil, nil)
         }
         shown = .file(facts)
     }
@@ -107,7 +144,7 @@ final class FileInfoModel {
         takingOut = nil
         request += 1
         path = nil
-        digest = nil
+        (digest, next, brief) = (nil, nil, nil)
         shown = title.isEmpty ? .nothing : .words(title, lines, symbol: symbol)
     }
 
@@ -139,9 +176,7 @@ final class FileInfoModel {
         guard let digest, !digest.isLeftOut else { return "not counted, it is on a network" }
         guard let facts = digest.facts else { return digest.isDone ? "not readable" : "…" }
         var text = Texts.files(facts.files)
-        if facts.folders > 0 {
-            text += facts.folders == 1 ? ", 1 folder" : ", \(Texts.count(facts.folders)) folders"
-        }
+        if facts.folders > 0 { text += ", " + Texts.folders(facts.folders) }
         return facts.isRunning ? text + "…" : text
     }
 
@@ -204,7 +239,7 @@ struct FileInfoPage: View {
 
     @ViewBuilder
     private func picture(_ file: FileFacts, height: CGFloat) -> some View {
-        if file.exists, !file.isFolder, model.areContentsShown {
+        if file.exists, file.hasContents, model.areContentsShown {
             ContentsView(model: model, style: .compact).frame(height: height)
         } else if file.exists {
             HStack {
@@ -269,8 +304,10 @@ struct PreviewPage: View {
             .labelStyle(.iconOnly).buttonStyle(.borderless)
             .padding(.horizontal, 12).frame(height: 34)
             Divider()
-            if let file, file.exists, !file.isFolder {
+            if let file, file.exists, file.hasContents {
                 ContentsView(model: model, style: .normal)
+            } else if let file, file.exists {
+                FolderPage(model: model, file: file).id(file.path)
             } else {
                 FileInfoPage(model: model)
             }

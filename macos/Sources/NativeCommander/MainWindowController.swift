@@ -215,6 +215,8 @@ final class MainWindowController: NSWindowController {
             self?.shelfPeek.files.refreshRows()
             self?.showFolderInTitle()
         }
+        preview.isFolderDescribed = true
+        preview.onWanted = { [weak self] in self?.active.reveal($0) }
         for model in [preview, inspector] {
             model.onUnlock = { [weak self] in self?.unlock($0) }
             model.onPermissions = { [weak self] in self?.askForPermissions([$0]) }
@@ -325,10 +327,13 @@ final class MainWindowController: NSWindowController {
 
     func use(_ settings: Settings, in pane: Pane) {
         pane.table.showHidden(settings.hiddenShown)
+        pane.table.arePicturesShown = settings.picturesShown
         pane.table.use(textSize: settings.textSize, striped: settings.striped)
         pane.columns.updateLooks(textSize: settings.textSize, hiddenShown: settings.hiddenShown)
         pane.isTabStripAlways = settings.tabStripAlways
         pane.isArchiveOpened = settings.archivesOpened
+        pane.areSizesCounted = settings.sizesCounted
+        pane.isReadmeShown = settings.readmeShown
         pane.view.style = settings.paneStyle
         pane.view.looksChanged()
     }

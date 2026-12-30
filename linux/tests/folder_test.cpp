@@ -200,6 +200,11 @@ private slots:
         fill(u"work/other/file"_s, QByteArray(10, 'x'));
         QTRY_COMPARE(size(u"other"_s), formatSize(10));
         QTRY_COMPARE(size(u"letters"_s), formatSize(15'000));
+        // While something is being counted, more comes.
+        for (int number = 0; number < 5; ++number)
+            fill(u"work/more%1/file"_s.arg(number), QByteArray(10, 'x'));
+        for (int number = 0; number < 5; ++number)
+            QTRY_COMPARE(size(u"more%1"_s.arg(number)), formatSize(10));
     }
 
     void theReadmeStandsBelowTheFiles() {

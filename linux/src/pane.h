@@ -218,6 +218,7 @@ private:
     bool m_sizesCounted = false;
     bool m_readmeShown = true;
     std::unique_ptr<FolderDigest> m_sizes;
+    bool m_sizesAgain = false; ///< Something came while they were being counted.
     bool m_reading = false;
     double m_readMilliseconds = 0;
     /// Counts the folders that were asked for, so that a slow answer to an older one is ignored.
