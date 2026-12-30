@@ -193,6 +193,11 @@ fn wishes_follow_the_course() {
     assert_eq!(around, expected);
 }
 
+/// A comparison follows links to its folders, and macOS has one on the way to its temporary files.
+fn real(world: &World, path: &str) -> PathBuf {
+    world.path("").canonicalize().unwrap().join(path)
+}
+
 #[test]
 fn both_sides_are_alike_after_a_mirror() {
     let world = filled();
@@ -213,7 +218,10 @@ fn both_sides_are_alike_after_a_mirror() {
     let unwanted = differences.unwanted(Hand::Right);
     assert_eq!(
         unwanted,
-        [world.path("r/extra"), world.path("r/sub/deep/only-right")]
+        [
+            real(&world, "r/extra"),
+            real(&world, "r/sub/deep/only-right")
+        ]
     );
     assert_eq!(
         world.wait(engine.trash(unwanted).unwrap()).state,
@@ -271,7 +279,7 @@ fn what_has_changed_since_then_is_a_question() {
         .filter(|it| it.answer.is_none())
         .map(|it| it.conflict.target.clone())
         .collect();
-    assert_eq!(open, [world.path("r/new-left"), world.path("r/whole")]);
+    assert_eq!(open, [real(&world, "r/new-left"), real(&world, "r/whole")]);
     let agreed = ready.conflicts.iter().filter(|it| it.answer.is_some());
     for conflict in agreed {
         assert_eq!(conflict.answer, Some(Answer::Replace));

@@ -30,7 +30,9 @@ unsafe fn finished(comparison: *const NcComparison) -> NcComparisonView {
 #[test]
 fn a_comparison_leads_to_a_copy() {
     let temp = tempdir().unwrap();
-    let place = |path: &str| temp.path().join(path);
+    // macOS has a link on the way to its temporary files, and the core follows it.
+    let root = temp.path().canonicalize().unwrap();
+    let place = |path: &str| root.join(path);
     for (path, text) in [
         ("l/sub/new", "new"),
         ("l/both", "b"),

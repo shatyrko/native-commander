@@ -1,8 +1,9 @@
 //! Links that their file system shows as the folder they lead to, as GVfs does with servers.
 //!
 //! No such file system is needed here: some real folders are declared to be links in truth. Whatever happens,
-//! nobody may touch or count what is in them.
+//! nobody may touch or count what is in them. macOS has no such file systems.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 mod ops_common;
