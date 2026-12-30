@@ -298,7 +298,7 @@ final class ConversionTests: WindowTestCase {
         // The last one takes longer than anybody waits without a word.
         try await until("the sheet comes") { controller.sheetModel === work }
         XCTAssertEqual(work.now, "z")
-        XCTAssertEqual(work.detail, "3 of 3 · Page 2 of 2")
+        try await until("the page is told") { work.detail == "3 of 3 · Page 2 of 2" }
         press("escape")
         try await until("it is over") { work.isOver && controller.works.isEmpty }
         XCTAssertEqual(work.made.map(\.files), [[joined(folder, "x.new")], [], []])

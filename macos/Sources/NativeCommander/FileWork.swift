@@ -122,8 +122,9 @@ final class FileWork: SheetModel {
                         }
                     }
                     let result = made
-                    places.signal()
                     Task { @MainActor [weak self] in self?.take(result) }
+                    // Not before, or the next step tells something while this one still counts.
+                    places.signal()
                 }
             }
         }
