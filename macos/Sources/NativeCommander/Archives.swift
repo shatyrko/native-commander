@@ -108,7 +108,7 @@ enum Archives {
         init(atMost seconds: Double? = nil) { end = seconds.map { Date(timeIntervalSinceNow: $0) } }
 
         func stop() { isOn.withLock { $0 = false } }
-        fileprivate var goesOn: Bool { isOn.withLock { $0 } && end.map { $0 > Date() } ?? true }
+        var goesOn: Bool { isOn.withLock { $0 } && end.map { $0 > Date() } ?? true }
     }
 
     /// A copy of one file, which cannot be written to. It stays until the program ends. This may take long.
@@ -117,9 +117,11 @@ enum Archives {
     }
 
     /// The same, but the copy belongs to the caller, who deletes it.
-    static func takeOutForMyself(_ path: String, atMost largest: UInt64) throws -> String {
+    static func takeOutForMyself(_ path: String, atMost largest: UInt64, _ goOn: GoOn = GoOn()) throws
+        -> String
+    {
         // Apart from the others, so that nobody else is looking at it when it is deleted.
-        try take(path, into: joined(copies.folder, "own"), largest, GoOn())
+        try take(path, into: joined(copies.folder, "own"), largest, goOn)
     }
 
     private static func take(_ path: String, into folder: String, _ largest: UInt64, _ goOn: GoOn) throws

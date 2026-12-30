@@ -24,6 +24,17 @@ enum Clipboard {
         board.setString(text, forType: .string)
     }
 
+    /// What somebody has copied, if the program may look at it without a question of macOS.
+    static var textWithoutAsking: String? {
+        #if compiler(>=6.1)
+            if #available(macOS 15.4, *) {
+                let behavior = NSPasteboard.general.accessBehavior
+                if behavior == .ask || behavior == .alwaysDeny { return nil }
+            }
+        #endif
+        return NSPasteboard.general.string(forType: .string)
+    }
+
     static var hasFiles: Bool {
         hasPacked
             || NSPasteboard.general.canReadObject(

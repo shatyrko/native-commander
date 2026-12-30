@@ -104,6 +104,8 @@ extension MainWindowController {
                 command("file.permissions", "Permissions…", "lock") {
                     $0.askForPermissions($0.table.chosenPaths)
                 }.possible(hasChosenOnDisk),
+                command("file.checksums", "Checksums…", "checkmark.seal") { $0.showChecksums($0.chosenFiles) }
+                    .possible { [weak self] in self?.hasChosenFiles == true },
                 command("file.sizes", "Calculate Folder Sizes", "sum", "shift+cmd+s") {
                     $0.active.countSizes()
                 }.possible { [weak self] in self?.active.canCountSizes == true },
@@ -421,6 +423,7 @@ extension MainWindowController {
             let share = NSSharingServicePicker(items: paths.map { URL(fileURLWithPath: $0) })
             menu.addItem(share.standardShareMenuItem)
         }
+        if hasChosenFiles { add(["file.checksums"], to: menu) }
         add([nil, "edit.copy", "edit.cut", "edit.paste", "edit.copyPath", "edit.copyName", nil], to: menu)
         if !isPacked {
             let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")

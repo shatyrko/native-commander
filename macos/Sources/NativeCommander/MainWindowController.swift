@@ -57,6 +57,10 @@ final class MainWindowController: NSWindowController {
     var packSheet: PackModel?
     var passwordSheet: PasswordModel?
     var permissions: PermissionsModel?
+    /// Of the sheet that is open, if it is one that `open(_:for:)` has shown.
+    var sheetModel: AnyObject?
+    /// New files that are being made.
+    var works: [FileWork] = []
     var ejecting: EjectModel?
     /// Plans without a window, until everything about them is known.
     var quiet: [CopyModel] = []
@@ -322,6 +326,7 @@ final class MainWindowController: NSWindowController {
         shelfPeek.close()
         historyWindow?.close()
         takingOut?.stop()
+        works.forEach { $0.stop() }
         forgetOutside()
         operations.close()
         if store.isKept { Archives.removeCopies() }
