@@ -84,6 +84,9 @@ extension MainWindowController {
                         guard let table = self?.table, let id = table.cursorID else { return false }
                         return table.listing?.entry(id)?.isFolderLike == false
                     },
+                command("file.editHere", "Edit Text", "square.and.pencil", "shift+f3") {
+                    $0.editText($0.textAtCursor)
+                }.possible { [weak self] in self?.textAtCursor != nil },
                 nil,
                 command("file.copy", "Copy to Other Pane", "doc.on.doc", "f5") {
                     $0.transferToOther(.copy)
@@ -424,6 +427,7 @@ extension MainWindowController {
         add([nil, "file.copy", "file.move", "file.copyHere", "file.rename", nil], to: menu)
         if !chosenArchives.isEmpty { add(["archive.extractHere", "archive.extract"], to: menu) }
         add(["archive.create", nil, "file.view"], to: menu)
+        if paths.count == 1, textAtCursor != nil { add(["file.editHere"], to: menu) }
         if !isPacked {
             if cursorFolder != nil || paths.count > 1 { add(["file.sizes"], to: menu) }
             add(["file.info", "file.permissions"], to: menu)

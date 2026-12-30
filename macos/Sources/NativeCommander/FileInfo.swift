@@ -34,6 +34,8 @@ final class FileInfoModel {
     private(set) var version = 0
     /// Whether what is in the file is shown too.
     var areContentsShown = true
+    /// Somebody changes a text in the place where it is shown.
+    var editor: TextEditor?
     @ObservationIgnored private(set) var path: String?
     @ObservationIgnored private var request = 0
     @ObservationIgnored private var takingOut: Archives.GoOn?
@@ -281,6 +283,8 @@ struct FileInfoPage: View {
 struct PreviewPage: View {
     let model: FileInfoModel
     let open: () -> Void
+    let edit: () -> Void
+    let endEditing: () -> Void
     let close: () -> Void
 
     private var file: FileFacts? {
@@ -290,13 +294,18 @@ struct PreviewPage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if let file {
+                if let editor = model.editor {
+                    EditorTitle(editor: editor, end: endEditing)
+                } else if let file {
                     Text(nameOf(file.path)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                     Text(model.summary(of: file)).foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                 }
                 Spacer()
-                if file != nil {
+                if model.editor == nil, let file {
+                    if file.exists, !file.isFolder, !file.isPacked, TextFile.mayBeText(file.path) {
+                        Button("Edit Text", systemImage: "pencil", action: edit).help("Edit Text (⇧F3)")
+                    }
                     Button("Open", systemImage: "arrow.up.forward.app", action: open)
                         .help("Open")
                 }
@@ -305,7 +314,9 @@ struct PreviewPage: View {
             .labelStyle(.iconOnly).buttonStyle(.borderless)
             .padding(.horizontal, 12).frame(height: 34)
             Divider()
-            if let file, file.exists, file.hasContents {
+            if let editor = model.editor {
+                EditorView(editor: editor).id(ObjectIdentifier(editor))
+            } else if let file, file.exists, file.hasContents {
                 ContentsView(model: model, style: .normal)
             } else if let file, file.exists {
                 FolderPage(model: model, file: file).id(file.path)
@@ -317,6 +328,29 @@ struct PreviewPage: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: Look.now.line)))
         .padding(2)
+    }
+}
+
+/// The line above a text that is being changed.
+struct EditorTitle: View {
+    @Bindable var editor: TextEditor
+    /// Nothing in a window of its own, which has a button for that.
+    var end: (() -> Void)?
+
+    var body: some View {
+        if end != nil {
+            Text(nameOf(editor.path)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+            Text(editor.isSaving ? "Saving…" : editor.isChanged ? "Edited" : "").foregroundStyle(.secondary)
+                .lineLimit(1).layoutPriority(-1)
+            Spacer()
+        }
+        if editor.isMarkdown {
+            Toggle("Source", isOn: $editor.isSource).toggleStyle(.button)
+                .help("Shows the text as it is written")
+        }
+        Button("Save", systemImage: "square.and.arrow.down") { editor.save() }
+            .help("Save (⌘S)").disabled(!editor.isUnsaved)
+        if let end { Button("Done", systemImage: "checkmark", action: end).help("Back to Reading (Esc)") }
     }
 }
 

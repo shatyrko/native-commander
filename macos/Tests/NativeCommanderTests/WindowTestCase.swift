@@ -177,7 +177,7 @@ class WindowTestCase: XCTestCase {
 
     func type(_ text: String) { text.forEach { press($0 == " " ? "space" : String($0)) } }
 
-    private func event(_ key: Key) -> NSEvent? {
+    func event(_ key: Key) -> NSEvent? {
         let place = Key.places.first { $0.value == key.name }?.key ?? Self.letters[key.name]
         guard let place else { return nil }
         let characters: String =

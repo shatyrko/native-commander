@@ -534,6 +534,7 @@ extension MainWindowController {
 
     /// Before the window closes. True if nothing is going on, or the person wants to quit anyway.
     func mayQuit() -> Bool {
+        if !mayQuitNow, askAboutTexts() { return false }
         operations.look()
         let jobs = operations.jobs.count(where: \.isActive)
         let programs = terminal.running
@@ -553,7 +554,7 @@ extension MainWindowController {
         }
         confirm(title, details.joined(separator: " "), button: "Quit Now") { [weak self] in
             self?.mayQuitNow = true
-            NSApplication.shared.terminate(nil)
+            self?.endProgram()
         }
         return false
     }

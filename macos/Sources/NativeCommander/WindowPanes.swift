@@ -32,6 +32,7 @@ extension MainWindowController {
         panesView.show(
             panes.map(\.view), arrangement ?? self.arrangement, alone: isOnePane ? activeIndex : nil,
             cover: isCovered ? (previewView, destinationIndex) : nil)
+        if !isCovered { moveEditorOut() }
     }
 
     /// The same panes in another order or with other sizes.

@@ -32,6 +32,7 @@ final class MainWindowController: NSWindowController {
     let terminal: TerminalPanel
     /// Opens the browser or the mail program.
     var openAddress: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var endProgram: () -> Void = { NSApplication.shared.terminate(nil) }
     /// The file under the cursor is shown in place of the other pane.
     var isPreviewShown = false
     let preview = FileInfoModel()
@@ -63,6 +64,8 @@ final class MainWindowController: NSWindowController {
     static var listOfVaults = Documents.listOfVaults
     /// The folders with notes in it that are there.
     var vaults: [String] = []
+    /// Texts that are changed in a window of their own.
+    var editorWindows: [EditorWindow] = []
     /// New files that are being made.
     var works: [FileWork] = []
     var ejecting: EjectModel?
@@ -329,6 +332,7 @@ final class MainWindowController: NSWindowController {
         terminal.end()
         shelfPeek.close()
         historyWindow?.close()
+        editorWindows.forEach { $0.close() }
         takingOut?.stop()
         works.forEach { $0.stop() }
         forgetOutside()
@@ -363,6 +367,7 @@ final class MainWindowController: NSWindowController {
             terminal.looksChanged()
             sidebar.looksChanged()
             shelfPanel.needsDisplay = true
+            editors.forEach { $0.restyle() }
         }
         NSApplication.shared.appearance =
             switch settings.mode {

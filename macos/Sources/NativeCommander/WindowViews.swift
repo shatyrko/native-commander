@@ -63,6 +63,8 @@ extension MainWindowController {
             rootView: PreviewPage(
                 model: preview,
                 open: { [weak self] in self?.active.activateCursor() },
+                edit: { [weak self] in self?.editText(self?.preview.path) },
+                endEditing: { [weak self] in self?.endEditing() },
                 close: { [weak self] in self?.showPreview(false) }))
     }
 
@@ -103,7 +105,11 @@ extension MainWindowController {
     func lookBeside() {
         guard isPreviewShown || isInspectorShown else { return }
         let path = table.cursorPath.map { joined(table.folder, $0) }
-        if isPreviewShown {
+        if let editor = preview.editor {
+            // What is not saved stays where it is. Otherwise the preview goes with the cursor.
+            if editor.path != path, !editor.isUnsaved { preview.editor = nil }
+        }
+        if isPreviewShown, preview.editor == nil {
             if let path {
                 preview.show(path)
             } else {
