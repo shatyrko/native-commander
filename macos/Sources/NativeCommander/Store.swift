@@ -37,6 +37,15 @@ struct Settings: Codable, Equatable {
     var showDone = true
     /// The path of a program; empty for the one that macOS uses for a file.
     var editor = ""
+    /// The path of a shell; empty for the one that the person has chosen in macOS.
+    var terminalShell = ""
+    /// A family; empty for the one of the system.
+    var terminalFont = ""
+    var terminalFontSize = TerminalChoice().fontSize
+    /// How many lines above the screen are kept.
+    var terminalHistory = TerminalChoice().history
+    /// Option with a letter is for the program in the terminal, and writes no other sign.
+    var terminalOption = false
     /// Return on an archive shows what is in it. Otherwise it goes to its program.
     var archivesOpened = true
     /// How the last archive was made: the numbers of `PackModel`.
@@ -68,6 +77,14 @@ struct Settings: Codable, Equatable {
         from.read(.askBeforeTrash, into: &askBeforeTrash)
         from.read(.showDone, into: &showDone)
         from.read(.editor, into: &editor)
+        from.read(.terminalShell, into: &terminalShell)
+        from.read(.terminalFont, into: &terminalFont)
+        from.read(.terminalFontSize, into: &terminalFontSize)
+        let sizes = Self.terminalFontSizes
+        terminalFontSize = min(max(terminalFontSize, sizes.lowerBound), sizes.upperBound)
+        from.read(.terminalHistory, into: &terminalHistory)
+        terminalHistory = min(max(terminalHistory, 0), 1_000_000)
+        from.read(.terminalOption, into: &terminalOption)
         from.read(.archivesOpened, into: &archivesOpened)
         from.read(.packFormat, into: &packFormat)
         from.read(.packLevel, into: &packLevel)
@@ -78,6 +95,7 @@ struct Settings: Codable, Equatable {
     }
 
     static let textSizes = 10.0...24.0
+    static let terminalFontSizes = 8.0...32.0
 
     static var usualFavorites: [Favorite] {
         let home = NSHomeDirectory()
@@ -167,6 +185,8 @@ struct WindowState: Codable {
     var view = ViewState()
     var onePane = false
     var inspector = false
+    var terminal = false
+    var terminalHeight = 260.0
     var recent: [String] = []
 
     init() {}
@@ -176,6 +196,8 @@ struct WindowState: Codable {
         from.read(.view, into: &view)
         from.read(.onePane, into: &onePane)
         from.read(.inspector, into: &inspector)
+        from.read(.terminal, into: &terminal)
+        from.read(.terminalHeight, into: &terminalHeight)
         from.read(.recent, into: &recent)
     }
 }

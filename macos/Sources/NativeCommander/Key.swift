@@ -64,6 +64,12 @@ struct Key: Hashable {
             self.init(name: name, modifiers: held)
             return
         }
+        // The key above Tab, or the one beside the left Shift. It opens the terminal, and with other
+        // alphabets it gives a letter.
+        if held == .control, event.keyCode == 50 || event.keyCode == 10 {
+            self.init(name: "`", modifiers: held)
+            return
+        }
         // With Command, the keyboards of other alphabets give Latin letters, and that is what a shortcut
         // is written with.
         let text = event.characters(byApplyingModifiers: held.contains(.command) ? .command : [])

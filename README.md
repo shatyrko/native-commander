@@ -18,13 +18,12 @@ The first version is nearly done on both systems and has not been released yet.
 - **The progress is honest**: it counts what has reached the disk. Jobs can be paused, wait for a busy disk,
   and try again only what did not work.
 - **Archives open like folders**: ZIP, 7z, RAR, TAR and many others. `F5` copies out of them, a drag also takes
-  files to other programs, `Alt+F9` extracts, `Alt+F5` makes a new one, also with a password. On Linux; the
-  Mac follows.
+  files to other programs, `Alt+F9` extracts, `Alt+F5` makes a new one, also with a password.
 - **Search** by name and by what is in the files, also with patterns and inside archives. The hits are a list
   like any other. `Ctrl+Alt+F` shows the files of all folders below as one list.
 - **Paste makes a file** when a text or a picture is on the clipboard. On Linux; the Mac follows.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
-  `Ctrl+Click` on a name shows the file in the pane, and on an address opens it.
+  `Ctrl+Click` on a name shows the file in the pane, and on an address opens it. On macOS it is `Cmd+Click`.
 - **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, and they are
   copied or moved from there all at once. While files are dragged, a small area at the edge takes them too.
 - **Copies can be checked** by reading them back from the disk. When files move to another disk, that
@@ -44,8 +43,7 @@ The first version is nearly done on both systems and has not been released yet.
 - Nine themes on Linux, light and dark, and a toolbar that can be put together from all commands. The Mac
   version looks like macOS.
 
-Panes three and four, workspaces, the grid, columns, the preview in a pane, the inspector, the search, the
-terminal and the Drop Zone are on Linux so far. The Mac follows.
+The Drop Zone is on Linux so far. The Mac follows.
 
 Settings, tabs and the journal of the operations are in `~/.native-commander`.
 

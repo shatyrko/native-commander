@@ -1075,17 +1075,27 @@ const OF_OTHERS: [&str; 24] = [
 ];
 
 fn how_to_start(start: &Start) -> tty::Options {
-    let env = [
+    let mut env = vec![
         ("TERM", "xterm-256color"),
         ("COLORTERM", "truecolor"),
         ("TERM_PROGRAM", "NativeCommander"),
         ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
     ];
+    // A program that macOS has opened gets no language, and then a shell takes a letter with an accent for
+    // several characters.
+    let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let knows_language = ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(is_set);
+    if cfg!(target_os = "macos") && !knows_language {
+        env.push(("LANG", "en_US.UTF-8"));
+    }
     tty::Options {
         shell: which_shell(start),
         working_directory: Some(start.folder.clone()),
         drain_on_exit: true,
-        env: env.map(|(name, value)| (name.into(), value.into())).into(),
+        env: env
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
     }
 }
 

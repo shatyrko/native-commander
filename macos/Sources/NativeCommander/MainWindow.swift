@@ -17,9 +17,10 @@ final class MainWindow: NSWindow {
             return super.performKeyEquivalent(with: event)
         }
         if super.performKeyEquivalent(with: event) { return true }
-        // The first key of a command is in the menu bar, which comes next.
+        // The first key of a command is in the menu bar, which comes next. The menu bar only knows signs,
+        // and the key above Tab gives another one with every alphabet.
         guard key.worksEverywhere, let command = commands.command(for: key),
-            command.keys.first(where: \.worksEverywhere) != key
+            key.text == "ctrl+`" || command.keys.first(where: \.worksEverywhere) != key
         else { return false }
         return commands.run(command)
     }

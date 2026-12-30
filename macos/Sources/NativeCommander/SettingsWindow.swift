@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class SettingsWindow: NSWindowController {
     enum Page: Int {
-        case general, looks, questions, keys
+        case general, looks, questions, terminal, keys
     }
 
     private let pages: NSTabViewController
@@ -27,6 +27,7 @@ final class SettingsWindow: NSWindowController {
         add("General", "gearshape", GeneralPage(store: store))
         add("Appearance", "paintbrush", LooksPage(store: store))
         add("Confirmations", "checkmark.bubble", QuestionsPage(store: store))
+        add("Terminal", "terminal", TerminalPage(store: store))
         add("Shortcuts", "keyboard", KeysPage(model: KeysModel(store: store, commands: commands)))
         let window = NSWindow(contentViewController: pages)
         window.styleMask = [.titled, .closable]
@@ -142,6 +143,58 @@ private struct QuestionsPage: View {
             }
         }
         .formStyle(.grouped).frame(width: 520).fixedSize()
+    }
+}
+
+private struct TerminalPage: View {
+    @Bindable var store: Store
+    @State private var fonts: [String] = []
+
+    var body: some View {
+        Form {
+            Section {
+                TextField(
+                    "Shell", text: $store.settings.terminalShell,
+                    prompt: Text(ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"))
+                Text("A path such as /opt/homebrew/bin/fish. Empty for your own shell. Works for the next terminal.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Font", selection: $store.settings.terminalFont) {
+                    Text("System").tag("")
+                    Divider()
+                    ForEach(known, id: \.self) { Text($0).tag($0) }
+                }
+                LabeledContent("Text size") {
+                    Stepper(
+                        "\(Int(store.settings.terminalFontSize)) pt", value: $store.settings.terminalFontSize,
+                        in: Settings.terminalFontSizes, step: 1)
+                }
+                Picker("Lines that can be scrolled back", selection: $store.settings.terminalHistory) {
+                    ForEach([1000, 10_000, 100_000], id: \.self) { Text(Texts.count($0)).tag($0) }
+                }
+            }
+            Section {
+                Toggle(isOn: $store.settings.terminalOption) {
+                    Text("Use Option as Meta key")
+                    Text("For programs such as Emacs. Option then writes no special characters.")
+                }
+            }
+        }
+        .formStyle(.grouped).frame(width: 520).fixedSize()
+        .onAppear { if fonts.isEmpty { fonts = Self.monospaced() } }
+    }
+
+    /// The chosen one is in the list, also if it was taken away from this Mac.
+    private var known: [String] {
+        let chosen = store.settings.terminalFont
+        return chosen.isEmpty || fonts.contains(chosen) ? fonts : [chosen] + fonts
+    }
+
+    private static func monospaced() -> [String] {
+        let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+        let families = Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
+        return families.filter { !$0.hasPrefix(".") }.sorted()
     }
 }
 

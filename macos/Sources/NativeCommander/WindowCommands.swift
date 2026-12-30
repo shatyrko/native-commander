@@ -29,6 +29,7 @@ extension MainWindowController {
         addViewCommands()
         addPaneCommands()
         addGoCommands()
+        addTerminalCommands()
         protectArchives()
     }
 

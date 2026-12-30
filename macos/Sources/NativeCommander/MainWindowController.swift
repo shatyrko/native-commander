@@ -27,6 +27,9 @@ final class MainWindowController: NSWindowController {
     var viewBefore: ViewState?
     var layouts: NSPopover?
     let panesView: PanesView
+    let terminal: TerminalPanel
+    /// Opens the browser or the mail program.
+    var openAddress: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// The file under the cursor is shown in place of the other pane.
     var isPreviewShown = false
     let preview = FileInfoModel()
@@ -51,7 +54,7 @@ final class MainWindowController: NSWindowController {
     /// Files in archives that Quick Look shows, by their paths.
     var outside: [String: OutsidePreview] = [:]
     var mayQuitNow = false
-    private var isStarted = false
+    private(set) var isStarted = false
     private lazy var workspaceMenu = FillingMenu { [weak self] in self?.fillWorkspaceMenu($0) }
 
     /// Called when a folder was read in the active pane, with a message if that failed.
@@ -69,7 +72,8 @@ final class MainWindowController: NSWindowController {
         visits = Visits(file: joined(store.folder, "visits"))
         bar = JobBarModel(operations)
         let barHolder = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: JobBar.height))
-        panesView = PanesView(bar: barHolder)
+        terminal = TerminalPanel(store: store, commands: commands)
+        panesView = PanesView(bar: barHolder, below: terminal)
 
         let window = MainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
@@ -77,12 +81,14 @@ final class MainWindowController: NSWindowController {
             backing: .buffered, defer: false)
         super.init(window: window)
         fill(barHolder)
-        fill(window)
         connect()
+        connectTerminal()
+        // The panes and the commands come first: the toolbar asks at once what is selected.
         setPaneCount(2)
         place(Arrangement())
         addCommands()
         window.commands = commands
+        fill(window)
         applySettings()
         observeFiles()
         if store.isKept { Archives.keepCopies(in: joined(store.folder, "taken-out")) }
@@ -191,11 +197,15 @@ final class MainWindowController: NSWindowController {
             self?.showFolderInTitle()
         }
         for model in [preview, inspector] { model.onUnlock = { [weak self] in self?.unlock($0) } }
-        sidebar.onOpen = { [weak self] in self?.active.open($0) }
+        sidebar.onOpen = { [weak self] in
+            self?.makeTerminalLarge(false)
+            self?.active.open($0)
+        }
         sidebar.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
         sidebar.onKeysReturned = { [weak self] in self?.active.takeKeys() }
         sidebar.onMenu = { [weak self] in self?.placeMenu($0) }
         sidebar.onProblem = { [weak self] in self?.showProblem($0, $1) }
+        sidebar.onEject = { [weak self] in self?.terminal.leave(disk: $0, to: NSHomeDirectory()) ?? false }
         panesView.onMove = { [weak self] in self?.saveState() }
         operations.onChange = { [weak self] in self?.operationsChanged() }
         operations.onFinish = { [weak self] in self?.jobFinished($0) }
@@ -222,6 +232,8 @@ final class MainWindowController: NSWindowController {
         activeIndex = folders.isEmpty ? min(max(0, before.active), panes.count - 1) : 0
         destinationIndex = before.destination
         place(arrangement)
+        panesView.belowHeight = store.state.terminalHeight
+        if store.state.terminal { showTerminal(true) }
         activate(activeIndex)
         isStarted = true
     }
@@ -266,6 +278,8 @@ final class MainWindowController: NSWindowController {
         store.state.view = view()
         store.state.onePane = isOnePane
         store.state.inspector = isInspectorShown
+        store.state.terminal = isTerminalShown
+        store.state.terminalHeight = panesView.belowHeight
         store.save()
     }
 
@@ -277,6 +291,7 @@ final class MainWindowController: NSWindowController {
         store.saveNow()
         if store.isKept { visits.save() }
         panes.forEach { $0.end() }
+        terminal.end()
         takingOut?.stop()
         forgetOutside()
         operations.close()
@@ -295,6 +310,7 @@ final class MainWindowController: NSWindowController {
     func applySettings(before: Settings? = nil) {
         let settings = store.settings
         for pane in panes { use(settings, in: pane) }
+        terminal.applySettings()
         NSApplication.shared.appearance =
             switch settings.mode {
             case .auto: nil
@@ -365,7 +381,8 @@ extension MainWindowController: NSToolbarDelegate {
         "go.up", "go.home", "go.refresh", "go.folder", "file.newFile", "file.rename", "file.edit",
         "file.info", "edit.undo", "edit.redo", "view.icons", "view.list", "view.columns", "view.preview",
         "view.inspector", "view.onePane", "view.hidden", "pane.swap", "pane.inStep",
-        "pane.add", "pane.remove", "view.jobs",
+        "pane.add", "pane.remove", "view.jobs", "archive.create", "archive.extract", "go.search",
+        "go.searchText", "terminal.toggle",
     ]
 
     private func makeToolbar() -> NSToolbar {

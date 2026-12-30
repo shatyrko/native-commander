@@ -130,7 +130,7 @@ class WindowTestCase: XCTestCase {
             while let sheet = target.attachedSheet { target = sheet }
             if target.performKeyEquivalent(with: event) { continue }
             if let item = item(for: key, in: NSApplication.shared.mainMenu), let action = item.action,
-                (item as? CommandItem)?.validateMenuItem(item) != false
+                isPossible(item, in: target)
             {
                 // The menu bar asks the active window, and a program that runs tests has none.
                 if let target = item.target {
@@ -146,6 +146,14 @@ class WindowTestCase: XCTestCase {
             }
             target.firstResponder?.keyDown(with: event)
         }
+    }
+
+    private func isPossible(_ item: NSMenuItem, in window: NSWindow) -> Bool {
+        // A terminal knows better than the files whether it has something to copy.
+        if item.target == nil, let terminal = window.firstResponder as? TerminalView {
+            return terminal.validateMenuItem(item)
+        }
+        return (item as? CommandItem)?.validateMenuItem(item) != false
     }
 
     private func item(for key: Key, in menu: NSMenu?) -> NSMenuItem? {
@@ -188,6 +196,6 @@ class WindowTestCase: XCTestCase {
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
         "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
         "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
-        "p": 35, "l": 37, "j": 38, "k": 40, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+        "p": 35, "l": 37, "j": 38, "k": 40, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
     ]
 }

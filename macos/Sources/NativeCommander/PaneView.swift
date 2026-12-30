@@ -33,6 +33,8 @@ final class PaneView: NSView {
             needsDisplay = true
         }
     }
+    /// The keys go to something else than a pane, such as the terminal.
+    var areKeysElsewhere = false { didSet { if areKeysElsewhere != oldValue { needsDisplay = true } } }
     /// With a single pane nobody has to be told which one is active.
     var isAlone = false { didSet { needsDisplay = true } }
     /// Whether files go here from the active pane. It is said only where that is not obvious.
@@ -140,7 +142,7 @@ final class PaneView: NSView {
         NSColor.controlBackgroundColor.setFill()
         shape.fill()
 
-        let isMarked = isActive && !isAlone
+        let isMarked = isActive && !isAlone && !areKeysElsewhere
         if style == .painted {
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()

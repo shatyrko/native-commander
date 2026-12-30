@@ -322,7 +322,7 @@ extension MainWindowController {
         }
     }
 
-    private func confirm(
+    func confirm(
         _ title: String, _ detail: String, button: String, isDangerous: Bool = false,
         suppress: (() -> Void)? = nil, _ done: @escaping @MainActor () -> Void
     ) {
@@ -481,16 +481,25 @@ extension MainWindowController {
     /// Before the window closes. True if nothing is going on, or the person wants to quit anyway.
     func mayQuit() -> Bool {
         operations.look()
-        let running = operations.jobs.count(where: \.isActive)
-        if mayQuitNow || running == 0 { return true }
-        if window?.attachedSheet == nil {
-            confirm(
-                running == 1 ? "One Job Is Not Finished" : "\(running) Jobs Are Not Finished",
-                "You can resume the rest the next time you open the program.", button: "Quit Now"
-            ) { [weak self] in
-                self?.mayQuitNow = true
-                NSApplication.shared.terminate(nil)
-            }
+        let jobs = operations.jobs.count(where: \.isActive)
+        let programs = terminal.running
+        if mayQuitNow || (jobs == 0 && programs.isEmpty) { return true }
+        guard window?.attachedSheet == nil else { return false }
+        var (title, details) = ("", [String]())
+        if !programs.isEmpty {
+            title =
+                programs.count == 1
+                ? "“\(programs[0])” Is Still Running in the Terminal"
+                : "\(programs.count) Programs Are Still Running in Terminals"
+            details.append("Quitting ends what runs there.")
+        }
+        if jobs > 0 {
+            title = jobs == 1 ? "One Job Is Not Finished" : "\(jobs) Jobs Are Not Finished"
+            details.insert("You can resume the rest the next time you open the program.", at: 0)
+        }
+        confirm(title, details.joined(separator: " "), button: "Quit Now") { [weak self] in
+            self?.mayQuitNow = true
+            NSApplication.shared.terminate(nil)
         }
         return false
     }

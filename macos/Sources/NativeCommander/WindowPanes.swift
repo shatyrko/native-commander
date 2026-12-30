@@ -15,6 +15,7 @@ extension MainWindowController {
 
     func activate(_ index: Int, takeKeys: Bool = true) {
         let index = min(max(0, index), panes.count - 1)
+        makeTerminalLarge(false)
         if index != activeIndex { destinationIndex = activeIndex }
         activeIndex = index
         for (place, pane) in panes.enumerated() { pane.view.isActive = place == index }

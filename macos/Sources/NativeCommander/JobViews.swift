@@ -10,6 +10,7 @@ final class JobBarModel {
     struct Notice {
         let text: String
         var symbol = "checkmark.circle.fill"
+        var button = "Undo"
         var undo: (@MainActor () -> Void)?
     }
     private(set) var notice: Notice?
@@ -75,7 +76,7 @@ struct JobBar: View {
                 Text(notice.text).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if let undo = notice.undo {
-                    Button("Undo") {
+                    Button(notice.button) {
                         undo()
                         model.forgetNotice()
                     }

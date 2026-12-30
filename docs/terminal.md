@@ -31,26 +31,36 @@ Nothing has to be set up in the shell. The system says which program has the key
 
 Everything that is not in this list belongs to the program in the terminal, also `F5` and `Tab`.
 
-| Key | What |
-| --- | --- |
-| ``Ctrl+` `` | Show the terminal and give it the keys; hide it if it has them |
-| `Ctrl+Shift+J` | From the files to the terminal and back |
-| `Ctrl+Shift+G` | Go to the folder of the pane |
-| `Ctrl+Shift+E` | Show the folder of the terminal in the pane |
-| `Ctrl+Alt+Enter` | Write the paths of the chosen files into the command line |
-| `Ctrl+Shift+M` | Large, over the panes |
-| `Ctrl+Shift+C`, `V`, `A` | Copy, paste, select all |
-| `Ctrl+Shift+F` | Search |
-| `Ctrl+Click` | Open an address, or show a file in the pane |
-| `Ctrl+Shift+T`, `W`, `Ctrl+PageUp`, `PageDown` | New tab, close tab, change the tab |
-| `Shift+PageUp`, `PageDown`, `Home`, `End`, `Ctrl+Shift+Up`, `Down` | Scroll |
+| Linux | macOS | What |
+| --- | --- | --- |
+| ``Ctrl+` `` | ``Ctrl+` `` | Show the terminal and give it the keys; hide it if it has them |
+| `Ctrl+Shift+J` | `Ctrl+Cmd+J` | From the files to the terminal and back |
+| `Ctrl+Shift+G` | `Ctrl+Cmd+G` | Go to the folder of the pane |
+| `Ctrl+Shift+E` | `Ctrl+Cmd+E` | Show the folder of the terminal in the pane |
+| `Ctrl+Alt+Enter` | `Option+Cmd+Return` | Write the paths of the chosen files into the command line |
+| `Ctrl+Shift+M` | `Ctrl+Cmd+M` | Large, over the panes |
+| `Ctrl+Shift+C`, `V`, `A` | `Cmd+C`, `V`, `A` | Copy, paste, select all |
+| `Ctrl+Shift+F` | `Cmd+F`, then `Cmd+G`, `Shift+Cmd+G` | Search, next, previous |
+| `Ctrl+Click` | `Cmd+Click` | Open an address, or show a file in the pane |
+| `Ctrl+Shift+T`, `W` | `Cmd+T`, `W` | New tab, close tab |
+| `Ctrl+PageUp`, `PageDown` | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Shift+Cmd+[`, `]` | Change the tab |
+| `Shift+PageUp`, `PageDown`, `Home`, `End` | the same, also with `Cmd` | Scroll |
+| `Ctrl+Shift+Up`, `Down` | `Cmd+Up`, `Down` | Scroll by a line |
+|  | `Cmd++`, `-`, `0` | Size of the text |
 
-Other commands of the window with `Ctrl+Shift` work in the terminal too, because programs in a terminal cannot
-tell these from `Ctrl` alone. The first six can be changed in Settings.
+The first six can be changed in Settings.
+
+On Linux, other commands of the window with `Ctrl+Shift` work in the terminal too, because programs in a
+terminal cannot tell these from `Ctrl` alone. On macOS, programs never get to know of `Cmd`, so most commands
+of the window stay as they are. Those for the chosen files, such as `Cmd+Delete`, do nothing while the terminal
+has the keys: nobody there means files that are chosen somewhere else. `Cmd+Left`, `Right`, `Delete` and `K`
+go to the begin and the end of the command line, empty it, and clear the screen, and `Option` with an arrow goes
+from word to word. `Option` with a letter writes the sign that it writes everywhere on the Mac; in Settings it
+can be for the programs instead, as Emacs likes it.
 
 ## Links
 
-With `Ctrl` held, what is under the pointer is underlined if it leads somewhere: an address, or a file or
+With `Ctrl` held, or `Cmd` on macOS, what is under the pointer is underlined if it leads somewhere: an address, or a file or
 folder that exists. Names are looked up in the folder of the program that runs, so `ls`, `git status` and the
 messages of a compiler work, also with a line number behind the name (`main.rs:12:5`), with blanks in the name,
 and when a long line is wrapped. A click opens an address in the browser and shows a file in the pane; it never
