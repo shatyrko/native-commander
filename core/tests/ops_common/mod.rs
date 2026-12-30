@@ -560,7 +560,7 @@ pub fn name(text: &str) -> &OsStr {
 }
 
 #[cfg(target_os = "linux")]
-mod plain {
+pub mod plain {
     use std::cell::Cell;
     use std::io;
     use std::mem::offset_of;

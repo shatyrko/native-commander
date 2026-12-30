@@ -137,6 +137,14 @@ impl<'a> Look<'a> {
         unfinished.any(|here| here.id() != there.id() && is_same(&here.item, item, false))
     }
 
+    /// Whether these are two names of one file.
+    fn is_one_file(&mut self, a: &Path, b: &Path) -> bool {
+        let Some((a, _)) = self.on_disk(a) else {
+            return false;
+        };
+        self.on_disk(b).is_some_and(|(b, _)| a.id() == b.id())
+    }
+
     /// The same if only the number is known.
     fn has(&mut self, path: &Path, inode: u64) -> bool {
         match self.before.get(path) {
@@ -342,9 +350,15 @@ fn check_facts(worker: &mut Worker, record: &mut Record) {
                 }
             } else if !is_true {
                 clean_trash(&mut look, record, from, &place);
-            } else if is_transfer && look.on_disk(from).is_none() {
-                // It made room for something that then did not come.
-                is_true = !matches!(bring_back(look.worker, from, &place), Some(Ok(())));
+            } else if is_transfer {
+                // The last recovery may have died just when it brought this back.
+                if look.is_one_file(from, file) {
+                    finish_renaming(from, file);
+                }
+                if look.on_disk(from).is_none() {
+                    // It made room for something that then did not come.
+                    is_true = !matches!(bring_back(look.worker, from, &place), Some(Ok(())));
+                }
             }
         }
         if is_true {

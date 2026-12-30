@@ -817,6 +817,15 @@ fn what_came_back_is_not_taken_for_a_copy() {
     die_twice_with("copy", 1, 8, true);
 }
 
+/// Where a file gets its new name as a second one first, the first recovery can die just when the old file has
+/// both its place and the trash.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_has_only_half_come_back_comes_back() {
+    ops_common::plain::only_plain_calls();
+    die_twice_with("move", 1, 8, true);
+}
+
 macro_rules! die_everywhere {
     ($($test:ident: $name:literal,)*) => {
         $(#[test]
