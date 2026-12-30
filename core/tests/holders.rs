@@ -74,13 +74,9 @@ fn programs_are_found_by_their_files() {
 /// There is always somebody on the disk of the system.
 #[test]
 fn the_disk_of_the_system_is_in_use() {
-    let holder = wait_for("/".as_ref(), &own_name());
-    assert_eq!(holder.whose, Whose::Ours);
-    assert!(holder.processes.contains(&std::process::id()));
-}
-
-fn own_name() -> String {
+    // Another program of the same name may run these tests at the same time.
     let holders = who_holds("/".as_ref());
     let own = holders.iter().find(|holder| holder.whose == Whose::Ours);
-    own.expect("this program is on it").name.clone()
+    let own = own.expect("this program is on it");
+    assert!(own.processes.contains(&std::process::id()));
 }
