@@ -122,7 +122,7 @@ jobs:
           ${{ fromJSON(inputs.mac && format('["{0}"]', inputs.mac)
           || '["macos-26", "macos-15", "macos-26-intel", "macos-15-intel"]') }}
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,7 +132,7 @@ jobs:
       - name: Build
         run: macos/build.sh
       - name: Test
-        run: cd macos && swift test
+        run: python3 macos/run-tests.py
       - name: Where it crashed
         if: failure()
         run: python3 macos/crashes.py

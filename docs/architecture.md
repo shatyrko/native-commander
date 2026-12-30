@@ -89,9 +89,9 @@ row takes well below a microsecond, and a sort sends nothing across the border a
   filtering and reading the folder again keep it.
 - **The list follows the disk** with FSEvents (`FolderWatcher`), and holds still like the one on Linux.
 
-The tests in `macos/Tests` open real windows with real folders, press keys and look at the disk. `cd macos &&
-swift test` runs them after `macos/build.sh`; they need the whole Xcode, because the command line tools have
-no XCTest.
+The tests in `macos/Tests` open real windows with real folders, press keys and look at the disk. `macos/run-tests.py`
+runs them after `macos/build.sh`. A test that stands still or crashes does not keep the others from running. They
+need the whole Xcode, because the command line tools have no XCTest.
 
 ## Apple silicon and Intel
 
