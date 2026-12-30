@@ -11,10 +11,12 @@ final class Pane: NSObject {
         var forward: [String] = []
         var sort = Column.name
         var isAscending = true
+        var mode = ViewMode.list
     }
 
     let view = PaneView()
     let table: FileTable
+    let columns: FileColumns
     private let watcher = FolderWatcher()
 
     private(set) var tabs: [Tab]
@@ -45,18 +47,31 @@ final class Pane: NSObject {
 
     init(icons: FileIcons) {
         table = FileTable(icons: icons)
+        columns = FileColumns(table: table)
         tabs = [Tab(folder: NSHomeDirectory())]
         super.init()
-        view.put(table.scrollView)
+        view.put(table.view)
+        table.view.onPlace = { [weak self] in self?.columns.place($0) }
+        columns.onOpen = { [weak self] folder, name in
+            self?.takeKeys()
+            self?.open(folder, cursor: name)
+        }
+        columns.onFolders = { [weak self] in self?.watchFolders() }
 
         table.onFocus = { [weak self] in self?.onActivate() }
         table.onOpen = { [weak self] in self?.activate($0) }
         table.onOpenInside = { [weak self] in self?.openInside($0) }
         table.onChange = { [weak self] in
             self?.updateCount()
+            self?.columns.cursorMoved()
             self?.onSelectionChange()
         }
-        table.onSort = { [weak self] in self?.onStateChange() }
+        table.onSort = { [weak self] in
+            self?.columns.sortChanged()
+            self?.onStateChange()
+        }
+        table.onTile = { [weak self] in self?.onStateChange() }
+        table.onLeave = { [weak self] in self?.goUp() }
         table.onColumns = { [weak self] in self?.onStateChange() }
         table.onRelease = { [weak self] in
             guard let self else { return }
@@ -87,7 +102,7 @@ final class Pane: NSObject {
     var folder: String { tabs[current].folder }
 
     func takeKeys() {
-        view.window?.makeFirstResponder(table.tableView)
+        view.window?.makeFirstResponder(table.keyView)
     }
 
     // MARK: Opening folders
@@ -164,16 +179,15 @@ final class Pane: NSObject {
         switch opened.result {
         case .success(let listing):
             view.showMessage(nil)
+            columns.leave()
             table.show(listing, folder: folder, cursor: wantedCursor)
-            if let wantedScroll {
-                let clip = table.scrollView.contentView
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: wantedScroll))
-                table.scrollView.reflectScrolledClipView(clip)
-            }
+            columns.arrive()
+            if let wantedScroll { table.scrollPosition = wantedScroll }
             watchFolders()
             onOpened(nil)
         case .failure(let failure):
             table.show(nil, folder: folder)
+            columns.arrive()
             showFailure(failure)
             onOpened(failure.message)
         }
@@ -250,6 +264,10 @@ final class Pane: NSObject {
 
     /// Reads the folder of the pane or one that is opened in it again, and keeps what the person did.
     private func refresh(_ changed: String) {
+        if columns.folders.contains(changed) {
+            columns.readAgain(changed)
+            return
+        }
         // One reading at a time for a folder, or an older answer could come last and stay.
         if isReading || refreshing.contains(changed) {
             refreshAgain.insert(changed)
@@ -301,6 +319,11 @@ final class Pane: NSObject {
     private func openInside(_ id: UInt32) {
         guard let listing = table.listing else { return }
         let path = listing.path(of: id)
+        if table.mode == .columns {
+            let inside = joined(folder, path)
+            if !NSWorkspace.shared.isFilePackage(atPath: inside) { open(inside) }
+            return
+        }
         let (now, full) = (request, joined(folder, path))
         Task { [weak self] in
             let opened = await Listing.open(path: full)
@@ -323,7 +346,9 @@ final class Pane: NSObject {
     private func watchFolders() {
         guard let listing = table.listing else { return }
         watcher.watch(
-            Set([folder] + listing.openedFolders.map { joined(folder, listing.path(of: $0)) }))
+            Set(
+                [folder] + listing.openedFolders.map { joined(folder, listing.path(of: $0)) }
+                    + columns.folders))
     }
 
     func stopWatching() { watcher.stop() }
@@ -371,6 +396,21 @@ final class Pane: NSObject {
         }
     }
 
+    // MARK: List, icons, columns
+
+    func setMode(_ mode: ViewMode) {
+        guard mode != tabs[current].mode else { return }
+        tabs[current].mode = mode
+        useMode()
+        onStateChange()
+    }
+
+    private func useMode() {
+        let mode = tabs[current].mode
+        table.use(mode)
+        columns.use(mode == .columns)
+    }
+
     // MARK: Tabs
 
     var isTabStripAlways = false { didSet { updateTabs() } }
@@ -378,13 +418,14 @@ final class Pane: NSObject {
 
     private func leaveTab() {
         tabs[current].cursor = table.cursorPath ?? ""
-        tabs[current].scroll = table.scrollView.contentView.bounds.minY
+        tabs[current].scroll = table.scrollPosition
         tabs[current].sort = table.sortColumn
         tabs[current].isAscending = table.isAscending
     }
 
     private func showTab() {
         let tab = tabs[current]
+        useMode()
         table.prepareSort(by: tab.sort, ascending: tab.isAscending)
         load(tab.folder, cursor: tab.cursor, scroll: tab.scroll)
     }
@@ -399,7 +440,9 @@ final class Pane: NSObject {
     func newTab(_ folder: String, goThere: Bool = true) {
         leaveTab()
         tabs.insert(
-            Tab(folder: folder, sort: tabs[current].sort, isAscending: tabs[current].isAscending),
+            Tab(
+                folder: folder, sort: tabs[current].sort, isAscending: tabs[current].isAscending,
+                mode: tabs[current].mode),
             at: current + 1)
         if goThere { enterTab(current + 1) }
         updateTabs()
@@ -467,26 +510,28 @@ final class Pane: NSObject {
             let isCurrent = index == current
             return ViewState.Tab(
                 folder: tab.folder, sort: (isCurrent ? table.sortColumn : tab.sort).rawValue,
-                descending: !(isCurrent ? table.isAscending : tab.isAscending))
+                descending: !(isCurrent ? table.isAscending : tab.isAscending), mode: tab.mode)
         }
         state.current = allTabs ? current : 0
         state.hiddenColumns = table.hiddenColumns
         state.widths = table.columnWidths
         state.tint = view.tint
+        state.tile = Double(table.tile)
         return state
     }
 
     func restore(_ state: ViewState.Pane, folder: String?) {
         view.tint = state.tint
+        table.setTile(CGFloat(state.tile))
         closed = []
         table.setColumns(hidden: state.hiddenColumns, widths: state.widths)
         let before = state.tabs.filter { $0.folder.hasPrefix("/") }.map {
             Tab(
                 folder: $0.folder, sort: Column(rawValue: $0.sort) ?? .name,
-                isAscending: !$0.descending)
+                isAscending: !$0.descending, mode: $0.mode)
         }
         if let folder {
-            tabs = [Tab(folder: folder)]
+            tabs = [Tab(folder: folder, mode: before.first?.mode ?? .list)]
             current = 0
         } else {
             tabs = before.isEmpty ? [Tab(folder: NSHomeDirectory())] : before

@@ -474,6 +474,7 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
 
     /// The preview goes with the cursor.
     func selectionChanged() {
+        followCursor()
         if isQuickLookOpen, QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
     }
 
@@ -498,9 +499,11 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
 
     /// The keys of the preview move the cursor in the list.
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard let event, event.type == .keyDown, let key = Key(event), ["up", "down"].contains(key.name)
+        guard let event, event.type == .keyDown, let key = Key(event),
+            ["up", "down"].contains(key.name)
+                || (table.mode == .icons && ["left", "right"].contains(key.name))
         else { return false }
-        table.tableView.keyDown(with: event)
+        table.keyView.keyDown(with: event)
         return true
     }
 

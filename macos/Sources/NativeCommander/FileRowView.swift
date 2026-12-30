@@ -14,6 +14,8 @@ struct RowContents {
     var tags: [Int] = []
     /// How much of it is copied, from 0 to 1.
     var share: Double?
+    /// In the view with columns the arrow of a folder is at the right edge, because it leads there.
+    var isColumn = false
 }
 
 /// Where the parts of a name are, in the coordinates of its cell.
@@ -25,8 +27,12 @@ enum RowPlaces {
     /// The titles of the columns stand this far inside too.
     static let textInset: CGFloat = 2
 
-    static func iconLeft(depth: Int) -> CGFloat { CGFloat(depth) * indent + arrow }
-    static func textLeft(depth: Int) -> CGFloat { iconLeft(depth: depth) + icon + gap }
+    static func iconLeft(depth: Int, isColumn: Bool = false) -> CGFloat {
+        isColumn ? 4 : CGFloat(depth) * indent + arrow
+    }
+    static func textLeft(depth: Int, isColumn: Bool = false) -> CGFloat {
+        iconLeft(depth: depth, isColumn: isColumn) + icon + gap
+    }
 }
 
 /// One row, drawn as a whole. With a view for every cell it would look the same, but making, placing
@@ -130,18 +136,21 @@ private final class FileRowContent: NSView {
     private func drawPictures(in cell: inout NSRect) {
         let depth = contents.depth
         if let isOpened = contents.isOpened {
-            drawArrow(isOpened: isOpened, left: cell.minX + CGFloat(depth) * RowPlaces.indent)
+            let left =
+                contents.isColumn
+                ? cell.maxX - RowPlaces.arrow : cell.minX + CGFloat(depth) * RowPlaces.indent
+            drawArrow(isOpened: isOpened && !contents.isColumn, left: left)
         }
         let size = RowPlaces.icon
         let place = NSRect(
-            x: cell.minX + RowPlaces.iconLeft(depth: depth),
+            x: cell.minX + RowPlaces.iconLeft(depth: depth, isColumn: contents.isColumn),
             y: ((bounds.height - size) / 2).rounded(), width: size, height: size)
         contents.icon?.draw(
             in: place, from: .zero, operation: .sourceOver, fraction: contents.isPale ? 0.5 : 1,
             respectFlipped: true, hints: nil)
-        let left = RowPlaces.textLeft(depth: depth)
+        let left = RowPlaces.textLeft(depth: depth, isColumn: contents.isColumn)
         cell.origin.x += left
-        cell.size.width -= left
+        cell.size.width -= left + (contents.isColumn ? RowPlaces.arrow : 0)
 
         var right = cell.maxX - 4
         for color in contents.tags.suffix(3).reversed().compactMap(Tags.color) where cell.width > 40 {

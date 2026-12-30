@@ -83,9 +83,13 @@ struct ViewState: Codable, Equatable {
         var folder: String
         var sort = Column.name.rawValue
         var descending = false
+        var mode = ViewMode.list
 
-        init(folder: String, sort: String = Column.name.rawValue, descending: Bool = false) {
-            (self.folder, self.sort, self.descending) = (folder, sort, descending)
+        init(
+            folder: String, sort: String = Column.name.rawValue, descending: Bool = false,
+            mode: ViewMode = .list
+        ) {
+            (self.folder, self.sort, self.descending, self.mode) = (folder, sort, descending, mode)
         }
 
         init(from decoder: any Decoder) throws {
@@ -93,6 +97,7 @@ struct ViewState: Codable, Equatable {
             folder = try from.decode(String.self, forKey: .folder)
             from.read(.sort, into: &sort)
             from.read(.descending, into: &descending)
+            from.read(.mode, into: &mode)
         }
     }
 
@@ -103,6 +108,8 @@ struct ViewState: Codable, Equatable {
         var widths: [String: Double] = [:]
         /// The name of the color on its ground.
         var tint = ""
+        /// The side of a picture in the grid.
+        var tile = 96.0
 
         init() {}
 
@@ -113,6 +120,7 @@ struct ViewState: Codable, Equatable {
             from.read(.hiddenColumns, into: &hiddenColumns)
             from.read(.widths, into: &widths)
             from.read(.tint, into: &tint)
+            from.read(.tile, into: &tile)
         }
     }
 
@@ -122,6 +130,8 @@ struct ViewState: Codable, Equatable {
     /// The pane into which files go from the active one.
     var destination = 1
     var inStep = false
+    /// The file under the cursor is shown in place of the other pane.
+    var preview = false
 
     init(_ arrangement: Arrangement = Arrangement()) { self.arrangement = arrangement }
 
@@ -132,6 +142,7 @@ struct ViewState: Codable, Equatable {
         from.read(.active, into: &active)
         from.read(.destination, into: &destination)
         from.read(.inStep, into: &inStep)
+        from.read(.preview, into: &preview)
     }
 }
 
@@ -145,6 +156,7 @@ struct Workspace: Codable, Equatable {
 struct WindowState: Codable {
     var view = ViewState()
     var onePane = false
+    var inspector = false
     var recent: [String] = []
 
     init() {}
@@ -153,6 +165,7 @@ struct WindowState: Codable {
         let from = try decoder.container(keyedBy: CodingKeys.self)
         from.read(.view, into: &view)
         from.read(.onePane, into: &onePane)
+        from.read(.inspector, into: &inspector)
         from.read(.recent, into: &recent)
     }
 }

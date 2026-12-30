@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       mac:
-        description: Only the window for macOS, on one computer
-        type: boolean
-        default: false
+        description: Only the window for macOS, on this computer
+        type: choice
+        options: ["", macos-26, macos-15]
 
 permissions:
   contents: read
@@ -119,7 +119,7 @@ jobs:
         # Apple silicon and Intel, each with the newest and the oldest system that GitHub offers. The
         # older ones also have an older Swift.
         system: >-
-          ${{ fromJSON(inputs.mac && '["macos-26"]'
+          ${{ fromJSON(inputs.mac && format('["{0}"]', inputs.mac)
           || '["macos-26", "macos-15", "macos-26-intel", "macos-15-intel"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 30

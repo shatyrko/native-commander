@@ -19,15 +19,21 @@ final class FileIcons {
 
     /// Called when something has arrived that rows have already asked for.
     var onArrival: () -> Void = {}
+    /// What is in the files, for the grid.
+    let thumbnails = Thumbnails()
 
     /// Whether the icon service of the system has answered, so that asking it does not block.
     var isServiceReady: Bool { !ready.isEmpty }
     /// Whether icons are still on their way.
-    var isFetching: Bool { pending > 0 || isFetchingDetails }
+    var isFetching: Bool { pending > 0 || isFetchingDetails || thumbnails.isFetching }
 
     private var pending = 0
-    private var ready: [UTType: NSImage] = [:]
-    private var requested: Set<UTType> = []
+    private struct Look: Hashable {
+        let type: UTType
+        var isLarge = false
+    }
+    private var ready: [Look: NSImage] = [:]
+    private var requested: Set<Look> = []
     private var typeOfExtension: [String: UTType] = [:]
     private var kindOfExtension: [String: String] = [:]
 
@@ -49,16 +55,25 @@ final class FileIcons {
 
     init() {
         for type in [UTType.folder, .data, .symbolicLink] {
-            request(type)
+            request(Look(type: type))
         }
+        thumbnails.onArrival = { [weak self] in self?.announceArrival() }
     }
 
     func icon(for row: FileRow, path: String) -> NSImage? {
         if let own = details[path]?.icon { return own }
-        let type = type(of: row)
-        if let icon = ready[type] { return icon }
-        request(type)
-        return type == .folder ? nil : ready[.data]
+        return icon(Look(type: type(of: row)))
+    }
+
+    /// For the grid, until there is a picture of the file.
+    func largeIcon(for row: FileRow) -> NSImage? {
+        icon(Look(type: type(of: row), isLarge: true))
+    }
+
+    private func icon(_ look: Look) -> NSImage? {
+        if let icon = ready[look] { return icon }
+        request(look)
+        return look.type == .folder ? nil : ready[Look(type: .data, isLarge: look.isLarge)]
     }
 
     func tags(of path: String) -> [Int] {
@@ -104,24 +119,25 @@ final class FileIcons {
         return type
     }
 
-    private func request(_ type: UTType) {
-        guard requested.insert(type).inserted else { return }
+    private func request(_ look: Look) {
+        guard requested.insert(look).inserted else { return }
         pending += 1
         Task { [weak self] in
-            let picture = await Self.fetch(type)
+            let picture = await Self.fetch(look)
             guard let self else { return }
             pending -= 1
             guard let image = picture.image else { return }
-            ready[type] = Self.image(image)
+            ready[look] = Self.image(image, side: look.isLarge ? 256 : 16)
             onArrival()
         }
     }
 
-    private nonisolated static func fetch(_ type: UTType) async -> Picture {
+    private nonisolated static func fetch(_ look: Look) async -> Picture {
         await withCheckedContinuation { continuation in
             queue.async {
+                let icon = NSWorkspace.shared.icon(for: look.type)
                 continuation.resume(
-                    returning: Picture(image: pixels(of: NSWorkspace.shared.icon(for: type))))
+                    returning: Picture(image: pixels(of: icon, side: look.isLarge ? 512 : 48)))
             }
         }
     }
@@ -130,15 +146,15 @@ final class FileIcons {
         let image: CGImage?
     }
 
-    private static func image(_ pixels: CGImage) -> NSImage {
-        NSImage(cgImage: pixels, size: NSSize(width: 16, height: 16))
+    private static func image(_ pixels: CGImage, side: CGFloat = 16) -> NSImage {
+        NSImage(cgImage: pixels, size: NSSize(width: side, height: side))
     }
 
     /// An icon as finished pixels. An `NSImage` of the system would be painted only when it is drawn,
     /// which is on the main thread.
-    private nonisolated static func pixels(of icon: NSImage) -> CGImage? {
-        // Up to 24 points on a Retina screen.
-        var size = NSRect(x: 0, y: 0, width: 48, height: 48)
+    private nonisolated static func pixels(of icon: NSImage, side: CGFloat = 48) -> CGImage? {
+        // 48 are enough for 24 points on a Retina screen.
+        var size = NSRect(x: 0, y: 0, width: side, height: side)
         return icon.cgImage(forProposedRect: &size, context: nil, hints: nil)
     }
 
@@ -170,7 +186,7 @@ final class FileIcons {
             if details.count > Self.mostKnown { details.removeAll() }
             for (path, one) in zip(paths, found) {
                 isWanted.remove(path)
-                details[path] = Known(icon: one.icon.map(Self.image), tags: one.tags)
+                details[path] = Known(icon: one.icon.map { Self.image($0) }, tags: one.tags)
             }
             if found.contains(where: { $0.icon != nil || !$0.tags.isEmpty }) { announceArrival() }
             fetchDetails()
@@ -263,7 +279,10 @@ enum Tags {
     static let attribute = "com.apple.metadata:_kMDItemUserTags"
 
     /// Each is a name, and after a line break the number of its color.
-    private static func stored(_ path: String) -> [String] {
+    private static func stored(_ path: String) -> [String] { list(attribute, of: path) }
+
+    /// A list of texts that the system keeps beside a file.
+    static func list(_ attribute: String, of path: String) -> [String] {
         let length = getxattr(path, attribute, nil, 0, 0, 0)
         guard length > 0 else { return [] }
         var data = Data(count: length)

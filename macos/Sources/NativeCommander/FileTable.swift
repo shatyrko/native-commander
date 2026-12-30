@@ -34,6 +34,11 @@ enum Column: String, CaseIterable, Codable {
     var identifier: NSUserInterfaceItemIdentifier { .init(rawValue) }
 }
 
+/// How the files of a folder are shown.
+enum ViewMode: String, Codable, CaseIterable {
+    case list, icons, columns
+}
+
 /// Shows a listing in a table. It holds no rows: each one is fetched from the core when the table
 /// asks for its view, and the table asks only for the rows on the screen.
 ///
@@ -41,8 +46,11 @@ enum Column: String, CaseIterable, Codable {
 /// numbers by the table, so after every change of the rows it is made again from the marks.
 @MainActor
 final class FileTable: NSObject {
+    /// Holds the table, or the grid in its place, and perhaps other columns beside it.
+    let view = ListHolder()
     let tableView = FileTableView()
     let scrollView = NSScrollView()
+    private(set) var grid: FileGrid?
     let icons: FileIcons
 
     private(set) var listing: Listing?
@@ -55,6 +63,10 @@ final class FileTable: NSObject {
     var onFocus: () -> Void = {}
     var onOpen: (UInt32) -> Void = { _ in }
     var onOpenInside: (UInt32) -> Void = { _ in }
+    /// Left, in the view with columns: to the folder above.
+    var onLeave: () -> Void = {}
+    /// A click, if this is only a column beside the list of the pane: the name, or nothing for the ground.
+    var onPick: ((String?) -> Void)?
     var onSort: () -> Void = {}
     var onColumns: () -> Void = {}
     /// The program has not taken this key. True if somebody else did.
@@ -65,6 +77,8 @@ final class FileTable: NSObject {
     var onDrop: ([String], String, Bool) -> Void = { _, _, _ in }
     /// They were dragged to the trash in the Dock.
     var onDragToTrash: ([String]) -> Void = { _ in }
+    /// The pictures of the grid have another size.
+    var onTile: () -> Void = {}
     /// The rows may change again; see `isHeldStill`.
     var onRelease: () -> Void = {}
 
@@ -73,6 +87,14 @@ final class FileTable: NSObject {
 
     private(set) var filterText = ""
     private(set) var isHiddenShown = false
+    private(set) var mode = ViewMode.list
+    private(set) var tile: CGFloat = 96
+    private var isStriped = true
+    /// What a person has hidden in the list. The view with columns shows only names.
+    private var hidden: Set<String> = [Column.kind.rawValue]
+    private var header: NSTableHeaderView?
+    /// The row that was selected last, where the table cannot know it.
+    private var lead: Int?
     private var held = 0
     private var expected: [Operations.Expected] = []
     /// Entries that are there already and still grow, such as a folder that files are copied into.
@@ -87,7 +109,7 @@ final class FileTable: NSObject {
     private(set) var rename: RenameField?
 
     private static let rowIdentifier = NSUserInterfaceItemIdentifier("row")
-    private var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    private(set) var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
     private let sizes = ByteCountFormatter()
     private let dates = DateFormatter()
 
@@ -108,7 +130,7 @@ final class FileTable: NSObject {
             tableColumn.headerCell.alignment = column == .size ? .right : .left
             tableColumn.sortDescriptorPrototype = NSSortDescriptor(
                 key: column.rawValue, ascending: true)
-            tableColumn.isHidden = column == .kind
+            tableColumn.isHidden = hidden.contains(column.rawValue)
             tableView.addTableColumn(tableColumn)
         }
         tableView.sortDescriptors = [NSSortDescriptor(key: Column.name.rawValue, ascending: true)]
@@ -123,8 +145,7 @@ final class FileTable: NSObject {
         tableView.delegate = self
         tableView.target = self
         tableView.doubleAction = #selector(doubleClicked(_:))
-        tableView.registerForDraggedTypes(
-            [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) })
+        tableView.registerForDraggedTypes(Self.draggedTypes)
         tableView.setDraggingSourceOperationMask([.copy, .move, .generic, .link], forLocal: true)
         tableView.setDraggingSourceOperationMask(
             [.copy, .move, .generic, .link, .delete], forLocal: false)
@@ -136,6 +157,93 @@ final class FileTable: NSObject {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
+        header = tableView.headerView
+        view.addSubview(scrollView)
+        view.onPlace = { [weak self] in self?.place($0) }
+    }
+
+    static let draggedTypes: [NSPasteboard.PasteboardType] =
+        [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
+
+    // MARK: List, icons, columns
+
+    /// Whoever has the keys while a person works in this list.
+    var keyView: NSView { mode == .icons ? grid?.view ?? tableView : tableView }
+    /// The part that scrolls.
+    var shownScrollView: NSScrollView { mode == .icons ? grid?.scrollView ?? scrollView : scrollView }
+
+    func place(_ area: NSRect) {
+        scrollView.frame = area
+        grid?.place(area)
+        if mode == .columns { fitColumns() }
+    }
+
+    func use(_ mode: ViewMode) {
+        guard mode != self.mode else { return }
+        endRename(accept: false)
+        let hadKeys = tableView.window?.firstResponder === keyView
+        let row = cursorRow
+        self.mode = mode
+        if mode == .icons, grid == nil {
+            let grid = FileGrid(files: self)
+            grid.font = font
+            grid.side = tile
+            self.grid = grid
+            view.addSubview(grid.scrollView)
+            grid.place(scrollView.frame)
+        }
+        // First the new one gets the keys, or AppKit would give them to somebody else.
+        shownScrollView.isHidden = false
+        if hadKeys { tableView.window?.makeFirstResponder(keyView) }
+        scrollView.isHidden = mode == .icons
+        grid?.scrollView.isHidden = mode != .icons
+
+        tableView.headerView = mode == .columns ? nil : header
+        scrollView.tile()
+        for column in tableView.tableColumns { column.isHidden = isHidden(column) }
+        use(textSize: font.pointSize, striped: isStriped)
+        fitColumns()
+        closeFolders()
+        grid?.reload()
+        refreshRows()
+        scroll(to: row)
+    }
+
+    /// Only the list can show a folder inside of another one.
+    private func closeFolders() {
+        guard mode != .list, let listing, !listing.openedFolders.isEmpty else { return }
+        let cursor = cursorPath
+        for id in listing.openedFolders { listing.closeFolder(id) }
+        rowsChanged(cursor: cursor)
+    }
+
+    func setTile(_ side: CGFloat) {
+        let side = min(max(side.rounded(), Self.tiles.lowerBound), Self.tiles.upperBound)
+        guard side != tile else { return }
+        tile = side
+        grid?.side = side
+        scroll(to: cursorRow)
+        onTile()
+    }
+
+    static let tiles: ClosedRange<CGFloat> = 48...320
+
+    private func scroll(to row: Int) {
+        guard row >= 0 else { return }
+        if mode == .icons { grid?.scroll(to: row) } else { tableView.scrollRowToVisible(row) }
+    }
+
+    func showCursor() { scroll(to: cursorRow) }
+
+    /// How far it is scrolled.
+    var scrollPosition: CGFloat {
+        get { shownScrollView.contentView.bounds.minY }
+        set {
+            if mode == .icons { grid?.view.layoutSubtreeIfNeeded() }
+            let clip = shownScrollView.contentView
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: newValue))
+            shownScrollView.reflectScrolledClipView(clip)
+        }
     }
 
     // MARK: What is shown
@@ -160,9 +268,11 @@ final class FileTable: NSObject {
             if sortColumn != .name || !isAscending { sortListing() }
         }
         tableView.reloadData()
+        grid?.reload()
         let row = cursor.isEmpty ? nil : listing?.find(cursor).flatMap { listing?.row(ofID: $0) }
-        select(rows: [row ?? 0])
-        tableView.scrollRowToVisible(row ?? 0)
+        // Beside the list of the pane nothing is chosen until somebody goes there.
+        select(rows: onPick != nil && row == nil ? [] : [row ?? 0])
+        scroll(to: row ?? 0)
         onChange()
     }
 
@@ -170,7 +280,7 @@ final class FileTable: NSObject {
     func refresh(_ new: Listing) {
         guard let old = listing else { return }
         let cursor = cursorPath
-        rowBefore = max(0, tableView.selectedRow)
+        rowBefore = max(0, cursorRow)
         new.takeOver(old)
         listing = new
         rowsChanged(cursor: cursor)
@@ -183,6 +293,7 @@ final class FileTable: NSObject {
         isSelecting = true
         tableView.noteNumberOfRowsChanged()
         isSelecting = false
+        grid?.reload()
         refreshRows()
         var rows = listing?.markedRows ?? []
         if rows.isEmpty, let cursor, let row = row(of: cursor) { rows = [row] }
@@ -225,10 +336,12 @@ final class FileTable: NSObject {
     }
 
     func use(textSize: Double, striped: Bool) {
-        tableView.usesAlternatingRowBackgroundColors = striped
+        isStriped = striped
+        tableView.usesAlternatingRowBackgroundColors = striped && mode != .columns
         guard font.pointSize != textSize else { return }
         font = .systemFont(ofSize: textSize)
         tableView.rowHeight = (textSize * 1.7).rounded()
+        grid?.font = font
         refreshRows()
     }
 
@@ -244,22 +357,26 @@ final class FileTable: NSObject {
         rowBefore = 0
         change()
         rowsChanged(cursor: cursor ?? "")
-        if tableView.selectedRow >= 0 { tableView.scrollRowToVisible(tableView.selectedRow) }
+        scroll(to: cursorRow)
     }
 
     /// Fills the rows that have views, which are those on the screen and a few around them.
     func refreshRows() {
+        if mode == .icons {
+            grid?.refresh()
+            return
+        }
         tableView.enumerateAvailableRowViews { view, row in
-            if let view = view as? FileRowView { fill(view, row: row) }
+            (view as? FileRowView)?.show(contents(ofRow: row), font: font)
         }
     }
 
-    private func fill(_ view: FileRowView, row: Int) {
-        guard let listing else { return }
-        guard let file = listing[row] else {
-            fillExpected(view, index: row - listing.count)
-            return
-        }
+    /// Files, and those that are on their way.
+    var shownCount: Int { (listing?.count ?? 0) + expected.count }
+
+    func contents(ofRow row: Int) -> RowContents {
+        guard let listing else { return RowContents() }
+        guard let file = listing[row] else { return expectedContents(index: row - listing.count) }
         let path = joined(folder, listing.path(of: file.id))
         icons.want(path)
         var contents = RowContents()
@@ -271,19 +388,39 @@ final class FileTable: NSObject {
         contents.isPale = file.isHidden || cut.contains(path)
         contents.tags = icons.tags(of: path)
         contents.share = file.depth == 0 ? growing[file.name] : nil
+        contents.isColumn = mode == .columns
         if rename?.path == path { contents.texts[.name] = "" }
-        view.show(contents, font: font)
+        return contents
     }
 
-    private func fillExpected(_ view: FileRowView, index: Int) {
-        guard expected.indices.contains(index) else { return }
-        let file = expected[index]
+    /// For the grid: what is in the file, or until that is known the icon of its kind.
+    func picture(ofRow row: Int, side: CGFloat, scale: CGFloat) -> Thumbnails.Picture? {
+        guard let listing else { return nil }
+        guard let file = listing[row] else {
+            let index = row - listing.count
+            guard expected.indices.contains(index) else { return nil }
+            return icons.largeIcon(for: FileRow(expected: expected[index])).map {
+                .init(image: $0, isContents: false)
+            }
+        }
+        let wish = Thumbnails.Wish(
+            path: joined(folder, listing.path(of: file.id)),
+            stamp: "\(file.size ?? -1) \(file.modified?.timeIntervalSince1970 ?? 0)",
+            side: Thumbnails.side(for: side), scale: scale)
+        return icons.thumbnails.find(wish)
+            ?? icons.largeIcon(for: file).map { .init(image: $0, isContents: false) }
+    }
+
+    private func expectedContents(index: Int) -> RowContents {
         var contents = RowContents()
+        guard expected.indices.contains(index) else { return contents }
+        let file = expected[index]
         contents.texts[.name] = file.name
         contents.icon = icons.icon(for: FileRow(expected: file), path: "")
         contents.isPale = true
         contents.share = file.share
-        view.show(contents, font: font)
+        contents.isColumn = mode == .columns
+        return contents
     }
 
     private func text(of file: FileRow, in column: Column) -> String {
@@ -291,7 +428,7 @@ final class FileTable: NSObject {
         case .name: file.name
         case .size: file.isFolderLike ? "--" : file.size.map(sizes.string(fromByteCount:)) ?? ""
         case .modified: file.modified.map(dates.string(from:)) ?? ""
-        case .kind: icons.kind(of: file)
+        case .kind: mode == .columns ? "" : icons.kind(of: file)
         }
     }
 
@@ -308,6 +445,7 @@ final class FileTable: NSObject {
             isSelecting = true
             tableView.noteNumberOfRowsChanged()
             isSelecting = false
+            grid?.reload()
             onChange()
         }
         refreshRows()
@@ -325,7 +463,12 @@ final class FileTable: NSObject {
 
     /// The last selected entry, as a path inside of the folder.
     var cursorPath: String? { cursorID.flatMap { listing?.path(of: $0) } }
-    var cursorID: UInt32? { listing?[tableView.selectedRow]?.id }
+    var cursorID: UInt32? { listing?[cursorRow]?.id }
+    /// The row that was selected last, or -1.
+    var cursorRow: Int {
+        if let lead, tableView.selectedRowIndexes.contains(lead) { return lead }
+        return tableView.selectedRow
+    }
 
     func row(of path: String) -> Int? {
         listing?.find(path).flatMap { listing?.row(ofID: $0) }
@@ -336,7 +479,7 @@ final class FileTable: NSObject {
     func setCursor(_ path: String) -> Bool {
         guard let row = row(of: path) else { return false }
         select(rows: [row])
-        tableView.scrollRowToVisible(row)
+        scroll(to: row)
         onChange()
         return true
     }
@@ -363,12 +506,21 @@ final class FileTable: NSObject {
         }
     }
 
-    private func select(rows: IndexSet) {
+    private func select(rows: IndexSet, tellGrid: Bool = true) {
         isSelecting = true
+        lead = nil
         let rows = rows.filteredIndexSet { $0 < (listing?.count ?? 0) }
         tableView.selectRowIndexes(rows, byExtendingSelection: false)
         listing?.mark(only: rows)
         isSelecting = false
+        if tellGrid { grid?.follow() }
+    }
+
+    /// What a person has selected in the grid.
+    func choose(rows: IndexSet, cursor: Int?, tellGrid: Bool = true) {
+        select(rows: rows, tellGrid: tellGrid)
+        lead = cursor
+        onChange()
     }
 
     // MARK: Holding still
@@ -389,9 +541,9 @@ final class FileTable: NSObject {
             rename.selectNextPart()
             return
         }
-        let row = tableView.selectedRow
+        let row = cursorRow
         guard let listing, let file = listing[row] else { return }
-        tableView.scrollRowToVisible(row)
+        scroll(to: row)
         let field = RenameField(name: file.name, path: joined(folder, listing.path(of: file.id)), font: font)
         field.isTaken = { [weak self] name in
             guard let self, name != file.name else { return false }
@@ -403,15 +555,21 @@ final class FileTable: NSObject {
             return there != file.id
         }
         field.onEnd = { [weak self] name, way in self?.finishRename(name, way) }
-        var place = tableView.frameOfCell(atColumn: 0, row: row)
-        let left = RowPlaces.textLeft(depth: file.depth) - 2
-        place.origin.x += left
-        place.size.width -= left
         let height = field.intrinsicContentSize.height
-        field.frame = NSRect(
-            x: place.minX, y: (place.midY - height / 2).rounded(), width: place.width, height: height)
+        if mode == .icons, let grid {
+            let place = grid.namePlace(ofRow: row)
+            field.alignment = .center
+            field.frame = NSRect(x: place.minX, y: place.minY - 2, width: place.width, height: height)
+        } else {
+            var place = tableView.frameOfCell(atColumn: 0, row: row)
+            let left = RowPlaces.textLeft(depth: file.depth, isColumn: mode == .columns) - 2
+            place.origin.x += left
+            place.size.width -= left
+            field.frame = NSRect(
+                x: place.minX, y: (place.midY - height / 2).rounded(), width: place.width, height: height)
+        }
         rename = field
-        tableView.addSubview(field)
+        keyView.addSubview(field)
         refreshRows()
         field.begin()
     }
@@ -425,10 +583,10 @@ final class FileTable: NSObject {
         rename = nil
         field.removeFromSuperview()
         refreshRows()
-        if way != .elsewhere { tableView.window?.makeFirstResponder(tableView) }
+        if way != .elsewhere { keyView.window?.makeFirstResponder(keyView) }
         if let name { onRename(field.path, name) }
         if way == .next || way == .previous {
-            let row = tableView.selectedRow + (way == .next ? 1 : -1)
+            let row = cursorRow + (way == .next ? 1 : -1)
             if listing?[row] != nil {
                 select(rows: [row])
                 startRename()
@@ -439,6 +597,35 @@ final class FileTable: NSObject {
 
     // MARK: Keys and clicks
 
+    /// A key that means the same in the list and in the grid. True if this was one.
+    func typed(_ event: NSEvent, _ key: Key) -> Bool {
+        // A space belongs to a name while somebody types one.
+        if key.name == "space", key.modifiers.isEmpty, isTyping {
+            type(" ")
+            return true
+        }
+        if onKey(event) { return true }
+        if key.name == "escape", key.modifiers.isEmpty {
+            changeMarks { $0.markAll(.none) }
+        } else if key.modifiers.isDisjoint(with: [.command, .control]), key.name.count == 1 {
+            type(event.characters ?? key.name)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// Like in the Finder: a second, slow click on a name changes it.
+    func renameLater(row: Int, in view: NSView) -> Task<Void, Never> {
+        Task { [weak self, weak view] in
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            guard !Task.isCancelled, let self, let window = view?.window,
+                tableView.selectedRowIndexes == [row], window.firstResponder === view, window.isKeyWindow
+            else { return }
+            startRename()
+        }
+    }
+
     /// More letters make the search narrower; the same letter again goes to the next name with it.
     func type(_ text: String) {
         guard let listing else { return }
@@ -446,12 +633,12 @@ final class FileTable: NSObject {
         typedAt = Stopwatch()
         let same = !typed.isEmpty && typed.allSatisfy { String($0) == text }
         typed += text
-        let row = max(0, tableView.selectedRow)
+        let row = max(0, cursorRow)
         var found = listing.findStart(typed, from: typed.count == 1 ? row + 1 : row)
         if found == nil && same { found = listing.findStart(text, from: row + 1) }
         if let found {
             select(rows: [found])
-            tableView.scrollRowToVisible(found)
+            scroll(to: found)
             onChange()
         }
     }
@@ -460,12 +647,18 @@ final class FileTable: NSObject {
 
     /// Right: opens the folder in its place, or goes into it. Left: closes it, or goes to the folder around.
     func goInside(_ inside: Bool) {
-        guard let listing, let file = listing[tableView.selectedRow] else { return }
-        if inside {
+        if mode == .columns, !inside {
+            onLeave()
+            return
+        }
+        guard let listing, let file = listing[cursorRow] else { return }
+        if mode == .columns {
+            if file.isFolderLike { onOpenInside(file.id) }
+        } else if inside {
             guard file.isFolderLike else { return }
             if !file.isOpened {
                 onOpenInside(file.id)
-            } else if let next = listing[tableView.selectedRow + 1], next.depth > file.depth {
+            } else if let next = listing[cursorRow + 1], next.depth > file.depth {
                 setCursor(listing.path(of: next.id))
             }
         } else if file.isOpened {
@@ -490,7 +683,7 @@ final class FileTable: NSObject {
     /// A click on the arrow before a folder opens or closes it. True if this was one.
     fileprivate func arrowClicked(_ point: NSPoint) -> Bool {
         let row = tableView.row(at: point)
-        guard let file = listing?[row], file.isFolderLike else { return false }
+        guard mode == .list, let file = listing?[row], file.isFolderLike else { return false }
         let cell = tableView.frameOfCell(atColumn: 0, row: row)
         let left = cell.minX + CGFloat(file.depth) * RowPlaces.indent
         guard (left - 4..<left + RowPlaces.arrow).contains(point.x) else { return false }
@@ -500,13 +693,18 @@ final class FileTable: NSObject {
 
     /// Where the icon of the selected row is on the screen, so that Quick Look can grow out of it.
     var cursorIconOnScreen: NSRect? {
-        let row = tableView.selectedRow
-        guard let file = listing?[row], let window = tableView.window else { return nil }
-        let cell = tableView.frameOfCell(atColumn: 0, row: row)
-        let place = NSRect(
-            x: cell.minX + RowPlaces.iconLeft(depth: file.depth), y: cell.midY - 8, width: 16, height: 16)
-        guard tableView.visibleRect.intersects(place) else { return nil }
-        return window.convertToScreen(tableView.convert(place, to: nil))
+        let row = cursorRow
+        guard let file = listing?[row], let window = view.window else { return nil }
+        let place: NSRect
+        if mode == .icons, let grid {
+            place = grid.picturePlace(ofRow: row)
+        } else {
+            let cell = tableView.frameOfCell(atColumn: 0, row: row)
+            let left = RowPlaces.iconLeft(depth: file.depth, isColumn: mode == .columns)
+            place = NSRect(x: cell.minX + left, y: cell.midY - 8, width: 16, height: 16)
+        }
+        guard keyView.visibleRect.intersects(place) else { return nil }
+        return window.convertToScreen(keyView.convert(place, to: nil))
     }
 
     @objc private func doubleClicked(_ sender: Any?) {
@@ -517,9 +715,13 @@ final class FileTable: NSObject {
 
     // MARK: Columns
 
-    var hiddenColumns: [String] {
-        tableView.tableColumns.filter(\.isHidden).map(\.identifier.rawValue)
+    var hiddenColumns: [String] { hidden.sorted() }
+
+    private func isHidden(_ column: NSTableColumn) -> Bool {
+        let isName = column.identifier == Column.name.identifier
+        return !isName && (mode == .columns || hidden.contains(column.identifier.rawValue))
     }
+
     var columnWidths: [String: Double] {
         Dictionary(
             uniqueKeysWithValues: tableView.tableColumns.filter {
@@ -528,8 +730,9 @@ final class FileTable: NSObject {
     }
 
     func setColumns(hidden: [String], widths: [String: Double]) {
+        self.hidden = Set(hidden)
         for column in tableView.tableColumns where column.identifier != Column.name.identifier {
-            column.isHidden = hidden.contains(column.identifier.rawValue)
+            column.isHidden = isHidden(column)
             if let width = widths[column.identifier.rawValue] {
                 column.width = min(max(width, 50), 600)
             }
@@ -543,7 +746,7 @@ final class FileTable: NSObject {
             $0 + $1.width + tableView.intercellSpacing.width
         }
         let room = scrollView.contentSize.width - others - tableView.intercellSpacing.width
-        tableView.tableColumns.first?.width = max(120, room)
+        tableView.tableColumns.first?.width = max(mode == .columns ? 40 : 120, room)
     }
 }
 
@@ -551,7 +754,7 @@ final class FileTable: NSObject {
 
 extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int {
-        (listing?.count ?? 0) + expected.count
+        shownCount
     }
 
     func tableView(
@@ -566,7 +769,7 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
         let view =
             tableView.makeView(withIdentifier: Self.rowIdentifier, owner: nil) as? FileRowView
             ?? FileRowView(identifier: Self.rowIdentifier, tableView: tableView)
-        fill(view, row: row)
+        view.show(contents(ofRow: row), font: font)
         return view
     }
 
@@ -587,7 +790,9 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSelecting else { return }
+        lead = nil
         listing?.mark(only: tableView.selectedRowIndexes)
+        grid?.follow()
         onChange()
     }
 
@@ -603,6 +808,7 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
     }
 
     func tableView(_ tableView: NSTableView, userDidChangeVisibilityOf columns: [NSTableColumn]) {
+        hidden = Set(tableView.tableColumns.filter(\.isHidden).map(\.identifier.rawValue))
         fitColumns()
         refreshRows()
         onColumns()
@@ -613,6 +819,10 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int)
         -> (any NSPasteboardWriting)?
     {
+        dragged(row: row)
+    }
+
+    func dragged(row: Int) -> NSURL? {
         guard let listing, let file = listing[row] else { return nil }
         return NSURL(
             fileURLWithPath: joined(folder, listing.path(of: file.id)), isDirectory: file.isFolderLike)
@@ -630,6 +840,10 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
         _ tableView: NSTableView, draggingSession session: NSDraggingSession,
         endedAt screenPoint: NSPoint, operation: NSDragOperation
     ) {
+        dragEnded(operation)
+    }
+
+    func dragEnded(_ operation: NSDragOperation) {
         let paths = chosenPaths
         holdStill(false)
         if operation == .delete { onDragToTrash(paths) }
@@ -654,13 +868,17 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
         _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
         dropOperation: NSTableView.DropOperation
     ) -> Bool {
+        accept(info, row: row)
+    }
+
+    func accept(_ info: any NSDraggingInfo, row: Int) -> Bool {
         let target = dropFolder(row: row)
         return Drops.accept(info, into: target) { [weak self] paths, moving in
             self?.onDrop(paths, target, moving)
         }
     }
 
-    private func dropFolder(row: Int) -> String {
+    func dropFolder(row: Int) -> String {
         guard let listing, let file = listing[row], file.isFolderLike else { return folder }
         return joined(folder, listing.path(of: file.id))
     }
@@ -729,6 +947,8 @@ final class FileTableView: NSTableView {
     fileprivate weak var files: FileTable?
     private var renameLater: Task<Void, Never>?
 
+    override var acceptsFirstResponder: Bool { files?.onPick == nil }
+
     override func becomeFirstResponder() -> Bool {
         let done = super.becomeFirstResponder()
         if done { files?.onFocus() }
@@ -741,26 +961,27 @@ final class FileTableView: NSTableView {
             super.keyDown(with: event)
             return
         }
-        // A space belongs to a name while somebody types one.
-        if key.name == "space", key.modifiers.isEmpty, files.isTyping {
-            files.type(" ")
-            return
-        }
-        if files.onKey(event) { return }
+        if files.typed(event, key) { return }
         switch (key.name, key.modifiers) {
         case ("right", []): files.goInside(true)
         case ("left", []): files.goInside(false)
-        case ("escape", []): files.changeMarks { $0.markAll(.none) }
-        case _ where key.modifiers.isDisjoint(with: [.command, .control]) && key.name.count == 1:
-            files.type(event.characters ?? key.name)
         default: super.keyDown(with: event)
         }
+    }
+
+    /// The name of the entry there, or nothing beside the names.
+    private func name(at point: NSPoint) -> String? {
+        files?.listing?[row(at: point)]?.name
     }
 
     override func mouseDown(with event: NSEvent) {
         renameLater?.cancel()
         guard let files else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if let onPick = files.onPick {
+            onPick(name(at: point))
+            return
+        }
         if files.rename != nil { files.endRename(accept: true) }
         if files.arrowClicked(point) {
             window?.makeFirstResponder(self)
@@ -771,18 +992,11 @@ final class FileTableView: NSTableView {
         let place = event.locationInWindow
         super.mouseDown(with: event)
 
-        // Like in the Finder: a second, slow click on a name changes it.
         guard wasAlone, event.clickCount == 1, Key.isPlain(event), files.isOnName(point, row: row),
             let up = window?.currentEvent, abs(up.locationInWindow.x - place.x) < 3,
             abs(up.locationInWindow.y - place.y) < 3
         else { return }
-        renameLater = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-            guard !Task.isCancelled, let self, selectedRowIndexes == [row],
-                window?.firstResponder === self, window?.isKeyWindow == true
-            else { return }
-            self.files?.startRename()
-        }
+        renameLater = files.renameLater(row: row, in: self)
     }
 
     // MARK: What text fields can do too. The menu bar asks whoever has the keys.
@@ -792,6 +1006,8 @@ final class FileTableView: NSTableView {
         #selector(cut(_:)): "edit.cut", #selector(copy(_:)): "edit.copy",
         #selector(paste(_:)): "edit.paste", #selector(selectAll(_:)): "mark.all",
     ]
+
+    static func isEdit(_ action: Selector) -> Bool { edits[action] != nil }
 
     @objc func undo(_ sender: Any?) { files?.commands?.run("edit.undo") }
     @objc func redo(_ sender: Any?) { files?.commands?.run("edit.redo") }
@@ -834,8 +1050,13 @@ final class FileTableView: NSTableView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let files else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        if let onPick = files.onPick {
+            onPick(name(at: point))
+            return nil
+        }
         window?.makeFirstResponder(self)
-        let row = row(at: convert(event.locationInWindow, from: nil))
+        let row = row(at: point)
         if row >= 0, !selectedRowIndexes.contains(row) {
             selectRowIndexes([row], byExtendingSelection: false)
         }
@@ -847,9 +1068,28 @@ extension FileTable {
     fileprivate func isOnName(_ point: NSPoint, row: Int) -> Bool {
         guard let file = listing?[row] else { return false }
         let cell = tableView.frameOfCell(atColumn: 0, row: row)
-        let left = cell.minX + RowPlaces.textLeft(depth: file.depth)
+        let left = cell.minX + RowPlaces.textLeft(depth: file.depth, isColumn: mode == .columns)
         let width = (file.name as NSString).size(withAttributes: [.font: font]).width
         return (left..<min(cell.maxX, left + width)).contains(point.x)
+    }
+}
+
+/// Lets others decide where the lists in it are, and draws the lines between them.
+@MainActor
+final class ListHolder: NSView {
+    var onPlace: (NSRect) -> Void = { _ in }
+    /// The left edges of the lines, for the view with columns.
+    var lines: [CGFloat] = [] { didSet { if lines != oldValue { needsDisplay = true } } }
+
+    override var isFlipped: Bool { true }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) { onPlace(bounds) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.setFill()
+        dirtyRect.fill()
+        NSColor.separatorColor.setFill()
+        for left in lines { NSRect(x: left, y: 0, width: 1, height: bounds.height).fill() }
     }
 }
 

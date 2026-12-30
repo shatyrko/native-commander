@@ -12,6 +12,8 @@ final class PanesView: NSView {
     private(set) var arrangement = Arrangement()
     /// The number of the pane that is shown alone.
     private(set) var alone: Int?
+    /// Something that stands in the place of a pane.
+    private var cover: (view: NSView, index: Int)?
     var isBarShown = false {
         didSet {
             guard isBarShown != oldValue else { return }
@@ -37,7 +39,14 @@ final class PanesView: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(_ panes: [PaneView], _ arrangement: Arrangement, alone: Int?) {
+    func show(
+        _ panes: [PaneView], _ arrangement: Arrangement, alone: Int?, cover: (view: NSView, index: Int)? = nil
+    ) {
+        if self.cover?.view !== cover?.view { self.cover?.view.removeFromSuperview() }
+        if let view = cover?.view, view.superview !== self {
+            addSubview(view, positioned: .below, relativeTo: subviews.first)
+        }
+        self.cover = cover
         for gone in self.panes where !panes.contains(gone) { gone.removeFromSuperview() }
         for new in panes where new.superview !== self {
             // Below the borders, which reach into the panes a little.
@@ -45,7 +54,7 @@ final class PanesView: NSView {
         }
         (self.panes, self.arrangement, self.alone) = (panes, arrangement, alone)
         for (index, pane) in panes.enumerated() {
-            pane.isHidden = alone.map { $0 != index } ?? false
+            pane.isHidden = alone.map { $0 != index } ?? (cover?.index == index)
             pane.isAlone = alone != nil || panes.count == 1
         }
         place()
@@ -72,6 +81,9 @@ final class PanesView: NSView {
         }
         let places = arrangement.places(in: area, gap: Self.gap, least: Self.least)
         for (pane, place) in zip(panes, places) where pane.frame != place { pane.frame = place }
+        if let cover, places.indices.contains(cover.index), cover.view.frame != places[cover.index] {
+            cover.view.frame = places[cover.index]
+        }
         show(arrangement.borders(in: area, gap: Self.gap, least: Self.least))
     }
 

@@ -27,6 +27,15 @@ final class MainWindowController: NSWindowController {
     var viewBefore: ViewState?
     var layouts: NSPopover?
     let panesView: PanesView
+    /// The file under the cursor is shown in place of the other pane.
+    var isPreviewShown = false
+    let preview = FileInfoModel()
+    lazy var previewView = makePreview()
+    let inspector = FileInfoModel()
+    lazy var inspectorItem = makeInspector()
+    var inspectorWatch: NSKeyValueObservation?
+    var follow: Task<Void, Never>?
+    var cursorMoved = Stopwatch()
     let splitController = NSSplitViewController()
     var settingsWindow: SettingsWindow?
     var palette: Palette?
@@ -86,6 +95,7 @@ final class MainWindowController: NSWindowController {
         main.minimumThickness = 420
         splitController.addSplitViewItem(side)
         splitController.addSplitViewItem(main)
+        splitController.addSplitViewItem(inspectorItem)
         splitController.splitView.autosaveName = store.isKept ? "sidebar" : nil
         window.contentViewController = splitController
         window.setContentSize(NSSize(width: 1200, height: 760))
@@ -157,7 +167,10 @@ final class MainWindowController: NSWindowController {
 
     private func connect() {
         icons.onArrival = { [weak self] in
-            self?.panes.forEach { $0.table.refreshRows() }
+            self?.panes.forEach {
+                $0.table.refreshRows()
+                $0.columns.refreshRows()
+            }
             self?.showFolderInTitle()
         }
         sidebar.onOpen = { [weak self] in self?.active.open($0) }
@@ -186,6 +199,8 @@ final class MainWindowController: NSWindowController {
         }
         isOnePane = store.state.onePane && panes.count > 1
         isInStep = before.inStep
+        isPreviewShown = before.preview && panes.count > 1
+        inspectorItem.isCollapsed = !store.state.inspector
         activeIndex = folders.isEmpty ? min(max(0, before.active), panes.count - 1) : 0
         destinationIndex = before.destination
         place(arrangement)
@@ -229,6 +244,7 @@ final class MainWindowController: NSWindowController {
         guard isStarted else { return }
         store.state.view = view()
         store.state.onePane = isOnePane
+        store.state.inspector = isInspectorShown
         store.save()
     }
 
@@ -246,6 +262,7 @@ final class MainWindowController: NSWindowController {
     func use(_ settings: Settings, in pane: Pane) {
         pane.table.showHidden(settings.hiddenShown)
         pane.table.use(textSize: settings.textSize, striped: settings.striped)
+        pane.columns.updateLooks(textSize: settings.textSize, hiddenShown: settings.hiddenShown)
         pane.isTabStripAlways = settings.tabStripAlways
         pane.view.style = settings.paneStyle
     }
@@ -311,7 +328,8 @@ extension MainWindowController: NSToolbarDelegate {
     ]
     private static let more = [
         "go.up", "go.home", "go.refresh", "go.folder", "file.newFile", "file.rename", "file.edit",
-        "file.info", "edit.undo", "edit.redo", "view.onePane", "view.hidden", "pane.swap", "pane.inStep",
+        "file.info", "edit.undo", "edit.redo", "view.icons", "view.list", "view.columns", "view.preview",
+        "view.inspector", "view.onePane", "view.hidden", "pane.swap", "pane.inStep",
         "pane.add", "pane.remove", "view.jobs",
     ]
 

@@ -19,7 +19,7 @@ extension MainWindowController {
         activeIndex = index
         for (place, pane) in panes.enumerated() { pane.view.isActive = place == index }
         updateDestination()
-        if isOnePane { place() }
+        if isOnePane || isPreviewShown { place() }
         if takeKeys { active.takeKeys() }
         updateFolder()
         selectionChanged()
@@ -27,8 +27,10 @@ extension MainWindowController {
 
     /// Puts the panes where the arrangement wants them.
     func place(_ arrangement: Arrangement? = nil) {
+        let isCovered = isPreviewShown && !isOnePane && panes.count > 1
         panesView.show(
-            panes.map(\.view), arrangement ?? self.arrangement, alone: isOnePane ? activeIndex : nil)
+            panes.map(\.view), arrangement ?? self.arrangement, alone: isOnePane ? activeIndex : nil,
+            cover: isCovered ? (previewView, destinationIndex) : nil)
     }
 
     /// The same panes in another order or with other sizes.
@@ -59,6 +61,7 @@ extension MainWindowController {
         let next = (destinationIndex + 1) % panes.count
         destinationIndex = next == activeIndex ? (next + 1) % panes.count : next
         updateDestination()
+        if isPreviewShown { place() }
         saveState()
     }
 
@@ -118,6 +121,7 @@ extension MainWindowController {
         view.active = activeIndex
         view.destination = destinationIndex
         view.inStep = isInStep
+        view.preview = isPreviewShown
         return view
     }
 
@@ -134,6 +138,9 @@ extension MainWindowController {
         destinationIndex = wanted.destination
         updateDestination()
         isInStep = wanted.inStep
+        isPreviewShown = wanted.preview && panes.count > 1
+        place()
+        lookBeside()
         saveState()
     }
 

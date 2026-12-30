@@ -24,6 +24,7 @@ extension MainWindowController {
         addFileCommands()
         addEditCommands()
         addSelectCommands()
+        addLookCommands()
         addViewCommands()
         addPaneCommands()
         addGoCommands()
@@ -222,8 +223,15 @@ extension MainWindowController {
         func sorted(_ column: Column) -> () -> Bool {
             { [weak self] in self?.table.sortColumn == column }
         }
-        func zoom(_ change: @escaping (Double) -> Double) -> (MainWindowController) -> Void {
+        /// Pictures grow in the grid, and otherwise the text does.
+        func zoom(_ tile: @escaping (CGFloat) -> CGFloat, _ change: @escaping (Double) -> Double)
+            -> (MainWindowController) -> Void
+        {
             { window in
+                if window.table.mode == .icons {
+                    window.table.setTile(tile(window.table.tile))
+                    return
+                }
                 let size = change(window.store.settings.textSize)
                 window.store.settings.textSize = min(
                     max(size, Settings.textSizes.lowerBound), Settings.textSizes.upperBound)
@@ -253,9 +261,9 @@ extension MainWindowController {
                 },
                 command("view.jobs", "Show Jobs", "list.bullet", "cmd+j") { $0.showJobs() },
                 nil,
-                command("view.larger", "Larger Text", "plus.magnifyingglass", "cmd++ cmd+= shift+cmd+=", zoom { $0 + 1 }),
-                command("view.smaller", "Smaller Text", "minus.magnifyingglass", "cmd+-", zoom { $0 - 1 }),
-                command("view.usualSize", "Actual Size", "1.magnifyingglass", "cmd+0", zoom { _ in 13 }),
+                command("view.larger", "Larger", "plus.magnifyingglass", "cmd++ cmd+= shift+cmd+=", zoom({ $0 * 1.25 }, { $0 + 1 })),
+                command("view.smaller", "Smaller", "minus.magnifyingglass", "cmd+-", zoom({ $0 / 1.25 }, { $0 - 1 })),
+                command("view.usualSize", "Actual Size", "1.magnifyingglass", "cmd+0", zoom({ _ in 96 }, { _ in 13 })),
             ])
     }
 
