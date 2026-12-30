@@ -25,6 +25,8 @@ pub struct Piece {
     pub italic: bool,
     /// Whether all letters are equally wide, as in code.
     pub code: bool,
+    /// Where a click on it leads. Empty for most.
+    pub link: String,
 }
 
 /// A printed page.
@@ -131,6 +133,7 @@ fn text_of(pieces: &[&Piece]) -> Text {
             bold: piece.bold,
             italic: piece.italic,
             code: piece.code,
+            link: piece.link.clone(),
             ..Style::default()
         };
         if piece.left - end > piece.size() * 0.12 && !text.ends_with_space() {
@@ -477,7 +480,10 @@ impl Writer {
         let size = line.size();
         let measures = &self.measures;
         if line.all(|piece| piece.code) {
+            let letters = line.text().letters();
+            let letters = letters.trim_end();
             self.end();
+            // Some files have spaces at the beginning, in others the line begins farther to the right.
             let depth = ((line.left() - left) / (size * 0.6))
                 .round()
                 .clamp(0.0, 80.0);
@@ -615,7 +621,7 @@ fn without_edges(pages: &[Sheet]) -> Vec<Vec<&Piece>> {
                 .map(|piece| piece.top + piece.height)
                 .fold(0.0, f32::max)
         };
-        line.bottom() < height * 0.12 || line.top() > height * 0.88
+        line.bottom() < height * 0.15 || line.top() > height * 0.87
     };
     let key = |line: &Line| {
         line.letters()
@@ -634,7 +640,6 @@ fn without_edges(pages: &[Sheet]) -> Vec<Vec<&Piece>> {
             *counts.entry(key(line)).or_default() += 1;
         }
     }
-    let least = 3.max(pages.len() / 3);
     pages
         .iter()
         .map(|page| {
@@ -647,7 +652,7 @@ fn without_edges(pages: &[Sheet]) -> Vec<Vec<&Piece>> {
                     let key = key(line);
                     let is_number =
                         key.trim_matches([' ', '-', '\u{2013}', '\u{2014}', '|']) == "#";
-                    let comes_again = counts.get(&key).is_some_and(|count| *count >= least);
+                    let comes_again = counts.get(&key).is_some_and(|count| *count >= 3);
                     !(comes_again || is_number && pages.len() > 1)
                 })
                 .flat_map(|line| line.pieces)

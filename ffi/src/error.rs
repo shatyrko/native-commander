@@ -36,6 +36,10 @@ pub enum NcErrorCode {
     Changed = 12,
     /// A document that is damaged or something else.
     Damaged = 13,
+    /// A program that is needed is not installed.
+    Missing = 14,
+    /// There is no text, only pictures.
+    NoText = 15,
 }
 
 const MESSAGE_SIZE: usize = 248;

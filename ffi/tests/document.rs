@@ -31,9 +31,11 @@ fn a_document_is_read_and_saved() {
     // SAFETY: all texts are readable, all places are writable, and everything is freed once.
     unsafe {
         let mut error = std::mem::zeroed::<NcError>();
-        assert!(nc_document_is_known(name.as_ptr(), name.len()));
-        assert!(!nc_document_is_known(b"a.exe".as_ptr(), 5));
-        let document = nc_document_read(name.as_ptr(), name.len(), true, &mut error);
+        assert_eq!(nc_document_reading(name.as_ptr(), name.len()), 1);
+        assert_eq!(nc_document_reading(b"a.exe".as_ptr(), 5), 0);
+        let mut wish = std::mem::zeroed::<NcWish>();
+        wish.whole = true;
+        let document = nc_document_read(name.as_ptr(), name.len(), &wish, &mut error);
         assert!(!document.is_null() && error.code == 0);
         assert_eq!(markdown(document), "# Title\n\n![](image1.gif)\n");
         assert_eq!(nc_document_picture_count(document), 1);
@@ -68,7 +70,7 @@ fn a_document_is_read_and_saved() {
         fs::write(temp.path().join("a.docx"), "no").unwrap();
         let broken = temp.path().join("a.docx");
         let broken = broken.as_os_str().as_encoded_bytes();
-        assert!(nc_document_read(broken.as_ptr(), broken.len(), false, &mut error).is_null());
+        assert!(nc_document_read(broken.as_ptr(), broken.len(), null(), &mut error).is_null());
         assert_eq!(error.code, NcErrorCode::Damaged as u32);
         nc_document_free(null_mut());
     }
@@ -79,6 +81,8 @@ fn printed_pages_become_a_document() {
     let text = |text: &'static str, top, height| NcPiece {
         text: text.as_ptr(),
         text_length: text.len(),
+        link: null(),
+        link_length: 0,
         left: 50.0,
         top,
         width: height * 0.5 * text.len() as f32,

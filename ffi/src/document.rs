@@ -1,11 +1,11 @@
 //! Documents of other programs as Markdown, for C. `include/native_commander_documents.h` is the contract.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, c_void};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::ptr;
 
-use nc_documents::{Document, Limits, Piece, PrintedPage, Problem};
+use nc_documents::{Document, Limits, Piece, PrintedPage, Problem, Reading, Wish};
 
 use crate::error::{NcError, NcErrorCode};
 use crate::guard::guarded;
@@ -27,6 +27,10 @@ pub struct NcPiece {
     pub text: *const u8,
     /// How many bytes.
     pub text_length: usize,
+    /// Where a click on it leads, or null.
+    pub link: *const u8,
+    /// How many bytes.
+    pub link_length: usize,
     /// The left edge, from the left of the page.
     pub left: f32,
     /// The upper edge, from the top of the page.
@@ -41,7 +45,7 @@ pub struct NcPiece {
     pub look: u32,
 }
 
-const _: () = assert!(size_of::<NcPiece>() == 40 && std::mem::offset_of!(NcPiece, look) == 36);
+const _: () = assert!(size_of::<NcPiece>() == 56 && std::mem::offset_of!(NcPiece, look) == 52);
 
 const BOLD: u32 = 1;
 const ITALIC: u32 = 2;
@@ -55,6 +59,9 @@ impl From<&Problem> for NcError {
             Problem::Broken => NcErrorCode::Damaged,
             Problem::Locked => NcErrorCode::Locked,
             Problem::TooLarge => NcErrorCode::TooLarge,
+            Problem::Missing(name) => return Self::new(NcErrorCode::Missing, 0, name),
+            Problem::NoText => NcErrorCode::NoText,
+            Problem::Stopped => NcErrorCode::Stopped,
         };
         Self::new(code, 0, &problem.to_string())
     }
@@ -76,32 +83,98 @@ unsafe fn path_of<'a>(path: *const u8, length: usize) -> &'a Path {
     Path::new(OsStr::from_bytes(unsafe { bytes(path, length) }))
 }
 
-/// Whether a file with this name can be read as a document.
+/// How a document shall be read.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NcWish {
+    /// Everything, and not only what somebody looks at.
+    pub whole: bool,
+    /// Letters in pictures may be recognized.
+    pub recognize: bool,
+    /// The languages for that, such as `eng+ukr`, or nothing.
+    pub languages: *const u8,
+    /// How many bytes.
+    pub languages_length: usize,
+    /// Is asked many times a second, or null.
+    pub go_on: Option<unsafe extern "C" fn(context: *mut c_void, done: usize, of: usize) -> bool>,
+    /// Is given to `go_on`.
+    pub context: *mut c_void,
+}
+
+const _: () = assert!(size_of::<NcWish>() == 40);
+
+/// How a file with this name would be read: `NC_READING_UNKNOWN` and the others.
 ///
 /// # Safety
 /// `path` is null or points to `path_length` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nc_document_is_known(path: *const u8, path_length: usize) -> bool {
+pub unsafe extern "C" fn nc_document_reading(path: *const u8, path_length: usize) -> u32 {
     // SAFETY: the same promise.
     let path = unsafe { path_of(path, path_length) };
-    guarded(false, || nc_documents::is_known(path))
+    guarded(0, || match nc_documents::reading_of(path) {
+        Reading::Unknown => 0,
+        Reading::Document => 1,
+        Reading::Printed => 2,
+        Reading::Picture => 3,
+    })
+}
+
+/// The languages in which letters can be recognized, each ended by a zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn nc_recognized_languages() -> NcBytes {
+    guarded(NcBytes::empty(), || {
+        let mut all = Vec::new();
+        for language in nc_documents::languages() {
+            all.extend(language.into_bytes());
+            all.push(0);
+        }
+        NcBytes::new(all)
+    })
 }
 
 /// Reads a document.
 ///
 /// # Safety
-/// `path` is null or points to `path_length` readable bytes. `error` is null or writable.
+/// `path` is null or points to `path_length` readable bytes. `wish` is null or readable, and so are its languages.
+/// Its function may be called with its context until this returns. `error` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_document_read(
     path: *const u8,
     path_length: usize,
-    whole: bool,
+    wish: *const NcWish,
     error: *mut NcError,
 ) -> *mut NcDocument {
-    // SAFETY: the same promise.
-    let path = unsafe { path_of(path, path_length) };
-    let limits = if whole { Limits::ALL } else { Limits::LOOK };
-    let (document, report) = match guarded(None, || Some(nc_documents::read(path, limits))) {
+    // SAFETY: the same promises.
+    let (path, wish) = unsafe { (path_of(path, path_length), wish.as_ref()) };
+    let limits = if wish.is_some_and(|wish| wish.whole) {
+        Limits::ALL
+    } else {
+        Limits::LOOK
+    };
+    let languages = wish.filter(|wish| wish.recognize).map(|wish| {
+        // SAFETY: the same promise.
+        let languages = unsafe { bytes(wish.languages, wish.languages_length) };
+        String::from_utf8_lossy(languages).into_owned()
+    });
+    let mut go_on = |done, of| match wish {
+        Some(NcWish {
+            go_on: Some(ask),
+            context,
+            ..
+        }) => {
+            // SAFETY: the same promise.
+            unsafe { ask(*context, done, of) }
+        }
+        _ => true,
+    };
+    let read = || {
+        let mut wish = Wish {
+            languages,
+            go_on: &mut go_on,
+        };
+        Some(nc_documents::read_with(path, limits, &mut wish))
+    };
+    let (document, report) = match guarded(None, read) {
         Some(Ok(document)) => (
             Box::into_raw(Box::new(NcDocument(document))),
             NcError::none(),
@@ -264,6 +337,9 @@ pub unsafe extern "C" fn nc_pages_add(
             bold: piece.look & BOLD != 0,
             italic: piece.look & ITALIC != 0,
             code: piece.look & CODE != 0,
+            // SAFETY: the same promises.
+            link: String::from_utf8_lossy(unsafe { bytes(piece.link, piece.link_length) })
+                .into_owned(),
         })
         .collect();
     pages.0.push(PrintedPage { height, pieces });

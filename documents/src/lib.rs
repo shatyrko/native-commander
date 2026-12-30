@@ -10,8 +10,11 @@ mod office;
 mod open;
 mod package;
 mod page;
+mod pdf;
 mod rich;
+mod run;
 mod save;
+mod scan;
 mod sheet;
 mod slides;
 mod table;
@@ -26,6 +29,7 @@ use std::path::Path;
 pub use layout::{Piece, Sheet as PrintedPage, markdown_of_pages};
 use package::Package;
 pub use save::{Vault, save, vaults};
+pub use scan::languages;
 
 /// A picture that belongs to a document. The Markdown names it like a file beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +62,12 @@ pub enum Problem {
     Locked,
     /// Nobody could look at so much text.
     TooLarge,
+    /// A program that is needed for this kind is not installed.
+    Missing(String),
+    /// There is no text in it, only pictures of texts.
+    NoText,
+    /// Somebody did not want to wait for it any more.
+    Stopped,
 }
 
 impl fmt::Display for Problem {
@@ -68,6 +78,9 @@ impl fmt::Display for Problem {
             Self::Broken => out.write_str("the document is damaged"),
             Self::Locked => out.write_str("the document needs a password"),
             Self::TooLarge => out.write_str("the document is too large"),
+            Self::Missing(name) => write!(out, "the program {name} is not installed"),
+            Self::NoText => out.write_str("there is no text in it, only pictures"),
+            Self::Stopped => out.write_str("stopped"),
         }
     }
 }
@@ -88,6 +101,8 @@ enum Kind {
     Rich,
     Notebook,
     Table,
+    Pdf,
+    Picture,
 }
 
 fn kind_by_name(path: &Path) -> Option<Kind> {
@@ -104,14 +119,53 @@ fn kind_by_name(path: &Path) -> Option<Kind> {
         "rtf" => Kind::Rich,
         "ipynb" => Kind::Notebook,
         "csv" | "tsv" => Kind::Table,
+        "pdf" => Kind::Pdf,
+        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" | "gif" | "pgm" | "ppm"
+        | "pbm" => Kind::Picture,
         _ => return None,
     })
 }
 
-/// Whether [`read`] knows this kind of file. Only looks at the name.
+/// How much work it is to read a file as a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// [`read`] cannot do it.
+    Unknown,
+    /// It is a document, and read in a moment.
+    Document,
+    /// It has printed pages. If these are only pictures, the letters have to be recognized.
+    Printed,
+    /// It is a picture, in which letters may be recognized.
+    Picture,
+}
+
+/// How [`read`] would read this file. Only looks at the name.
 #[must_use]
-pub fn is_known(path: &Path) -> bool {
-    kind_by_name(path).is_some()
+pub fn reading_of(path: &Path) -> Reading {
+    match kind_by_name(path) {
+        None => Reading::Unknown,
+        Some(Kind::Pdf) => Reading::Printed,
+        Some(Kind::Picture) => Reading::Picture,
+        Some(_) => Reading::Document,
+    }
+}
+
+/// What else somebody wants while a document is read.
+pub struct Wish<'a> {
+    /// If letters may be recognized in pictures, the languages, such as `eng+ukr`. An empty text leaves the choice
+    /// to the program that does it. That can take minutes.
+    pub languages: Option<String>,
+    /// Is asked many times a second whether to go on, with the number of pages that are done and that there are, if
+    /// that is known.
+    pub go_on: &'a mut dyn FnMut(usize, usize) -> bool,
+}
+
+impl fmt::Debug for Wish<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Wish")
+            .field("languages", &self.languages)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Longer texts than this are no documents. Archives have a limit of their own.
@@ -148,6 +202,47 @@ impl Limits {
 /// # Errors
 /// If the file cannot be read or is no document of a known kind.
 pub fn read(path: &Path, limits: Limits) -> Result<Document, Problem> {
+    let mut wish = Wish {
+        languages: None,
+        go_on: &mut |_, _| true,
+    };
+    read_with(path, limits, &mut wish)
+}
+
+fn read_printed(path: &Path, wish: &mut Wish<'_>) -> Result<Document, Problem> {
+    let mut pages = pdf::pages(path, wish)?;
+    let letters: usize = pages
+        .iter()
+        .flat_map(|page| &page.pieces)
+        .map(|piece| piece.text.trim().len())
+        .sum();
+    // A scan often has a stamp or a number on each page that is real text.
+    if letters < pages.len() * 20 {
+        if wish.languages.is_some() {
+            pages = scan::pdf(path, pages.len(), wish)?;
+        } else if letters == 0 {
+            return Err(Problem::NoText);
+        }
+    }
+    document_of(&pages)
+}
+
+fn document_of(pages: &[PrintedPage]) -> Result<Document, Problem> {
+    let markdown = markdown_of_pages(pages);
+    if markdown.is_empty() {
+        return Err(Problem::NoText);
+    }
+    Ok(Document {
+        markdown,
+        pictures: Vec::new(),
+    })
+}
+
+/// Like [`read`], but with more wishes: stopping it, and recognizing letters in pictures.
+///
+/// # Errors
+/// If the file cannot be read or is no document of a known kind.
+pub fn read_with(path: &Path, limits: Limits, wish: &mut Wish<'_>) -> Result<Document, Problem> {
     let kind = kind_by_name(path).ok_or(Problem::Unknown)?;
     // Nothing was written into it yet.
     if std::fs::metadata(path).map_err(Problem::System)?.len() == 0 {
@@ -163,6 +258,9 @@ pub fn read(path: &Path, limits: Limits) -> Result<Document, Problem> {
         Kind::Rich => rich::read(&bytes_of(path)?, limits),
         Kind::Notebook => notebook::read(&bytes_of(path)?, limits),
         Kind::Table => table::read(&bytes_of(path)?, limits),
+        Kind::Pdf => read_printed(path, wish),
+        Kind::Picture if wish.languages.is_some() => document_of(&[scan::picture(path, wish)?]),
+        Kind::Picture => Err(Problem::NoText),
     }?;
     if document.markdown.len() > limits.text {
         cut(&mut document.markdown, limits.text);

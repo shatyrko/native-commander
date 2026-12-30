@@ -12,15 +12,46 @@ extern "C" {
 /* A document that was read. It does not change, so many threads may use it at once. */
 typedef struct NcDocument NcDocument;
 
-/* Whether nc_document_read knows files with such a name. Does not look at the file. */
-bool nc_document_is_known(const uint8_t *path, size_t path_length);
+enum {
+    /* nc_document_read cannot do it. */
+    NC_READING_UNKNOWN = 0,
+    /* It is read in a moment. */
+    NC_READING_DOCUMENT = 1,
+    /* A PDF. If its pages are only pictures, the letters have to be recognized. */
+    NC_READING_PRINTED = 2,
+    /* A picture, in which letters can be recognized. */
+    NC_READING_PICTURE = 3,
+};
+
+/* How a file with this name would be read. Does not look at the file. */
+uint32_t nc_document_reading(const uint8_t *path, size_t path_length);
+
+/* The languages in which letters can be recognized, such as "eng", each ended by a zero. Asks another program. */
+NcBytes nc_recognized_languages(void);
+
+typedef struct NcWish {
+    /* Everything, and not only as much as somebody looks at. */
+    bool whole;
+    /* Letters in pictures may be recognized. That can take minutes. */
+    bool recognize;
+    /* The languages for that, such as "eng+ukr", or nothing. */
+    const uint8_t *languages;
+    size_t languages_length;
+    /*
+     * Is asked many times a second, on the same thread, whether to go on; may be NULL. While letters are recognized
+     * it is told how many pages are done, and how many there are; otherwise both are 0.
+     */
+    bool (*go_on)(void *context, size_t done, size_t of);
+    void *context;
+} NcWish;
 
 /*
- * Reads a document, which can take seconds. Without whole only as much as somebody looks at. Nothing of a document
- * is ever run or fetched. NULL with an error: NC_ERROR_DAMAGED, NC_ERROR_LOCKED, NC_ERROR_TOO_LARGE,
- * NC_ERROR_NOT_TEXT for a kind it does not know, or one of the system.
+ * Reads a document, which can take seconds. wish may be NULL for a look. Nothing of a document is ever run or
+ * fetched. For PDF files on Linux, and for recognizing letters, other programs are used: those of Poppler, and
+ * Tesseract. NULL with an error: NC_ERROR_DAMAGED, NC_ERROR_LOCKED, NC_ERROR_TOO_LARGE, NC_ERROR_NOT_TEXT for a
+ * kind it does not know, NC_ERROR_MISSING, NC_ERROR_NO_TEXT, NC_ERROR_STOPPED, or one of the system.
  */
-NcDocument *nc_document_read(const uint8_t *path, size_t path_length, bool whole, NcError *error);
+NcDocument *nc_document_read(const uint8_t *path, size_t path_length, const NcWish *wish, NcError *error);
 
 /* The text. It belongs to the document. Pictures stand in it by the names that nc_document_picture gives. */
 const uint8_t *nc_document_markdown(const NcDocument *document, size_t *length);
@@ -52,6 +83,9 @@ enum {
 typedef struct NcPiece {
     const uint8_t *text;
     size_t text_length;
+    /* Where a click on it leads, or NULL. */
+    const uint8_t *link;
+    size_t link_length;
     float left;
     float top;
     float width;
@@ -81,8 +115,9 @@ NcBytes nc_obsidian_vaults(const uint8_t *list, size_t list_length);
 #define NC_CHECK(condition) _Static_assert(condition, #condition)
 #endif
 #if UINTPTR_MAX == UINT64_MAX
-NC_CHECK(sizeof(NcPiece) == 40);
-NC_CHECK(offsetof(NcPiece, look) == 36);
+NC_CHECK(sizeof(NcWish) == 40);
+NC_CHECK(sizeof(NcPiece) == 56);
+NC_CHECK(offsetof(NcPiece, look) == 52);
 #endif
 #undef NC_CHECK
 
