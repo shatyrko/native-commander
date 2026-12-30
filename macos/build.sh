@@ -2,14 +2,20 @@
 # Builds the core and the app: macos/build/NativeCommander.app and target/release/nc-bench.
 #   macos/build.sh              for the processor of this Mac
 #   macos/build.sh --universal  one app for Apple silicon and Intel, to give to others
+#   macos/build.sh --core       only the part in Rust, for the processor of this Mac
 # Installs nothing. If a tool is missing, it says which one and how to get it.
 set -euo pipefail
 
+only_core=""
 case "$*" in
 "") architectures="$(uname -m)" ;;
+--core)
+    architectures="$(uname -m)"
+    only_core=yes
+    ;;
 --universal) architectures="arm64 x86_64" ;;
 *)
-    echo "Usage: macos/build.sh [--universal]" >&2
+    echo "Usage: macos/build.sh [--universal | --core]" >&2
     exit 2
     ;;
 esac
@@ -124,6 +130,10 @@ build() {
         mv "$core.new" "$core"
     fi
     (cd "$root" && cargo build --release --locked --package nc-bench) >&2
+    if [ -n "$only_core" ]; then
+        echo "$core"
+        exit
+    fi
 
     # One after the other: building both at once needs all of Xcode, not only the command line tools.
     set --

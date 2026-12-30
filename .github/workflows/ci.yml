@@ -120,9 +120,14 @@ jobs:
             window-linux.png
 
   swift:
-    name: Swift code compiles
+    name: Swift code compiles (${{ matrix.system }})
     if: ${{ inputs.swift }}
-    runs-on: macos-26-intel # Is free sooner than the others.
+    strategy:
+      fail-fast: false
+      matrix:
+        # The older Swift refuses more. Intel Macs are free sooner than the others.
+        system: [macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,14 +176,16 @@ jobs:
         # The checkout makes every file new, and Cargo looks at the times.
         if: steps.core.outputs.cache-hit == 'true'
         run: git ls-files -z Cargo.* bench core documents ffi | xargs -0 touch -t 202001010000
-      - name: Build
-        run: macos/build.sh
+      - name: Core
+        run: macos/build.sh --core
       - name: Keep the core for the next time
         if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
           key: ${{ steps.core.outputs.cache-primary-key }}
+      - name: Build
+        run: macos/build.sh
       - name: Test
         run: python3 macos/run-tests.py
       - name: Where it crashed

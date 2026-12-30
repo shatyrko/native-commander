@@ -305,9 +305,9 @@ extension MainWindowController {
                 self?.ask(
                     "Rename in Sidebar", "The server itself keeps its name.", text: server.title, button: "Rename"
                 ) { [weak self] name in
-                    guard let self, let index = store.settings.servers.firstIndex(where: { $0.address == address })
-                    else { return }
-                    store.settings.servers[index].name = name.trimmingCharacters(in: .whitespaces)
+                    let servers = self?.store.settings.servers ?? []
+                    guard let index = servers.firstIndex(where: { $0.address == address }) else { return }
+                    self?.store.settings.servers[index].name = name.trimmingCharacters(in: .whitespaces)
                 }
             })
         menu.addItem(
