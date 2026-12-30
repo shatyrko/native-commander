@@ -289,6 +289,9 @@ public:
     void allowReplacingForGood(PlanId plan);
     /// Compares again, after an archive was unlocked. The answers are forgotten.
     void lookAgain(PlanId plan);
+    /// Reads all jobs again and says what is new. This also happens by itself, soon after something
+    /// has changed.
+    void look();
     void drop(PlanId plan);
     /// 0 if the plan cannot start.
     JobId start(PlanId plan);
@@ -352,8 +355,6 @@ signals:
 
 private:
     struct Engine;
-    /// Reads all jobs again and says what is new.
-    void look();
     void forgetOldJobs();
     void rememberSpeed(const Job &job);
 

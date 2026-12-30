@@ -118,7 +118,14 @@ protected:
         QCOMPARE(current(), name);
     }
     void run(const char *command) const { m_window->commands().run(QLatin1StringView(command)); }
-    bool quiet() const { return !m_window->operations().isAnythingRunning(); }
+    bool quiet() const {
+        Operations &operations = m_window->operations();
+        if (operations.isAnythingRunning())
+            return false;
+        // A job can begin and end between two looks of the window. Now it knows what can be undone.
+        operations.look();
+        return !operations.isAnythingRunning();
+    }
 
     void begin() {
         // Once: the program asks for the home folder only one time.
