@@ -25,6 +25,23 @@ final class Operations {
         case none, skip, replace, keepBoth, merge, replaceWhole
     }
 
+    /// Which copies are read back from the disk and compared with their originals.
+    enum Check: UInt8, Codable, CaseIterable {
+        case never
+        /// Of a move to another disk, before the originals go.
+        case moves
+        case always
+    }
+
+    /// How exactly to copy or to move.
+    struct Manner: Equatable {
+        /// Names in the folders that are left out: node_modules; *.tmp. Not for a move.
+        var without = ""
+        var check = Check.moves
+        /// The destination is made if it does not exist.
+        var makesDestination = false
+    }
+
     enum Contents: UInt8 {
         case unknown, comparing, same, different, unreadable
     }
@@ -86,10 +103,14 @@ final class Operations {
         let files: UInt64
         let folders: UInt64
         let bytes: UInt64
+        /// Files and folders that `Manner.without` takes away.
+        let leftOut: UInt64
         let bytesToDo: UInt64
         let bytesNeeded: UInt64
         let fits: Bool
         let to: Disk?
+        /// It does not exist yet.
+        let makesDestination: Bool
         let hasTrash: Bool
         /// The first ones only.
         let problems: [Problem]
@@ -152,6 +173,9 @@ final class Operations {
         let items: UInt64
         let files: Amount
         let bytes: Amount
+        /// Copies that were read back and are right.
+        let checked: UInt64
+        let isChecking: Bool
         let current: String
         let speed: UInt64
         let secondsLeft: UInt64?
@@ -185,6 +209,47 @@ final class Operations {
         let share: Double
     }
 
+    /// Something that was done, now or in an earlier run of the program.
+    struct Step: Identifiable {
+        enum State: UInt8 {
+            case canUndo, canRedo
+            /// It was undone, and something else was done after that.
+            case undone
+            case final, busy
+        }
+
+        let id: UInt64
+        let what: Label
+        /// The name that the first item was to get in `to`.
+        let newName: String
+        let from: String
+        /// Empty for a job that brings nothing anywhere.
+        let to: String
+        let started: Date
+        let state: State
+    }
+
+    /// What the permissions of several files have in common, with the bits of chmod.
+    struct Modes {
+        /// Bits that all of them have, and bits that at least one of them has.
+        var all: UInt32 = 0
+        var any: UInt32 = 0
+        var files: UInt64 = 0
+        var folders: UInt64 = 0
+        /// They have no permissions of their own.
+        var links: UInt64 = 0
+        /// Those of somebody else.
+        var foreign: UInt64 = 0
+    }
+
+    /// Which permissions to give and which to take. All others stay as they are.
+    struct ModeChange: Equatable {
+        var give: UInt32 = 0
+        var take: UInt32 = 0
+        /// Also for everything in the folders.
+        var isInside = false
+    }
+
     struct Label {
         let kind: JobKind
         let items: UInt64
@@ -207,6 +272,7 @@ final class Operations {
 
     @ObservationIgnored private var engine: OpaquePointer?
     @ObservationIgnored private var finished: Set<JobID> = []
+    @ObservationIgnored private var speeds: [JobID: [UInt64]] = [:]
 
     /// Lists of problems and failures are shown, not worked with. Nobody reads more.
     private static let mostShown = 200
@@ -241,13 +307,18 @@ final class Operations {
     /// 0 if this is impossible; `problem` then says why.
     func plan(
         _ kind: Transfer, _ sources: [String], to destination: String, newName: String,
-        problem: inout String
+        _ manner: Manner = Manner(), problem: inout String
     ) -> PlanID {
         var error = NcError()
         let (list, there, name) = (bytes(sources), Array(destination.utf8), Array(newName.utf8))
-        let plan = nc_plan_new(
-            engine, kind.rawValue, list, list.count, there, there.count, name, name.count, nil,
-            &error)
+        let plan = Array(manner.without.utf8).withUnsafeBufferPointer { without in
+            var manner = NcManner(
+                without: NcText(bytes: without.baseAddress, length: without.count),
+                check: manner.check.rawValue, make_destination: manner.makesDestination)
+            return nc_plan_new(
+                engine, kind.rawValue, list, list.count, there, there.count, name, name.count, &manner,
+                &error)
+        }
         problem = plan == 0 ? message(of: error) : ""
         return plan
     }
@@ -263,6 +334,11 @@ final class Operations {
             && nc_plan_set_new_name(engine, plan, name, name.count, &error)
         problem = done ? "" : message(of: error)
         return done
+    }
+
+    /// The answers stay.
+    func setCheck(_ plan: PlanID, _ check: Check) {
+        _ = nc_plan_set_check(engine, plan, UInt32(check.rawValue))
     }
 
     func plan(_ id: PlanID) -> Plan? {
@@ -286,8 +362,9 @@ final class Operations {
         }
         return Plan(
             state: state, failure: text(raw.failure.reason), version: raw.version,
-            files: raw.files, folders: raw.folders, bytes: raw.bytes, bytesToDo: raw.bytes_to_do,
-            bytesNeeded: raw.bytes_needed, fits: raw.fits, to: disk, hasTrash: raw.has_trash,
+            files: raw.files, folders: raw.folders, bytes: raw.bytes, leftOut: raw.left_out,
+            bytesToDo: raw.bytes_to_do, bytesNeeded: raw.bytes_needed, fits: raw.fits, to: disk,
+            makesDestination: raw.makes_destination, hasTrash: raw.has_trash,
             problems: problems, conflictCount: raw.conflict_count, openCount: raw.undecided_count)
     }
 
@@ -390,6 +467,37 @@ final class Operations {
         return job == 0 ? message(of: error) : nil
     }
 
+    /// If the name is taken, the file gets a free one. Returns why it is impossible.
+    func writeFile(in parent: String, _ name: String, _ contents: Data) -> String? {
+        var error = NcError()
+        let (parent, name) = (Array(parent.utf8), Array(name.utf8))
+        let job = contents.withUnsafeBytes { contents in
+            nc_engine_write_file(
+                engine, parent, parent.count, name, name.count,
+                contents.bindMemory(to: UInt8.self).baseAddress, contents.count, &error)
+        }
+        return job == 0 ? message(of: error) : nil
+    }
+
+    /// Returns why it is impossible.
+    func changeModes(_ paths: [String], _ change: ModeChange) -> String? {
+        var error = NcError()
+        let list = bytes(paths)
+        var raw = NcModeChange(give: change.give, take: change.take, inside: change.isInside)
+        let job = nc_engine_change_mode(engine, list, list.count, &raw, &error)
+        return job == 0 ? message(of: error) : nil
+    }
+
+    /// Asks the disk. Nothing if none of them is there.
+    nonisolated static func modes(of paths: [String]) -> Modes? {
+        var raw = NcModeSummary()
+        let list = Array(paths.map { Array($0.utf8) }.joined(separator: [0]))
+        guard nc_mode_summary(list, list.count, &raw) else { return nil }
+        return Modes(
+            all: raw.all, any: raw.any, files: raw.files, folders: raw.folders, links: raw.links,
+            foreign: raw.foreign)
+    }
+
     /// Makes an archive; the numbers are those of the core. `replace`: what has the name now goes to the
     /// trash, and otherwise the archive gets a free name. 0 if this is impossible.
     func pack(
@@ -419,7 +527,44 @@ final class Operations {
     @discardableResult
     func redo() -> JobID { nc_engine_redo(engine) }
 
+    /// The newest first. Any of them can be undone, whatever was done after it.
+    func steps() -> [Step] {
+        guard let view = nc_steps_view(engine) else { return [] }
+        defer { nc_steps_view_free(view) }
+        return (0..<nc_steps_view_count(view)).compactMap { index in
+            var raw = NcStep()
+            guard nc_steps_view_step(view, index, &raw), let kind = JobKind(rawValue: raw.kind) else {
+                return nil
+            }
+            return Step(
+                id: raw.id, what: Label(kind: kind, items: raw.items, firstName: text(raw.first_name)),
+                newName: text(raw.new_name), from: text(raw.from), to: text(raw.to),
+                started: Date(timeIntervalSince1970: Double(raw.started)),
+                state: .init(rawValue: raw.state) ?? .final)
+        }
+    }
+
+    @discardableResult
+    func undo(_ step: Step) -> JobID { nc_engine_undo_step(engine, step.id) }
+    @discardableResult
+    func redo(_ step: Step) -> JobID { nc_engine_redo_step(engine, step.id) }
+
     // MARK: Jobs
+
+    /// How fast a job was on its way, in bytes per second: one value for each hundredth of the way, and
+    /// 0 for those that it jumped over.
+    func speeds(of job: JobID) -> [UInt64] { speeds[job] ?? [] }
+
+    private func rememberSpeed(of job: Job) {
+        guard job.state == .running || job.state == .finishing, !job.isChecking, job.speed > 0,
+            let share = job.share
+        else { return }
+        var way = speeds[job.id] ?? []
+        let place = Int(min(max(share, 0), 1) * 99)
+        if way.count <= place { way += Array(repeating: 0, count: place + 1 - way.count) }
+        way[place] = way[place] == 0 ? job.speed : min(way[place], job.speed)
+        speeds[job.id] = way
+    }
 
     func pause(_ job: JobID) { nc_job_pause(engine, job) }
     func resume(_ job: JobID) { nc_job_resume(engine, job) }
@@ -472,6 +617,8 @@ final class Operations {
         jobs = (0..<nc_jobs_view_count(view)).compactMap { job(at: $0, in: view) }
         undoLabel = label { nc_jobs_view_undo(view, $0) }
         redoLabel = label { nc_jobs_view_redo(view, $0) }
+        jobs.forEach(rememberSpeed)
+        speeds = speeds.filter { id, _ in jobs.contains { $0.id == id } }
         changes += 1
 
         let over = jobs.filter(\.isOver)
@@ -531,7 +678,8 @@ final class Operations {
         return Job(
             id: raw.id, kind: kind, state: state, waitsFor: text(raw.waits_for),
             isCounting: raw.counting, folder: text(raw.folder), firstName: text(raw.first_name),
-            items: raw.items, files: Amount(raw.files), bytes: Amount(raw.bytes),
+            items: raw.items, files: Amount(raw.files), bytes: Amount(raw.bytes), checked: raw.checked,
+            isChecking: raw.checking,
             current: text(raw.current), speed: raw.speed,
             secondsLeft: raw.has_remaining ? raw.remaining_seconds : nil, failures: failures,
             failureCount: raw.failure_count, failedSources: failedSources, notes: notes,

@@ -52,12 +52,21 @@ enum Volumes {
         return values?.volumeLocalizedName ?? "Macintosh HD"
     }()
 
-    static func eject(_ path: String, failed: @escaping @MainActor (String) -> Void) {
+    /// Why a disk was not ejected, in the words of macOS.
+    enum Problem: Equatable, Sendable {
+        case inUse(String), other(String)
+    }
+
+    /// Nothing means that it worked.
+    static func eject(_ path: String, done: @escaping @MainActor (Problem?) -> Void) {
         FileManager.default.unmountVolume(
             at: URL(fileURLWithPath: path), options: [.allPartitionsAndEjectDisk, .withoutUI]
         ) { error in
-            guard let message = error?.localizedDescription else { return }
-            Task { @MainActor in failed(message) }
+            let problem = error.map { error in
+                (error as? CocoaError)?.code == .fileManagerUnmountBusy
+                    ? Problem.inUse(error.localizedDescription) : .other(error.localizedDescription)
+            }
+            Task { @MainActor in done(problem) }
         }
     }
 }

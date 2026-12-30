@@ -13,6 +13,11 @@ final class CopyModel {
     var destination: String { didSet { if destination != oldValue { planLater() } } }
     var name: String { didSet { if name != oldValue { planLater() } } }
 
+    /// Whether each copy is read back from the disk.
+    var isChecked: Bool { didSet { if id != 0 { operations.setCheck(id, manner.check) } } }
+    var isLeavingOut = false { didSet { if isLeavingOut != oldValue { makePlan() } } }
+    var leftOut: String { didSet { if leftOut != oldValue, isLeavingOut { planLater() } } }
+
     private(set) var plan: Operations.Plan?
     private(set) var conflicts: [Operations.Conflict] = []
     /// Why this is impossible.
@@ -25,6 +30,9 @@ final class CopyModel {
     @ObservationIgnored private var answered: UInt64?
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored private var isOver = false
+    /// What the plan of now was made with.
+    @ObservationIgnored private var planned = Operations.Manner()
+    @ObservationIgnored private var makesDestination: Bool
     /// The person goes on without the password of an archive.
     @ObservationIgnored private var isWithoutLocked = false
     /// It wanted to start, but this archive needs a password. `unlocked` or `skipLocked` is the answer.
@@ -36,12 +44,15 @@ final class CopyModel {
 
     init(
         _ operations: Operations, _ kind: Operations.Transfer, _ sources: [String],
-        to destination: String
+        to destination: String, _ settings: Settings = Settings(), makesDestination: Bool = true
     ) {
         self.operations = operations
         self.kind = kind
         self.sources = sources
         self.destination = shortPath(destination)
+        self.makesDestination = makesDestination
+        isChecked = kind == .move ? settings.checkCopies != .never : settings.checkCopies == .always
+        leftOut = settings.leaveOut
         from = parentOf(sources[0])
         name = nameOf(sources[0])
         if kind == .copy, sources.count == 1, from == destination {
@@ -53,6 +64,16 @@ final class CopyModel {
     }
 
     var folder: String { typedPath(destination, from: from) }
+    var manner: Operations.Manner {
+        Operations.Manner(
+            without: isLeavingOut && kind != .move
+                ? leftOut.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            check: !isChecked ? .never : kind == .move ? .moves : .always,
+            makesDestination: makesDestination)
+    }
+    /// Nothing is copied where only names change, and an archive has its own way to check.
+    var canCheck: Bool { kind == .copy || (kind == .move && plan?.bytesNeeded ?? 0 > 0) }
+    var canLeaveOut: Bool { kind != .move && (plan?.folders ?? 0 > 0 || isLeavingOut) }
     var verb: String {
         switch kind {
         case .copy: "Copy"
@@ -62,6 +83,13 @@ final class CopyModel {
     }
     /// What comes out of an archive gets its name from there.
     var hasName: Bool { sources.count == 1 && kind != .unpack }
+    /// A person sees now what will happen, so that a missing folder may be made.
+    func show() {
+        guard !makesDestination else { return }
+        makesDestination = true
+        if plan?.state == .failed { makePlan() }
+    }
+
     var isPossible: Bool { refusal.isEmpty && plan?.state != .failed }
     var isCounting: Bool { plan?.state == .counting }
     var needsAnswers: Bool { (plan?.openCount ?? 0) > 0 }
@@ -84,8 +112,17 @@ final class CopyModel {
         later = nil
         let newName = hasName && name != nameOf(sources[0]) ? name : ""
         var problem = ""
+        let manner = manner
+        if id != 0,
+            manner.without != planned.without || manner.makesDestination != planned.makesDestination
+        {
+            operations.drop(id)
+            id = 0
+        }
         if id == 0 {
-            id = operations.plan(kind, sources, to: folder, newName: newName, problem: &problem)
+            planned = manner
+            answered = nil
+            id = operations.plan(kind, sources, to: folder, newName: newName, manner, problem: &problem)
         } else {
             _ = operations.change(id, destination: folder, newName: newName, problem: &problem)
         }
@@ -181,6 +218,7 @@ struct CopySheet: View {
     /// Whether this window comes every time.
     @Binding var isAsking: Bool
     @FocusState private var focus: Field?
+    @State private var areOptionsOpen = false
 
     private enum Field {
         case name, destination
@@ -202,6 +240,7 @@ struct CopySheet: View {
                 }
             }
             summary
+            if model.canCheck || model.canLeaveOut { options }
             if !model.conflicts.isEmpty { taken }
             HStack {
                 Toggle("Always ask before copying and moving", isOn: $isAsking)
@@ -234,6 +273,10 @@ struct CopySheet: View {
                             .font(.callout).foregroundStyle(plan.fits ? Color.secondary : .red)
                     }
                 }
+                if plan.makesDestination {
+                    Label("This folder does not exist yet and will be created.", systemImage: "folder.badge.plus")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 ForEach(Texts.problems(of: plan), id: \.self) { problem in
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
@@ -249,6 +292,7 @@ struct CopySheet: View {
             parts.append(plan.folders == 1 ? "1 folder" : "\(Texts.count(plan.folders)) folders")
         }
         parts.append(Texts.size(plan.bytes))
+        if plan.leftOut > 0 { parts.append("\(Texts.count(plan.leftOut)) left out") }
         if plan.state == .ready, plan.bytesToDo < plan.bytes {
             parts.append("\(Texts.size(plan.bytesToDo)) to transfer")
         }
@@ -258,6 +302,36 @@ struct CopySheet: View {
     private func room(on disk: Operations.Disk, for plan: Operations.Plan) -> String {
         let free = "\(Texts.size(disk.free)) free on “\(disk.name)”"
         return plan.fits ? free : "Not enough space: \(free), \(Texts.size(plan.bytesNeeded)) needed"
+    }
+
+    /// What few people need every time.
+    private var options: some View {
+        DisclosureGroup("Options", isExpanded: $areOptionsOpen) {
+            VStack(alignment: .leading, spacing: 8) {
+                if model.canCheck {
+                    Toggle(isOn: $model.isChecked) {
+                        Text("Check the copy")
+                        Text(
+                            model.kind == .move
+                                ? "Reads it back from the disk before the original is removed."
+                                : "Reads it back from the disk and compares it with the original."
+                        )
+                        .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                if model.canLeaveOut {
+                    Toggle(isOn: $model.isLeavingOut) {
+                        Text("Leave something out")
+                        Text("Files and folders with these names, wherever they are inside.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    if model.isLeavingOut { TextField("node_modules; *.tmp", text: $model.leftOut) }
+                }
+            }
+            .toggleStyle(.checkbox)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+        }
     }
 
     private var taken: some View {

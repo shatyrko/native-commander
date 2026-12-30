@@ -34,6 +34,8 @@ final class FileInfoModel {
     @ObservationIgnored private var takingOut: Archives.GoOn?
     /// Somebody wants to give the password of the archive in which this file is.
     @ObservationIgnored var onUnlock: (String) -> Void = { _ in }
+    /// Somebody wants to change who may do what with this file.
+    @ObservationIgnored var onPermissions: (String) -> Void = { _ in }
 
     /// Bytes. Nobody wants to wait for a look at a larger file in an archive.
     private static let mostUnpacked: UInt64 = 512 << 20
@@ -126,7 +128,7 @@ final class FileInfoModel {
         add("Last opened", date(file.opened))
         add("Tags", file.tags.joined(separator: ", "))
         add("From", file.from)
-        add("Owner", file.owner)
+        add("Owner", [file.user, file.group].filter { !$0.isEmpty }.joined(separator: " · "))
         if !file.isPacked {
             add("Access", "\(FileFacts.letters(file.mode))  \(String(file.mode, radix: 8))")
         }
@@ -225,8 +227,13 @@ struct FileInfoPage: View {
             ForEach(model.facts(of: file), id: \.name) { fact in
                 GridRow {
                     Text(fact.name).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
-                    Text(fact.value).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(fact.value).textSelection(.enabled)
+                        if fact.name == "Access" {
+                            Button("Change…") { model.onPermissions(file.path) }.controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }

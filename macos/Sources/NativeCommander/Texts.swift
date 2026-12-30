@@ -31,9 +31,18 @@ enum Texts {
     }
 
     static func title(of job: Operations.Job) -> String {
-        let what = what(job.items, job.firstName)
-        let over = job.isOver
-        return switch job.kind {
+        title(job.kind, what(job.items, job.firstName), over: job.isOver)
+    }
+
+    static func title(of step: Operations.Step) -> String {
+        if step.what.kind == .rename, step.what.items == 1, !step.newName.isEmpty {
+            return "Renamed “\(step.what.firstName)” to “\(step.newName)”"
+        }
+        return title(step.what.kind, what(step.what.items, step.what.firstName), over: true)
+    }
+
+    private static func title(_ kind: Operations.JobKind, _ what: String, over: Bool) -> String {
+        switch kind {
         case .copy: over ? "Copied \(what)" : "Copying \(what)"
         case .move: over ? "Moved \(what)" : "Moving \(what)"
         case .trash: over ? "Moved \(what) to the Trash" : "Moving \(what) to the Trash"
@@ -82,6 +91,9 @@ enum Texts {
         if job.files.total > 0 { result.append(files(job.files.done)) }
         if job.bytes.done > 0 { result.append(size(job.bytes.done)) }
         if job.files.skipped > 0 { result.append("\(count(job.files.skipped)) skipped") }
+        if job.checked > 0 {
+            result.append(job.checked == job.files.done ? "checked" : "\(count(job.checked)) checked")
+        }
 
         let parts: [String]
         switch job.state {
@@ -92,6 +104,8 @@ enum Texts {
             ]
         case .running where job.isCounting:
             parts = ["Counting: \(files(job.files.total)), \(size(job.bytes.total))"]
+        case .running where job.isChecking:
+            parts = ["Checking the copies"] + amount
         case .running:
             parts =
                 amount + (job.speed > 0 ? ["\(size(job.speed))/s"] : [])

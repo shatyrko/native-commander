@@ -99,11 +99,13 @@ extension MainWindowController {
     /// `ask`: show the plan first. Without it a window opens only if something has to be decided.
     func transfer(_ kind: Operations.Transfer, _ sources: [String], to folder: String, ask: Bool) {
         guard !sources.isEmpty else { return }
-        let model = CopyModel(operations, kind, sources, to: folder)
         let isSameFolder = sources.allSatisfy { parentOf($0) == folder }
         // Nobody sees where files go in these cases, so the plan is always shown.
         let isUnseen = folder != active.folder && (isOnePane || other === active)
-        if ask || isSameFolder || isUnseen {
+        let isShown = ask || isSameFolder || isUnseen
+        let model = CopyModel(
+            operations, kind, sources, to: folder, store.settings, makesDestination: isShown)
+        if isShown {
             show(model)
         } else {
             startQuietly(model)
@@ -137,6 +139,7 @@ extension MainWindowController {
 
     private func show(_ model: CopyModel) {
         sheet = model
+        model.show()
         let isAsking = Binding { [store] in
             store.settings.askBeforeCopy
         } set: { [store] in
@@ -153,11 +156,15 @@ extension MainWindowController {
         window.onYes = { [weak model] in model?.go() }
         model.onLocked = { [weak self, weak model] in self?.unlock($0, for: model) }
         let (kind, sources) = (model.kind, model.sources)
-        model.onEnd = { [weak self, weak window] job in
+        model.onEnd = { [weak self, weak window, weak model] job in
             self?.sheet = nil
             if let window { self?.window?.endSheet(window) }
             self?.active.takeKeys()
-            if job != 0 { self?.transferStarted(kind, sources) }
+            guard job != 0 else { return }
+            if let model, model.isLeavingOut, !model.leftOut.isEmpty {
+                self?.store.settings.leaveOut = model.leftOut
+            }
+            self?.transferStarted(kind, sources)
         }
     }
 
@@ -193,7 +200,8 @@ extension MainWindowController {
 
     func dropped(_ paths: [String], on folder: String, moving: Bool) {
         guard !paths.isEmpty else { return }
-        let model = CopyModel(operations, moving ? .move : .copy, paths, to: folder)
+        let model = CopyModel(
+            operations, moving ? .move : .copy, paths, to: folder, store.settings, makesDestination: false)
         startQuietly(model)
     }
 
@@ -219,8 +227,11 @@ extension MainWindowController {
 
     func paste(moving: Bool) {
         let paths = Clipboard.paths
-        guard !paths.isEmpty else { return }
         let folder = active.folder
+        guard !paths.isEmpty else {
+            if !moving { pasteContents(into: folder) }
+            return
+        }
         let moves = (moving || Clipboard.isCut) && !Clipboard.hasPacked
         if moves {
             // They are used up, and pasting them once more would only fail.
@@ -229,6 +240,27 @@ extension MainWindowController {
             if paths.allSatisfy({ parentOf($0) == folder }) { return }
         }
         dropped(paths, on: folder, moving: moves)
+    }
+
+    /// A text or a picture becomes a file.
+    private func pasteContents(into folder: String) {
+        guard let contents = Clipboard.contents() else {
+            return bar.say("There is nothing on the clipboard that could be a file")
+        }
+        guard !contents.isSecret else {
+            return bar.say("The clipboard holds a password, which does not belong into a file")
+        }
+        let write = { [weak self] (data: Data?) in
+            guard let self else { return }
+            guard let data else { return bar.say("The picture on the clipboard cannot be read") }
+            if let problem = operations.writeFile(in: folder, contents.name, data) {
+                showProblem("The File Could Not Be Created", problem)
+            }
+        }
+        guard contents.needsPNG else { return write(contents.data) }
+        // A photo takes a moment.
+        let picture = contents.data
+        Task { write(await Task.detached { Clipboard.png(of: picture) }.value) }
     }
 
     // MARK: Names and new things
@@ -434,9 +466,19 @@ extension MainWindowController {
         if let renamed, !isFailed { shelf.renamed(renamed.from, renamed.to) }
         shelf.look()
         if job.kind == .pack { archiveMade(job) }
+        if job.kind == .mode || job.kind == .undo || job.kind == .redo { lookBeside() }
         let first = job.failures.first
         switch job.kind {
-        case .rename, .makeFolder, .makeFile:
+        case .writeFile where !isFailed:
+            guard let file = job.created.first else { return }
+            if active.folder == parentOf(file) { active.expectCursor(file) }
+            let key = commands["file.rename"]?.keys.first.map { " \($0.symbols) gives it another name." } ?? ""
+            bar.show(
+                JobBarModel.Notice(
+                    text: "Pasted as “\(nameOf(file))”.\(key)",
+                    undo: { [weak self] in self?.operations.undo() }))
+            return
+        case .rename, .makeFolder, .makeFile, .writeFile:
             guard isFailed, let first else { return }
             panes.forEach { $0.expectCursor(nil) }
             operations.dismiss(job.id)

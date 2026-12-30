@@ -36,9 +36,8 @@ final class Sidebar: NSViewController {
     var onMenu: (Entry) -> NSMenu? = { _ in nil }
     var onDrop: ([String], String, Bool) -> Void = { _, _, _ in }
     var onKeysReturned: () -> Void = {}
-    var onProblem: (String, String) -> Void = { _, _ in }
-    /// Before a disk is ejected. True if something is on its way out of there.
-    var onEject: (String) -> Bool = { _ in false }
+    /// The name of a disk and where it is.
+    var onEject: (String, String) -> Void = { _, _ in }
 
     /// The rows of the favorites, while one is dragged to another place.
     private static let favoriteType = NSPasteboard.PasteboardType("local.native-commander.favorite")
@@ -187,16 +186,7 @@ final class Sidebar: NSViewController {
         }
     }
 
-    func eject(_ entry: Entry) {
-        // A shell that waits in a folder of this disk would keep it in use, and needs a moment to leave.
-        let isLeaving = onEject(entry.path)
-        Task { [weak self] in
-            if isLeaving { try? await Task.sleep(for: .milliseconds(400)) }
-            Volumes.eject(entry.path) { [weak self] message in
-                self?.onProblem("“\(entry.title)” Could Not Be Ejected", message)
-            }
-        }
-    }
+    func eject(_ entry: Entry) { onEject(entry.title, entry.path) }
 
     @objc fileprivate func ejectClicked(_ sender: NSButton) {
         if let entry = outline.item(atRow: outline.row(for: sender)) as? Entry { eject(entry) }

@@ -17,7 +17,8 @@ struct FileFacts: Sendable, Equatable {
     var created: Date?
     var modified: Date?
     var opened: Date?
-    var owner = ""
+    var user = ""
+    var group = ""
     /// The twelve bits of the permissions.
     var mode: UInt32 = 0
     var tags: [String] = []
@@ -60,7 +61,8 @@ struct FileFacts: Sendable, Equatable {
         facts.modified = date(about.st_mtimespec)
         facts.opened = date(about.st_atimespec)
         facts.mode = UInt32(about.st_mode) & 0o7777
-        facts.owner = "\(user(about.st_uid)) · \(group(about.st_gid))"
+        facts.user = user(about.st_uid)
+        facts.group = group(about.st_gid)
         let url = URL(fileURLWithPath: path)
         let kind = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey])
         facts.kind = (kind?.localizedTypeDescription).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""

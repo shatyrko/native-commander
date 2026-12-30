@@ -38,6 +38,9 @@ struct Settings: Codable, Equatable {
     var returnKey = ReturnKey.opens
     var askBeforeCopy = true
     var askBeforeTrash = false
+    var checkCopies = Operations.Check.moves
+    /// The names that were left out of a copy last.
+    var leaveOut = "node_modules; .git; *.tmp"
     var showDone = true
     /// The path of a program; empty for the one that macOS uses for a file.
     var editor = ""
@@ -85,6 +88,8 @@ struct Settings: Codable, Equatable {
         from.read(.returnKey, into: &returnKey)
         from.read(.askBeforeCopy, into: &askBeforeCopy)
         from.read(.askBeforeTrash, into: &askBeforeTrash)
+        from.read(.checkCopies, into: &checkCopies)
+        from.read(.leaveOut, into: &leaveOut)
         from.read(.showDone, into: &showDone)
         from.read(.editor, into: &editor)
         from.read(.terminalShell, into: &terminalShell)

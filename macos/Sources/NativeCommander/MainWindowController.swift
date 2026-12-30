@@ -49,10 +49,13 @@ final class MainWindowController: NSWindowController {
     weak var previewedShelf: ShelfView?
     let splitController = NSSplitViewController()
     var settingsWindow: SettingsWindow?
+    var historyWindow: HistoryWindow?
     var palette: Palette?
     var sheet: CopyModel?
     var packSheet: PackModel?
     var passwordSheet: PasswordModel?
+    var permissions: PermissionsModel?
+    var ejecting: EjectModel?
     /// Plans without a window, until everything about them is known.
     var quiet: [CopyModel] = []
     /// Archives that are being made, with the pane that shall show them and where its cursor was.
@@ -212,7 +215,10 @@ final class MainWindowController: NSWindowController {
             self?.shelfPeek.files.refreshRows()
             self?.showFolderInTitle()
         }
-        for model in [preview, inspector] { model.onUnlock = { [weak self] in self?.unlock($0) } }
+        for model in [preview, inspector] {
+            model.onUnlock = { [weak self] in self?.unlock($0) }
+            model.onPermissions = { [weak self] in self?.askForPermissions([$0]) }
+        }
         sidebar.onOpen = { [weak self] in
             self?.makeTerminalLarge(false)
             self?.active.open($0)
@@ -220,8 +226,7 @@ final class MainWindowController: NSWindowController {
         sidebar.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
         sidebar.onKeysReturned = { [weak self] in self?.active.takeKeys() }
         sidebar.onMenu = { [weak self] in self?.placeMenu($0) }
-        sidebar.onProblem = { [weak self] in self?.showProblem($0, $1) }
-        sidebar.onEject = { [weak self] in self?.terminal.leave(disk: $0, to: NSHomeDirectory()) ?? false }
+        sidebar.onEject = { [weak self] in self?.eject($0, $1) }
         panesView.onMove = { [weak self] in self?.saveState() }
         operations.onChange = { [weak self] in self?.operationsChanged() }
         operations.onFinish = { [weak self] in self?.jobFinished($0) }
@@ -311,6 +316,7 @@ final class MainWindowController: NSWindowController {
         panes.forEach { $0.end() }
         terminal.end()
         shelfPeek.close()
+        historyWindow?.close()
         takingOut?.stop()
         forgetOutside()
         operations.close()

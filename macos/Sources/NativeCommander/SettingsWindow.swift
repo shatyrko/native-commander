@@ -29,7 +29,7 @@ final class SettingsWindow: NSWindowController {
         add("Confirmations", "checkmark.bubble", QuestionsPage(store: store))
         add("Terminal", "terminal", TerminalPage(store: store))
         add("Shortcuts", "keyboard", KeysPage(model: KeysModel(store: store, commands: commands)))
-        let window = NSWindow(contentViewController: pages)
+        let window = SideWindow(contentViewController: pages)
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
         super.init(window: window)
@@ -146,6 +146,14 @@ private struct QuestionsPage: View {
             Toggle(isOn: $store.settings.askBeforeTrash) {
                 Text("Ask before moving to the Trash")
                 Text("Undo brings files back from the Trash.")
+            }
+            Picker(selection: $store.settings.checkCopies) {
+                Text("Never").tag(Operations.Check.never)
+                Text("When moving to another disk").tag(Operations.Check.moves)
+                Text("Always").tag(Operations.Check.always)
+            } label: {
+                Text("Check copies")
+                Text("Reads them back from the disk and compares them with the originals.")
             }
             Toggle(isOn: $store.settings.showDone) {
                 Text("Show a message when something is done")

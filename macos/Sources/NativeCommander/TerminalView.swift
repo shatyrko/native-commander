@@ -355,10 +355,9 @@ final class TerminalView: NSView {
     }
 
     private func isDifferent(_ given: UnsafePointer<NcCell>, _ row: Int, _ columns: Int) -> Bool {
-        let isSame = cells.withUnsafeBufferPointer { old in
-            old.baseAddress.map {
-                memcmp(given, $0 + row * columns, columns * MemoryLayout<NcCell>.stride) == 0
-            } ?? false
+        let isSame: Bool = cells.withUnsafeBufferPointer { old in
+            guard let start = old.baseAddress else { return false }
+            return memcmp(given, start + row * columns, columns * MemoryLayout<NcCell>.stride) == 0
         }
         // The other parts of a joined character are not in the cell.
         return !isSame

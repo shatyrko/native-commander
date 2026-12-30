@@ -7,7 +7,7 @@ extension MainWindowController {
         commands.isBlocked = { [weak self] in
             guard let window = self?.window else { return true }
             let key = NSApplication.shared.keyWindow
-            return window.attachedSheet != nil || (key != nil && key === self?.settingsWindow?.window)
+            return window.attachedSheet != nil || key is SideWindow
         }
         commands.add(
             Self.appName,
@@ -101,6 +101,9 @@ extension MainWindowController {
                 nil,
                 command("file.info", "Get Info", "info.circle", "cmd+i") { $0.showInfo() }
                     .possible(hasChosenOnDisk),
+                command("file.permissions", "Permissions…", "lock") {
+                    $0.askForPermissions($0.table.chosenPaths)
+                }.possible(hasChosenOnDisk),
                 command("file.reveal", "Show in Finder", "", "") { window in
                     NSWorkspace.shared.activateFileViewerSelecting(
                         window.table.chosenPaths.map { URL(fileURLWithPath: $0) })
@@ -152,13 +155,15 @@ extension MainWindowController {
                     self?.operations.redoLabel.map { "Redo \(Texts.name(of: $0))" } ?? "Redo"
                 }
                 .through(#selector(FileTableView.redo(_:))),
+                command("edit.history", "History…", "clock.arrow.circlepath", "ctrl+opt+cmd+z") { $0.showHistory() },
                 nil,
                 command("edit.cut", "Cut", "scissors", "cmd+x") { $0.putOnClipboard(cut: true) }
                     .possible(hasChosen).through(#selector(NSText.cut(_:))),
                 command("edit.copy", "Copy", "doc.on.doc", "cmd+c") { $0.putOnClipboard(cut: false) }
                     .possible(hasChosen).through(#selector(NSText.copy(_:))),
                 command("edit.paste", "Paste", "clipboard", "cmd+v") { $0.paste(moving: false) }
-                    .possible { Clipboard.hasFiles }.through(#selector(NSText.paste(_:))),
+                    .possible { Clipboard.hasFiles || Clipboard.hasContents }
+                    .through(#selector(NSText.paste(_:))),
                 command("edit.moveHere", "Move Copied Items Here", "", "opt+cmd+v") {
                     $0.paste(moving: true)
                 }.possible { Clipboard.hasFiles },
@@ -401,7 +406,7 @@ extension MainWindowController {
         if !chosenArchives.isEmpty { add(["archive.extractHere", "archive.extract"], to: menu) }
         add(["archive.create", nil, "file.view"], to: menu)
         if !isPacked {
-            add(["file.info"], to: menu)
+            add(["file.info", "file.permissions"], to: menu)
             let share = NSSharingServicePicker(items: paths.map { URL(fileURLWithPath: $0) })
             menu.addItem(share.standardShareMenuItem)
         }

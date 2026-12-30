@@ -195,7 +195,14 @@ private struct JobCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(Texts.title(of: job)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-            if job.isActive { ProgressView(value: job.share).progressViewStyle(.linear) }
+            if job.isActive {
+                let speeds = operations.speeds(of: job.id)
+                if speeds.count > 1, let share = job.share {
+                    SpeedCurve(speeds: speeds, share: share).frame(height: 36)
+                } else {
+                    ProgressView(value: job.share).progressViewStyle(.linear)
+                }
+            }
             Text(Texts.progress(of: job)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
             if job.isActive, !job.current.isEmpty {
                 Text(shortPath(job.current)).font(.caption).foregroundStyle(.tertiary)
