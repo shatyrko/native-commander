@@ -1,20 +1,6 @@
 //! Who uses a disk.
 
-use std::time::{Duration, Instant};
-
-use nc_core::{Holder, Whose, who_holds};
-
-fn wait_for(folder: &std::path::Path, name: &str) -> Holder {
-    let start = Instant::now();
-    loop {
-        let found = who_holds(folder);
-        if let Some(holder) = found.iter().find(|holder| holder.name == name) {
-            return holder.clone();
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "{found:?}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
+use nc_core::{Whose, who_holds};
 
 /// On macOS the question is about a whole disk, and the one with the folder for temporary files is in use by
 /// half of the system.
@@ -22,7 +8,24 @@ fn wait_for(folder: &std::path::Path, name: &str) -> Holder {
 #[test]
 fn programs_are_found_by_their_files() {
     use std::fs::{self, File};
+    use std::path::Path;
     use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use nc_core::Holder;
+
+    fn wait_for(folder: &Path, name: &str) -> Holder {
+        let start = Instant::now();
+        loop {
+            let found = who_holds(folder);
+            if let Some(holder) = found.iter().find(|holder| holder.name == name) {
+                return holder.clone();
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{found:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     let folder = tempfile::tempdir().unwrap();
     let folder = fs::canonicalize(folder.path()).unwrap();
