@@ -82,7 +82,13 @@ struct ObsidianSheet: View {
 
 /// What the window does with documents: reading them as texts, and giving them to Obsidian.
 extension MainWindowController {
+    private static func isPdf(_ path: String) -> Bool { Documents.reading(of: path) == .printed }
+
     func addDocumentCommands() {
+        let hasChosenPdf = { [weak self] in
+            guard let self, isChoiceSmall else { return false }
+            return chosenFiles.contains(where: Self.isPdf)
+        }
         commands.add(
             "File",
             [
@@ -93,6 +99,12 @@ extension MainWindowController {
                     let files = chosenFiles
                     return !files.isEmpty && files.allSatisfy { Documents.reading(of: $0) != .unknown }
                 },
+                command("file.pdfPages", "PDF Pages: Merge, Split, Turn…", "doc.on.doc") {
+                    $0.openPdfPages($0.chosenFiles.filter(Self.isPdf))
+                }.possible(hasChosenPdf),
+                command("file.pdfShrink", "Shrink PDF…", "arrow.down.right.and.arrow.up.left") {
+                    $0.openPdfShrink($0.chosenFiles.filter(Self.isPdf))
+                }.possible(hasChosenPdf),
                 command("file.convertPictures", "Convert Picture…", "photo.badge.arrow.down") {
                     $0.convertPictures($0.chosenFiles.filter(PictureFiles.isPicture))
                 }.possible { [weak self] in

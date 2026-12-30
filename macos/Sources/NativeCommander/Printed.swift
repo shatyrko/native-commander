@@ -44,7 +44,7 @@ enum Printed {
             tell(index, count)
             autoreleasepool {
                 guard let page = pdf.page(at: index) else { return }
-                let size = shownSize(of: page)
+                let size = page.shownSize
                 var pieces = letters(of: page, size)
                 // Its letters are only a picture, or there are none.
                 if pieces.isEmpty, whole, let picture = draw(page, size) { pieces = recognize(picture, size) }
@@ -66,12 +66,6 @@ enum Printed {
     }
 
     // MARK: The letters of a PDF
-
-    /// As somebody sees it, in points.
-    private static func shownSize(of page: PDFPage) -> CGSize {
-        let size = page.bounds(for: .cropBox).size
-        return page.rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
-    }
 
     private struct Look: Equatable {
         var size: CGFloat = 0
@@ -166,17 +160,8 @@ enum Printed {
     private static func draw(_ page: PDFPage, _ size: CGSize) -> CGImage? {
         guard size.width > 0, size.height > 0 else { return nil }
         let scale = min(sharpness, largest / max(size.width, size.height))
-        let (width, height) = (Int(size.width * scale), Int(size.height * scale))
-        guard width > 0, height > 0,
-            let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-        else { return nil }
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.scaleBy(x: scale, y: scale)
-        page.draw(with: .cropBox, to: context)
-        return context.makeImage()
+        let all = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        return page.drawn(scale: scale, all, isGray: true)
     }
 
     private static func picture(at path: String) -> CGImage? {

@@ -113,31 +113,41 @@ final class PicturesModel: SheetModel {
         tried = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            let (picture, text) = await Paths.inBackground { Self.test(file, order, before) }
+            let found = await Paths.inBackground { Self.test(file, order, before) }
             guard let self else { return }
             // Reading it once is enough.
-            if let picture { first = picture }
-            if !Task.isCancelled { example = text }
+            if let picture = found.picture { first = picture }
+            if !Task.isCancelled { example = Self.text(of: found, file) }
         }
+    }
+
+    private struct Tried: Sendable {
+        var picture: PictureFiles.Picture?
+        /// Bytes, before and after.
+        var old: UInt64?
+        var new: UInt64 = 0
+        var problem = ""
     }
 
     nonisolated private static func test(
         _ file: String, _ order: PictureFiles.Order, _ before: PictureFiles.Picture?
-    ) -> (PictureFiles.Picture?, String) {
-        var picture = before
+    ) -> Tried {
+        var tried = Tried(picture: before)
+        tried.old = (try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? UInt64
         do throws(PictureFiles.Problem) {
-            let read = try before ?? PictureFiles.read(file, Archives.GoOn())
-            picture = read
-            let after = Texts.size(UInt64(try PictureFiles.write(read, order).count))
-            let old = try? FileManager.default.attributesOfItem(atPath: file)[.size] as? UInt64
-            return (
-                picture,
-                old.map { "“\(nameOf(file))” becomes \(after) instead of \(Texts.size($0))." }
-                    ?? "“\(nameOf(file))” becomes \(after)."
-            )
+            let picture = if let before { before } else { try PictureFiles.read(file, Archives.GoOn()) }
+            tried.picture = picture
+            tried.new = UInt64(try PictureFiles.write(picture, order).count)
         } catch {
-            return (picture, "“\(nameOf(file))”: \(error.message)")
+            tried.problem = error.message
         }
+        return tried
+    }
+
+    private static func text(of tried: Tried, _ file: String) -> String {
+        guard tried.problem.isEmpty else { return "“\(nameOf(file))”: \(tried.problem)" }
+        let old = tried.old.map { " instead of \(Texts.size($0))" } ?? ""
+        return "“\(nameOf(file))” becomes \(Texts.size(tried.new))\(old)."
     }
 
     func convert() {

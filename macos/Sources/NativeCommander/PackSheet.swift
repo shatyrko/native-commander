@@ -11,20 +11,29 @@ final class PasswordModel {
     let archive: String
     /// The rest can be done without the password.
     let canSkip: Bool
+    let skipTitle: String
+    /// Nothing if the password fits, and otherwise the reason.
+    private let attempt: @MainActor (String) async -> String?
     var password = ""
     private(set) var problem = ""
     private(set) var isChecking = false
     @ObservationIgnored private var isOver = false
     @ObservationIgnored var onEnd: (End) -> Void = { _ in }
 
-    init(archive: String, canSkip: Bool) { (self.archive, self.canSkip) = (archive, canSkip) }
+    init(
+        archive: String, canSkip: Bool, skipTitle: String = "Skip Locked Files",
+        attempt: (@MainActor (String) async -> String?)? = nil
+    ) {
+        (self.archive, self.canSkip, self.skipTitle) = (archive, canSkip, skipTitle)
+        self.attempt = attempt ?? { await Archives.unlock(archive, with: $0) }
+    }
 
     /// Trying it can take a moment, because the smallest locked file is unpacked for it.
     func check() {
         guard !password.isEmpty, !isChecking else { return }
         isChecking = true
         Task {
-            let answer = await Archives.unlock(archive, with: password)
+            let answer = await attempt(password)
             isChecking = false
             problem = answer ?? ""
             // Whoever tries again types it from the beginning.
@@ -54,7 +63,7 @@ struct PasswordSheet: View {
                 Text(model.problem).font(.callout).foregroundStyle(.red)
             }
             HStack {
-                if model.canSkip { Button("Skip Locked Files") { model.end(.skipped) } }
+                if model.canSkip { Button(model.skipTitle) { model.end(.skipped) } }
                 Spacer()
                 Button("Cancel") { model.end(.cancelled) }.keyboardShortcut(.cancelAction)
                 Button("Unlock") { model.check() }.keyboardShortcut(.defaultAction)

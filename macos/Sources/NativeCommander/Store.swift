@@ -72,6 +72,10 @@ struct Settings: Codable, Equatable {
     var picturesToOther = false
     /// A picture is left out if the name of its new file is taken.
     var pictureLeavesOut = false
+    /// New PDF files go into the other pane.
+    var pdfToOther = false
+    /// How small PDF files were made last: a place in `ShrinkModel.finenesses`.
+    var pdfFineness = 1
     /// Where files were sent last in Obsidian.
     var vault = ""
     /// In that vault; empty for its top.
@@ -127,6 +131,8 @@ struct Settings: Codable, Equatable {
         from.read(.pictureSize, into: &pictureSize)
         from.read(.picturesToOther, into: &picturesToOther)
         from.read(.pictureLeavesOut, into: &pictureLeavesOut)
+        from.read(.pdfToOther, into: &pdfToOther)
+        from.read(.pdfFineness, into: &pdfFineness)
         from.read(.vault, into: &vault)
         from.read(.vaultFolder, into: &vaultFolder)
         from.read(.openInObsidian, into: &openInObsidian)
