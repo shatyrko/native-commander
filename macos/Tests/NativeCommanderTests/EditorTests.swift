@@ -13,7 +13,8 @@ final class EditorTests: WindowTestCase {
         try make("left/notes.txt", "one\r\ntwo\r\n")
         try make("left/page.md", "# Title\n\nSome **bold** words.\n\n- first\n- second\n")
         try make("left/code.py", "def one():\n  return 1\n")
-        try await until("the files are there") { list.listing?.find("page.md") != nil }
+        let files: Set = ["notes.txt", "page.md", "code.py"]
+        try await until("the files are there") { files.isSubset(of: names()) }
     }
 
     /// Begins to write in a window of its own.
