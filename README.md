@@ -2,7 +2,8 @@
 
 A file manager for macOS and Linux with a native window on each system.
 
-The first version is nearly done on both systems and has not been released yet.
+Everything below works on both systems, but it is new and has not been released yet. Please keep copies of what is
+important to you.
 
 ## What it does
 
