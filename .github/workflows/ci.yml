@@ -116,11 +116,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple silicon and Intel, each with the newest and the oldest system that GitHub offers. The
-        # older ones also have an older Swift.
+        # Apple silicon and Intel. The older system also has an older Swift. The virtual Intel computer
+        # with macOS 26 can only be asked for by hand: the service of macOS that gives out icons never
+        # answers there, so every window that wants one waits for ever.
         system: >-
           ${{ fromJSON(inputs.mac && format('["{0}"]', inputs.mac)
-          || '["macos-26", "macos-15", "macos-26-intel", "macos-15-intel"]') }}
+          || '["macos-26", "macos-15", "macos-15-intel"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 45
     steps:
