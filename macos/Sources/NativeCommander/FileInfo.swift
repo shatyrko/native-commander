@@ -81,7 +81,8 @@ final class FileInfoModel {
         next = new
         new.onProgress = { [weak self, weak new] in
             guard let self, let new, new.isDone, next === new else { return }
-            (digest, next) = (new, nil)
+            self.digest = new
+            next = nil
         }
     }
 
