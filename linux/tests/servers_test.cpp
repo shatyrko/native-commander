@@ -283,8 +283,10 @@ private slots:
     }
 
     void aTabOfALostServerGoesHome() {
-        const QByteArray lost = qgetenv("XDG_RUNTIME_DIR") + "/gvfs/sftp:host=gone.invalid/films";
-        QVERIFY(isOnLostServer(lost) || !lost.startsWith('/'));
+        const QByteArray place = qgetenv("XDG_RUNTIME_DIR");
+        if (place.isEmpty())
+            QSKIP("Nobody is signed in here, so no server can be shown as a folder.");
+        QVERIFY(isOnLostServer(place + "/gvfs/sftp:host=gone.invalid/films"));
         QVERIFY(!isOnLostServer(root()));
     }
 
@@ -319,9 +321,10 @@ private slots:
         emit m_system->last->failed(u"There is no such computer."_s);
         auto *again = dialog<ConnectDialog>();
         QVERIFY(again);
-        QVERIFY(std::any_of(
-            again->findChildren<Label *>().cbegin(), again->findChildren<Label *>().cend(),
-            [](const Label *label) { return label->text() == u"There is no such computer."_s; }));
+        const QList<Label *> labels = again->findChildren<Label *>();
+        QVERIFY(std::any_of(labels.cbegin(), labels.cend(), [](const Label *label) {
+            return label->text() == u"There is no such computer."_s;
+        }));
         key(Qt::Key_Return);
         QCOMPARE(m_system->asked, (QStringList{m_attic, m_attic}));
     }
