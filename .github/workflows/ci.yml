@@ -133,6 +133,9 @@ jobs:
         run: macos/build.sh
       - name: Test
         run: cd macos && swift test
+      - name: Where it crashed
+        if: failure()
+        run: python3 macos/crashes.py
       - name: Picture of the window
         # The runner may refuse to open windows. That says nothing about the app, so it is no failure.
         continue-on-error: true
