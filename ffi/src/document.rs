@@ -58,6 +58,7 @@ impl From<&Problem> for NcError {
             Problem::Unknown => NcErrorCode::NotText,
             Problem::Broken => NcErrorCode::Damaged,
             Problem::Locked => NcErrorCode::Locked,
+            Problem::WrongPassword => NcErrorCode::WrongPassword,
             Problem::TooLarge => NcErrorCode::TooLarge,
             Problem::Missing(name) => return Self::new(NcErrorCode::Missing, 0, name),
             Problem::NoText => NcErrorCode::NoText,

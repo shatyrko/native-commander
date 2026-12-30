@@ -10,6 +10,7 @@ mod office;
 mod open;
 mod package;
 mod page;
+mod pages;
 mod pdf;
 mod rich;
 mod run;
@@ -28,6 +29,7 @@ use std::path::Path;
 
 pub use layout::{Piece, Sheet as PrintedPage, markdown_of_pages};
 use package::Package;
+pub use pages::{Pdf, Take, assemble};
 pub use save::{Saved, Vault, save, vaults};
 pub use scan::languages;
 
@@ -60,6 +62,8 @@ pub enum Problem {
     Broken,
     /// It needs a password.
     Locked,
+    /// The password is not the right one.
+    WrongPassword,
     /// Nobody could look at so much text.
     TooLarge,
     /// A program that is needed for this kind is not installed.
@@ -77,6 +81,7 @@ impl fmt::Display for Problem {
             Self::Unknown => out.write_str("this kind of document cannot be read"),
             Self::Broken => out.write_str("the document is damaged"),
             Self::Locked => out.write_str("the document needs a password"),
+            Self::WrongPassword => out.write_str("the password is wrong"),
             Self::TooLarge => out.write_str("the document is too large"),
             Self::Missing(name) => write!(out, "the program {name} is not installed"),
             Self::NoText => out.write_str("there is no text in it, only pictures"),
