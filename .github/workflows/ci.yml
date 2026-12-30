@@ -10,6 +10,9 @@ on:
         description: Only the window for macOS, on this computer
         type: choice
         options: ["", macos-26, macos-15, macos-26-intel, macos-15-intel]
+      few:
+        description: Everything for Linux, and of macOS only the core on an Intel Mac, which is free sooner
+        type: boolean
 
 permissions:
   contents: read
@@ -32,7 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ubuntu-24.04, macos-26, macos-26-intel]
+        system: ${{ fromJSON(inputs.few && '["ubuntu-24.04", "macos-26-intel"]' ||
+          '["ubuntu-24.04", "macos-26", "macos-26-intel"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 20
     steps:
@@ -114,6 +118,7 @@ jobs:
 
   macos:
     name: macOS window (${{ matrix.system }})
+    if: ${{ !inputs.few }}
     strategy:
       fail-fast: false
       matrix:
@@ -159,7 +164,7 @@ jobs:
 
   macos-universal:
     name: macOS app for Apple silicon and Intel
-    if: ${{ !inputs.mac }}
+    if: ${{ !inputs.mac && !inputs.few }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
