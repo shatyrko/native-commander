@@ -139,6 +139,11 @@ final class MainWindowController: NSWindowController {
             updateExpected()
             if pane === active { onOpened(error) }
         }
+        pane.search.onAskForExtensions = { [weak self] text, done in
+            self?.ask(
+                "Extensions", "Only files with one of these, for example: pdf, docx, tar.gz", text: text,
+                button: "Search", done)
+        }
         pane.onFolderChange = { [weak self] in self?.updateFolder() }
         pane.onMove = { [weak self, weak pane] from, to in
             if let pane { self?.moved(pane, from: from, to: to) }
@@ -309,6 +314,10 @@ final class MainWindowController: NSWindowController {
             filterText = ""
             return true
         }
+        if key.text == "escape", table.listing?.marks.count ?? 0 <= 1, active.isSearching {
+            active.closeSearch()
+            return true
+        }
         if key.text == "return", store.settings.returnKey == .renames {
             commands.run("file.rename")
             return true
@@ -437,5 +446,9 @@ extension MainWindowController: NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { end() }
 
-    func windowDidBecomeKey(_ notification: Notification) { updateCut() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        updateCut()
+        // Other programs may have changed what a search had found. Folders are watched, this is not.
+        panes.forEach { $0.lookAgain() }
+    }
 }

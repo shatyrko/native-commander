@@ -188,6 +188,8 @@ final class Operations {
     /// The oldest first.
     private(set) var jobs: [Job] = []
     private(set) var undoLabel: Label?
+    /// Names that are being changed. Whoever hears that a job has ended takes it out.
+    @ObservationIgnored var renames: [JobID: (from: String, to: String)] = [:]
     private(set) var redoLabel: Label?
     /// Grows with every change of a plan or a job, so that a view that shows a plan looks again.
     private(set) var changes = 0
@@ -353,9 +355,11 @@ final class Operations {
     /// Returns why it is impossible.
     func rename(_ path: String, to newName: String) -> String? {
         var error = NcError()
-        let (path, name) = (Array(path.utf8), Array(newName.utf8))
-        let job = nc_engine_rename(engine, path, path.count, name, name.count, &error)
-        return job == 0 ? message(of: error) : nil
+        let (old, name) = (Array(path.utf8), Array(newName.utf8))
+        let job = nc_engine_rename(engine, old, old.count, name, name.count, &error)
+        guard job != 0 else { return message(of: error) }
+        renames[job] = (path, joined(parentOf(path), newName))
+        return nil
     }
 
     /// `inside` may name folders in folders: a/b/c. Returns why it is impossible.

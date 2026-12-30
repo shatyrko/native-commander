@@ -29,9 +29,6 @@ final class Listing: @unchecked Sendable {
         var error = NcError()
         let bytes = Array(path.utf8)
         guard let handle = nc_listing_open(bytes, bytes.count, 0, &error) else {
-            let message = withUnsafeBytes(of: error.message) { bytes in
-                String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
-            }
             let kind: Failure.Kind =
                 switch error.code {
                 case NC_ERROR_NOT_FOUND.rawValue: .notFound
@@ -40,8 +37,14 @@ final class Listing: @unchecked Sendable {
                 // "Operation not permitted" is how macOS protects the folders of a person.
                 default: error.os_code == EPERM ? .notPermitted : .other
                 }
-            throw Failure(message: message, kind: kind)
+            throw Failure(message: error.text, kind: kind)
         }
+        self.handle = handle
+    }
+
+    /// What a search has found. The handle belongs to this object from now on.
+    init?(taking handle: OpaquePointer?) {
+        guard let handle else { return nil }
         self.handle = handle
     }
 
@@ -155,6 +158,31 @@ final class Listing: @unchecked Sendable {
         let bytes = Array(text.utf8)
         var found = 0
         return nc_listing_find_start(handle, bytes, bytes.count, max(0, row), &found) ? found : nil
+    }
+
+    // MARK: What a search has found
+
+    /// Where an entry was found.
+    struct Found {
+        /// Its folder, seen from the one that was searched; empty for that one.
+        let place: String
+        /// The first line that fits, if somebody looked for text.
+        let line: String?
+        let lineNumber: Int
+        /// How many lines fit; counting ends at 1000.
+        let lineCount: Int
+    }
+
+    func found(_ id: UInt32) -> Found? {
+        var raw = NcFound()
+        guard nc_listing_found(handle, id, &raw) else { return nil }
+        func text(_ start: UnsafePointer<UInt8>?, _ length: Int) -> String {
+            String(decoding: UnsafeBufferPointer(start: start, count: length), as: UTF8.self)
+        }
+        return Found(
+            place: text(raw.place, raw.place_length),
+            line: raw.line.map { text($0, raw.line_length) }, lineNumber: Int(clamping: raw.line_number),
+            lineCount: Int(clamping: raw.line_count))
     }
 
     // MARK: Marks. On macOS they are the selection of the table.

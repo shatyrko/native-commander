@@ -2,20 +2,27 @@ import AppKit
 import CNativeCommander
 
 enum Column: String, CaseIterable, Codable {
-    case name, size, modified, kind
+    /// The place and the line are only there for what a search has found.
+    case name, place, line, size, modified, kind
+
+    static let usual = [name, size, modified, kind]
 
     var title: String {
         switch self {
         case .name: "Name"
+        case .place: "Folder"
+        case .line: "Line"
         case .size: "Size"
         case .modified: "Date Modified"
         case .kind: "Kind"
         }
     }
 
-    var sortKey: NcSortKey {
+    /// Nothing for what a list cannot be sorted by.
+    var sortKey: NcSortKey? {
         switch self {
         case .name: NC_SORT_NAME
+        case .place, .line: nil
         case .size: NC_SORT_SIZE
         case .modified: NC_SORT_MODIFIED
         case .kind: NC_SORT_KIND
@@ -25,6 +32,8 @@ enum Column: String, CaseIterable, Codable {
     var width: CGFloat {
         switch self {
         case .name: 280
+        case .place: 200
+        case .line: 320
         case .size: 76
         case .modified: 150
         case .kind: 120
@@ -88,6 +97,9 @@ final class FileTable: NSObject {
     private(set) var filterText = ""
     private(set) var isHiddenShown = false
     private(set) var mode = ViewMode.list
+    /// Whether the rows are those of a folder or what a search has found.
+    enum Rows { case folder, found, foundLines }
+    private(set) var rows = Rows.folder
     private(set) var tile: CGFloat = 96
     private var isStriped = true
     /// What a person has hidden in the list. The view with columns shows only names.
@@ -128,9 +140,11 @@ final class FileTable: NSObject {
             tableColumn.width = column.width
             tableColumn.minWidth = column == .name ? 120 : 50
             tableColumn.headerCell.alignment = column == .size ? .right : .left
-            tableColumn.sortDescriptorPrototype = NSSortDescriptor(
-                key: column.rawValue, ascending: true)
-            tableColumn.isHidden = hidden.contains(column.rawValue)
+            if column.sortKey != nil {
+                tableColumn.sortDescriptorPrototype = NSSortDescriptor(
+                    key: column.rawValue, ascending: true)
+            }
+            tableColumn.isHidden = isHidden(tableColumn)
             tableView.addTableColumn(tableColumn)
         }
         tableView.sortDescriptors = [NSSortDescriptor(key: Column.name.rawValue, ascending: true)]
@@ -217,6 +231,14 @@ final class FileTable: NSObject {
         rowsChanged(cursor: cursor)
     }
 
+    /// Before the listing of another kind comes.
+    func use(_ rows: Rows) {
+        guard rows != self.rows else { return }
+        self.rows = rows
+        for column in tableView.tableColumns { column.isHidden = isHidden(column) }
+        fitColumns()
+    }
+
     func setTile(_ side: CGFloat) {
         let side = min(max(side.rounded(), Self.tiles.lowerBound), Self.tiles.upperBound)
         guard side != tile else { return }
@@ -262,7 +284,8 @@ final class FileTable: NSObject {
         expected = []
         growing = [:]
         if let listing {
-            if isHiddenShown == false { listing.showHidden(false) }
+            // What a search has found a person wants to see.
+            if !isHiddenShown, rows == .folder { listing.showHidden(false) }
             if !filterText.isEmpty { listing.filter(filterText) }
             // A new listing is in name order already.
             if sortColumn != .name || !isAscending { sortListing() }
@@ -332,7 +355,7 @@ final class FileTable: NSObject {
     func showHidden(_ shown: Bool) {
         guard shown != isHiddenShown else { return }
         isHiddenShown = shown
-        keepingSelection { listing?.showHidden(shown) }
+        if rows == .folder { keepingSelection { listing?.showHidden(shown) } }
     }
 
     func use(textSize: Double, striped: Bool) {
@@ -347,7 +370,7 @@ final class FileTable: NSObject {
 
     private func sortListing() {
         let stopwatch = Stopwatch()
-        listing?.sort(by: sortColumn.sortKey, ascending: isAscending)
+        if let key = sortColumn.sortKey { listing?.sort(by: key, ascending: isAscending) }
         lastSortMilliseconds = stopwatch.milliseconds
     }
 
@@ -380,14 +403,21 @@ final class FileTable: NSObject {
         let path = joined(folder, listing.path(of: file.id))
         icons.want(path)
         var contents = RowContents()
-        for column in Column.allCases { contents.texts[column] = text(of: file, in: column) }
+        for column in Column.usual { contents.texts[column] = text(of: file, in: column) }
+        if rows != .folder, let found = listing.found(file.id) {
+            contents.texts[.place] = found.place
+            if let line = found.line {
+                let more = found.lineCount > 1 ? "  (\(Texts.count(found.lineCount)) lines)" : ""
+                contents.texts[.line] = "\(found.lineNumber): \(line)\(more)"
+            }
+        }
         contents.icon = icons.icon(for: file, path: path)
         contents.depth = file.depth
         contents.isOpened = file.isFolderLike ? file.isOpened : nil
         contents.isBroken = file.kind == .brokenLink
         contents.isPale = file.isHidden || cut.contains(path)
         contents.tags = icons.tags(of: path)
-        contents.share = file.depth == 0 ? growing[file.name] : nil
+        contents.share = file.depth == 0 && rows == .folder ? growing[file.name] : nil
         contents.isColumn = mode == .columns
         if rename?.path == path { contents.texts[.name] = "" }
         return contents
@@ -425,16 +455,22 @@ final class FileTable: NSObject {
 
     private func text(of file: FileRow, in column: Column) -> String {
         switch column {
-        case .name: file.name
+        case .name: name(of: file)
+        case .place, .line: ""
         case .size: file.isFolderLike ? "--" : file.size.map(sizes.string(fromByteCount:)) ?? ""
         case .modified: file.modified.map(dates.string(from:)) ?? ""
         case .kind: mode == .columns ? "" : icons.kind(of: file)
         }
     }
 
+    /// What was found is listed with its path, and the folder has a column of its own.
+    func name(of file: FileRow) -> String { rows == .folder ? file.name : nameOf(file.name) }
+
     /// Files that jobs are going to create here. Those that have a row by now are drawn there.
     func setExpected(_ files: [Operations.Expected]) {
         guard let listing, !(files.isEmpty && expected.isEmpty && growing.isEmpty) else { return }
+        // Among what was found, nobody looks for what comes into this one folder.
+        let files = rows == .folder ? files : []
         var (new, there): ([Operations.Expected], [String: Double]) = ([], [:])
         for file in files {
             if listing.find(file.name) == nil { new.append(file) } else { there[file.name] = file.share }
@@ -544,9 +580,10 @@ final class FileTable: NSObject {
         let row = cursorRow
         guard let listing, let file = listing[row] else { return }
         scroll(to: row)
-        let field = RenameField(name: file.name, path: joined(folder, listing.path(of: file.id)), font: font)
+        let now = name(of: file)
+        let field = RenameField(name: now, path: joined(folder, listing.path(of: file.id)), font: font)
         field.isTaken = { [weak self] name in
-            guard let self, name != file.name else { return false }
+            guard let self, name != now else { return false }
             let place = parentOf("/" + listing.path(of: file.id))
             guard let there = self.listing?.find(String(joined(place, name).dropFirst())) else {
                 return false
@@ -718,8 +755,12 @@ final class FileTable: NSObject {
     var hiddenColumns: [String] { hidden.sorted() }
 
     private func isHidden(_ column: NSTableColumn) -> Bool {
-        let isName = column.identifier == Column.name.identifier
-        return !isName && (mode == .columns || hidden.contains(column.identifier.rawValue))
+        switch Column(rawValue: column.identifier.rawValue) {
+        case .name: false
+        case .place: rows == .folder || mode == .columns
+        case .line: rows != .foundLines || mode == .columns
+        default: mode == .columns || hidden.contains(column.identifier.rawValue)
+        }
     }
 
     var columnWidths: [String: Double] {
@@ -804,11 +845,14 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
     }
 
     func tableView(_ tableView: NSTableView, userCanChangeVisibilityOf column: NSTableColumn) -> Bool {
-        column.identifier != Column.name.identifier
+        ![Column.name, .place, .line].map(\.identifier).contains(column.identifier)
     }
 
     func tableView(_ tableView: NSTableView, userDidChangeVisibilityOf columns: [NSTableColumn]) {
-        hidden = Set(tableView.tableColumns.filter(\.isHidden).map(\.identifier.rawValue))
+        let usual = Set(Column.usual.map(\.identifier))
+        hidden = Set(
+            tableView.tableColumns.filter { $0.isHidden && usual.contains($0.identifier) }
+                .map(\.identifier.rawValue))
         fitColumns()
         refreshRows()
         onColumns()

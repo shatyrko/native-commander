@@ -217,7 +217,8 @@ private final class FileRowContent: NSView {
             let style = NSMutableParagraphStyle()
             style.alignment = column == .size ? .right : .left
             // The end of a file name often tells more than its middle.
-            style.lineBreakMode = column == .name ? .byTruncatingMiddle : .byTruncatingTail
+            let isPath = column == .name || column == .place
+            style.lineBreakMode = isPath ? .byTruncatingMiddle : .byTruncatingTail
             styles[column] = style
         }
         return styles

@@ -3,15 +3,28 @@ import AppKit
 /// One side of the window: tabs, the path, the list, and how much is selected.
 @MainActor
 final class Pane: NSObject {
+    /// Where somebody was, to go back there.
+    struct Spot {
+        var folder: String
+        var cursor = ""
+        var search: Search?
+    }
+
     struct Tab {
         var folder: String
         var cursor = ""
         var scroll: CGFloat = 0
-        var back: [String] = []
-        var forward: [String] = []
+        var back: [Spot] = []
+        var forward: [Spot] = []
         var sort = Column.name
         var isAscending = true
         var mode = ViewMode.list
+        /// Whether the fields of a search are open. The search itself is there once something is typed.
+        var isSearching = false
+        var query = SearchQuery()
+        /// Where the search began; the person can look elsewhere from there.
+        var searchedFrom = ""
+        var search: Search?
     }
 
     let view = PaneView()
@@ -32,6 +45,11 @@ final class Pane: NSObject {
     private var changedWhileHeld: Set<String> = []
     private var refreshing: Set<String> = []
     private var refreshAgain: Set<String> = []
+    /// The search whose results are in the list.
+    private var shown: Search?
+    private var foundWhileHeld = false
+    private var typing: Task<Void, Never>?
+    var search: SearchBar { view.search }
 
     /// A folder was read, or it was not, with the reason.
     var onOpened: (String?) -> Void = { _ in }
@@ -44,6 +62,8 @@ final class Pane: NSObject {
     var onSelectionChange: () -> Void = {}
 
     private static let historyLength = 100
+    /// So many searches keep what they have found while the person is elsewhere.
+    private static let searchesKept = 3
 
     init(icons: FileIcons) {
         table = FileTable(icons: icons)
@@ -78,8 +98,24 @@ final class Pane: NSObject {
             let changed = changedWhileHeld
             changedWhileHeld = []
             changed.forEach(changedOnDisk)
+            if foundWhileHeld {
+                foundWhileHeld = false
+                tabs[current].search?.list()
+            }
         }
-        view.path.onOpen = { [weak self] in self?.open($0) }
+        view.path.onOpen = { [weak self] folder in
+            // The path says where to look while the search bar is open.
+            if self?.isSearching == true { self?.searchIn(folder) } else { self?.open(folder) }
+        }
+        search.onActivate = { [weak self] in self?.onActivate() }
+        search.onClose = { [weak self] in self?.closeSearch() }
+        search.onFolder = { [weak self] in self?.searchIn($0) }
+        search.onChange = { [weak self] in self?.queryChanged(isTyping: $0) }
+        search.onList = { [weak self] in
+            // Whoever is faster than the search does not have to wait for it.
+            if self?.typing != nil { self?.runSearch() }
+            self?.takeKeys()
+        }
         view.path.onEditingEnd = { [weak self] in self?.takeKeys() }
         view.onClick = { [weak self] in self?.takeKeys() }
         view.strip.onChoose = { [weak self] index in
@@ -111,13 +147,25 @@ final class Pane: NSObject {
     func open(_ folder: String, cursor: String = "") {
         guard !folder.isEmpty else { return }
         let before = self.folder
-        if before != folder {
-            tabs[current].back.append(before)
-            if tabs[current].back.count > Self.historyLength { tabs[current].back.removeFirst() }
+        if before != folder || showsFound {
+            Self.remember(spot, in: &tabs[current].back)
             tabs[current].forward = []
         }
+        tabs[current].isSearching = false
         load(folder, cursor: cursor)
         if before != folder { onMove(before, folder) }
+    }
+
+    private var spot: Spot {
+        Spot(folder: folder, cursor: table.cursorPath ?? "", search: tabs[current].search)
+    }
+
+    private static func remember(_ spot: Spot, in spots: inout [Spot]) {
+        spots.append(spot)
+        if spots.count > historyLength { spots.removeFirst() }
+        for index in spots.indices.filter({ spots[$0].search != nil }).dropLast(searchesKept) {
+            spots[index].search = nil
+        }
     }
 
     /// Opens the folder of a file and puts the cursor on it.
@@ -143,19 +191,12 @@ final class Pane: NSObject {
 
     private func load(_ folder: String, cursor: String, scroll: CGFloat? = nil) {
         tabs[current].folder = folder
+        tabs[current].search = nil
         wantedCursor = cursor
         wantedScroll = scroll
-        expectedCursor = nil
-        changedWhileHeld = []
-        refreshing = []
-        refreshAgain = []
-        view.path.show(folder)
-        updateTabs()
-
-        isReading = true
+        forgetRequests()
         // Before reading, or a file that appears meanwhile would be missed.
         watcher.watch([folder])
-        request += 1
         let now = request
         Task { [weak self] in
             // Only when it takes long: a text that flashes up says nothing.
@@ -173,8 +214,32 @@ final class Pane: NSObject {
         onStateChange()
     }
 
+    /// Whatever was asked for before is about something else now.
+    private func forgetRequests() {
+        request += 1
+        isReading = true
+        expectedCursor = nil
+        changedWhileHeld = []
+        foundWhileHeld = false
+        refreshing = []
+        refreshAgain = []
+        typing?.cancel()
+        typing = nil
+        if !isSearching, search.hasKeys { takeKeys() }
+        view.isSearchShown = isSearching
+        view.path.show(folder)
+        updateTabs()
+    }
+
     private func present(_ folder: String, _ opened: Listing.Opened) {
         isReading = false
+        if shown != nil {
+            // The columns must not take what was found for the contents of a folder.
+            shown = nil
+            table.use(.folder)
+            table.show(nil, folder: folder)
+            useMode()
+        }
         readMilliseconds = opened.milliseconds
         switch opened.result {
         case .success(let listing):
@@ -239,6 +304,10 @@ final class Pane: NSObject {
     }
 
     func reread() {
+        if tabs[current].search != nil {
+            runSearch()
+            return
+        }
         guard let listing = table.listing else {
             load(folder, cursor: wantedCursor)
             return
@@ -347,7 +416,7 @@ final class Pane: NSObject {
         guard let listing = table.listing else { return }
         watcher.watch(
             Set(
-                [folder] + listing.openedFolders.map { joined(folder, listing.path(of: $0)) }
+                (shown == nil ? [folder] : []) + listing.openedFolders.map { joined(folder, listing.path(of: $0)) }
                     + columns.folders))
     }
 
@@ -355,25 +424,60 @@ final class Pane: NSObject {
 
     // MARK: Going around
 
-    var canGoUp: Bool { folder != "/" }
+    var canGoUp: Bool { folder != "/" || showsFound }
     var canGoBack: Bool { !tabs[current].back.isEmpty }
     var canGoForward: Bool { !tabs[current].forward.isEmpty }
 
     func goUp() {
         guard canGoUp else { return }
+        if showsFound {
+            closeSearch()
+            return
+        }
         open(parentOf(folder), cursor: nameOf(folder))
     }
 
     func goBack() {
         guard let to = tabs[current].back.popLast() else { return }
-        tabs[current].forward.append(folder)
-        load(to, cursor: parentOf(folder) == to ? nameOf(folder) : "")
+        Self.remember(spot, in: &tabs[current].forward)
+        go(to)
     }
 
     func goForward() {
         guard let to = tabs[current].forward.popLast() else { return }
-        tabs[current].back.append(folder)
-        load(to, cursor: parentOf(folder) == to ? nameOf(folder) : "")
+        Self.remember(spot, in: &tabs[current].back)
+        go(to)
+    }
+
+    private func go(_ to: Spot) {
+        // From a folder up to its parent, the cursor goes to that folder.
+        let isUp = tabs[current].search == nil && to.search == nil && parentOf(folder) == to.folder
+        let cursor = isUp ? nameOf(folder) : to.cursor
+        tabs[current].folder = to.folder
+        tabs[current].search = to.search
+        tabs[current].isSearching = to.search != nil
+        if let found = to.search {
+            tabs[current].query = found.query
+            tabs[current].searchedFrom = to.folder
+        }
+        arrive(cursor: cursor)
+    }
+
+    /// Shows the current tab: its folder, or what its search has found.
+    private func arrive(cursor: String, scroll: CGFloat? = nil) {
+        let tab = tabs[current]
+        if tab.isSearching { search.show(tab.query) }
+        guard let found = tab.search else {
+            load(tab.folder, cursor: cursor, scroll: scroll)
+            return
+        }
+        (wantedCursor, wantedScroll) = (cursor, scroll)
+        shown = nil
+        forgetRequests()
+        found.list()
+        found.lookAgain()
+        onFolderChange()
+        onStateChange()
     }
 
     private var walk: Task<Void, Never>?
@@ -381,7 +485,7 @@ final class Pane: NSObject {
     /// Goes the way that another pane has gone, if there is such a folder here.
     func follow(from: String, to: String) {
         let (down, up) = (inside(of: from, to), inside(of: to, from))
-        guard down != nil || up != nil else { return }
+        guard down != nil || up != nil, !isSearching else { return }
         let before = walk
         walk = Task { [weak self] in
             // One step after the other, or the second would begin where the first has begun.
@@ -396,6 +500,134 @@ final class Pane: NSObject {
         }
     }
 
+    // MARK: Searching
+
+    var isSearching: Bool { tabs[current].isSearching }
+    /// Whether the list has what a search has found.
+    var showsFound: Bool { shown != nil }
+    /// Every file of the folder and of all below it.
+    var isFlat: Bool { tabs[current].search?.query.isFlat == true }
+
+    func startSearch(contents: Bool, name: String = "") {
+        if !isSearching {
+            var query = SearchQuery()
+            query.name = name
+            query.withHidden = table.isHiddenShown
+            openSearch(query)
+        }
+        search.takeKeys(contents: contents)
+    }
+
+    func openSearch(_ query: SearchQuery) {
+        if !isSearching { tabs[current].searchedFrom = folder }
+        tabs[current].isSearching = true
+        tabs[current].query = query
+        search.show(query)
+        view.isSearchShown = true
+        runSearch()
+    }
+
+    func toggleFlat() {
+        if isFlat { closeSearch() } else { openSearch(.flat(withHidden: table.isHiddenShown)) }
+    }
+
+    func closeSearch() {
+        guard isSearching else { return }
+        let tab = tabs[current]
+        tabs[current].isSearching = false
+        if tab.search != nil || tab.folder != tab.searchedFrom {
+            // The cursor goes to the folder in which the file was found.
+            let found = tab.folder == tab.searchedFrom ? table.cursorPath ?? "" : ""
+            load(tab.searchedFrom, cursor: String(found.prefix { $0 != "/" }))
+        } else {
+            typing?.cancel()
+            typing = nil
+            view.isSearchShown = false
+        }
+        takeKeys()
+    }
+
+    func searchIn(_ folder: String) {
+        tabs[current].folder = folder
+        if tabs[current].query.isEmpty { load(folder, cursor: "") } else { runSearch() }
+    }
+
+    private func queryChanged(isTyping: Bool) {
+        tabs[current].query = search.query
+        typing?.cancel()
+        guard isTyping else {
+            runSearch()
+            return
+        }
+        typing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            if !Task.isCancelled { self?.runSearch() }
+        }
+    }
+
+    private func runSearch() {
+        typing?.cancel()
+        typing = nil
+        let tab = tabs[current]
+        search.say(nil)
+        view.needsLayout = true
+        guard !tab.query.isEmpty else {
+            if tab.search != nil { load(tab.folder, cursor: "") }
+            return
+        }
+        let new: Search
+        do {
+            new = try Search(in: tab.folder, for: tab.query)
+        } catch {
+            search.say((error as? Search.Problem)?.message ?? error.localizedDescription)
+            return
+        }
+        tab.search?.stop()
+        tabs[current].search = new
+        // What was found before stays in the list until the first answer.
+        new.onList = { [weak self, weak new] listing in
+            if let self, let new, tabs[current].search === new { presentFound(listing, of: new) }
+        }
+        new.onProgress = { [weak self, weak new] in
+            if let self, let new, tabs[current].search === new, shown === new { updateCount() }
+        }
+        (wantedCursor, wantedScroll) = ("", nil)
+        forgetRequests()
+        watcher.watch([])
+        onFolderChange()
+        onStateChange()
+    }
+
+    private func presentFound(_ listing: Listing, of search: Search) {
+        if shown === search, table.listing != nil {
+            if table.isHeldStill {
+                foundWhileHeld = true
+                return
+            }
+            // Whoever has not moved yet stays on the first line while more comes in.
+            let isAtStart = table.cursorRow <= 0
+            table.refresh(listing)
+            if isAtStart, let first = listing[0] { table.setCursor(listing.path(of: first.id)) }
+            if let expectedCursor { expectCursor(expectedCursor) }
+        } else {
+            shown = search
+            isReading = false
+            columns.leave()
+            useMode()
+            table.use(search.query.contents.isEmpty ? .found : .foundLines)
+            table.show(listing, folder: folder, cursor: wantedCursor)
+            if let wantedScroll { table.scrollPosition = wantedScroll }
+            onOpened(nil)
+        }
+        watchFolders()
+        updateCount()
+    }
+
+    /// After something was done with files, here or by another program.
+    func lookAgain() { tabs[current].search?.lookAgain() }
+
+    func renamed(_ from: String, _ to: String) { tabs[current].search?.renamed(from, to) }
+
     // MARK: List, icons, columns
 
     func setMode(_ mode: ViewMode) {
@@ -407,8 +639,10 @@ final class Pane: NSObject {
 
     private func useMode() {
         let mode = tabs[current].mode
-        table.use(mode)
-        columns.use(mode == .columns)
+        // What a search has found comes from many folders, so it cannot stand in columns.
+        let isPlain = mode == .columns && showsFound
+        table.use(isPlain ? .list : mode)
+        columns.use(mode == .columns && !isPlain)
     }
 
     // MARK: Tabs
@@ -427,7 +661,7 @@ final class Pane: NSObject {
         let tab = tabs[current]
         useMode()
         table.prepareSort(by: tab.sort, ascending: tab.isAscending)
-        load(tab.folder, cursor: tab.cursor, scroll: tab.scroll)
+        arrive(cursor: tab.cursor, scroll: tab.scroll)
     }
 
     func enterTab(_ index: Int) {
@@ -453,7 +687,9 @@ final class Pane: NSObject {
         let index = index ?? current
         guard tabs.count > 1, tabs.indices.contains(index) else { return }
         leaveTab()
-        closed.append(tabs.remove(at: index))
+        var tab = tabs.remove(at: index)
+        if tab.isSearching { (tab.folder, tab.isSearching, tab.search) = (tab.searchedFrom, false, nil) }
+        closed.append(tab)
         if closed.count > 20 { closed.removeFirst() }
         let wasCurrent = index == current
         if index < current || current >= tabs.count { current -= 1 }
@@ -496,7 +732,10 @@ final class Pane: NSObject {
     }
 
     private func updateTabs() {
-        view.strip.titles = tabs.map { Self.title(of: $0.folder) }
+        view.strip.titles = tabs.map { tab in
+            let title = Self.title(of: tab.folder)
+            return tab.search?.query.title(in: title) ?? title
+        }
         view.strip.current = current
         view.isStripShown = isTabStripAlways || tabs.count > 1
     }
@@ -509,7 +748,7 @@ final class Pane: NSObject {
         state.tabs = tabs.enumerated().filter { allTabs || $0.offset == current }.map { index, tab in
             let isCurrent = index == current
             return ViewState.Tab(
-                folder: tab.folder, sort: (isCurrent ? table.sortColumn : tab.sort).rawValue,
+                folder: tab.isSearching ? tab.searchedFrom : tab.folder, sort: (isCurrent ? table.sortColumn : tab.sort).rawValue,
                 descending: !(isCurrent ? table.isAscending : tab.isAscending), mode: tab.mode)
         }
         state.current = allTabs ? current : 0
@@ -554,12 +793,25 @@ final class Pane: NSObject {
             parts.append("\(Texts.count(marks.count)) of \(Texts.count(listing.total)) selected")
             if marks.bytes > 0 { parts.append(Texts.size(marks.bytes)) }
         } else if !table.filterText.isEmpty {
-            parts.append("\(Texts.count(listing.count)) of \(Texts.items(listing.total))")
+            parts.append(
+                "\(Texts.count(listing.count)) of "
+                    + (shown == nil ? Texts.items(listing.total) : "\(Texts.count(listing.total)) found"))
+        } else if shown != nil {
+            parts.append("\(Texts.count(listing.total)) found")
         } else {
             parts.append(Texts.items(listing.total))
         }
         // Their rows are below the last one, which can be far away.
         if table.expectedCount > 0 { parts.append("\(Texts.count(table.expectedCount)) arriving") }
+        if let progress = shown?.progress {
+            if progress.running { parts.append("looking… \(Texts.count(progress.looked_at)) so far") }
+            if progress.cut_off { parts.append("there is more") }
+            if progress.unreadable > 0 {
+                parts.append("\(Texts.count(progress.unreadable)) could not be read")
+            }
+            view.showMessage(
+                listing.total > 0 ? nil : progress.running ? "Looking…" : "Nothing Was Found")
+        }
         if !listing.isComplete { parts.append("the folder could not be read completely") }
         view.count.stringValue = parts.joined(separator: " · ")
     }

@@ -291,6 +291,22 @@ extension MainWindowController {
                 command("go.folder", "Go to Folder…", "arrow.forward.folder", "shift+cmd+g cmd+p") {
                     $0.showGoTo()
                 },
+                command("go.search", "Search Files…", "magnifyingglass", "shift+cmd+f") { window in
+                    // Whoever has filtered this folder now looks for the same thing below it.
+                    let wanted = window.filterText
+                    window.filterText = ""
+                    window.active.startSearch(contents: false, name: wanted)
+                },
+                command("go.searchText", "Search Text in Files…", "text.magnifyingglass", "opt+cmd+f") {
+                    $0.active.startSearch(contents: true)
+                },
+                command("go.reveal", "Show in Its Folder", "arrow.turn.left.up", "shift+cmd+o") { window in
+                    if let path = window.table.cursorPath {
+                        window.active.reveal(joined(window.active.folder, path))
+                    }
+                }.possible { [weak self] in
+                    self?.active.showsFound == true && self?.table.cursorPath != nil
+                },
                 command("go.path", "Edit Path", "pencil", "cmd+l") { $0.active.view.path.startEditing() },
                 command("go.places", "Go to Sidebar", "sidebar.left", "ctrl+cmd+b") { window in
                     window.splitController.splitViewItems.first?.isCollapsed = false

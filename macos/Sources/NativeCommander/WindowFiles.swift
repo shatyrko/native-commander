@@ -377,6 +377,11 @@ extension MainWindowController {
     func jobFinished(_ job: Operations.Job) {
         let isFailed = job.state == .doneWithFailures
         if isFailed { markFailed(job.failedSources) }
+        let renamed = operations.renames.removeValue(forKey: job.id)
+        for pane in panes {
+            if let renamed, !isFailed { pane.renamed(renamed.from, renamed.to) }
+            pane.lookAgain()
+        }
         let first = job.failures.first
         switch job.kind {
         case .rename, .makeFolder, .makeFile:
@@ -404,11 +409,11 @@ extension MainWindowController {
         guard job.state == .done else { return }  // The bar says it.
         if !NSApplication.shared.isActive { NSApplication.shared.requestUserAttention(.informationalRequest) }
         if store.settings.showDone {
-            let canUndo = operations.undoLabel != nil && job.kind != .undo
-            bar.show(
-                .init(
-                    text: Texts.title(of: job),
-                    undo: canUndo ? { [weak self] in self?.operations.undo() } : nil))
+            var notice = JobBarModel.Notice(text: Texts.title(of: job))
+            if operations.undoLabel != nil, job.kind != .undo {
+                notice.undo = { [weak self] in self?.operations.undo() }
+            }
+            bar.show(notice)
         }
         // Its line is shown for a moment, and nobody has to take it out of the list.
         if job.notes.isEmpty, !bar.isListOpen { operations.dismiss(job.id) }

@@ -99,7 +99,7 @@ struct FileFacts: Sendable, Equatable {
                     value: time.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))))
         }
         if let pages = value("kMDItemNumberOfPages") as? Int {
-            facts.append(Fact(name: "Pages", value: Texts.count(pages)))
+            facts.append(Fact(name: "Pages", value: pages.formatted()))
         }
         if let version = value("kMDItemVersion") as? String, !version.isEmpty {
             facts.append(Fact(name: "Version", value: version))

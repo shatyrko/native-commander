@@ -6,9 +6,19 @@ import AppKit
 final class PaneView: NSView {
     let strip = TabStrip()
     let path = PathBar()
+    let search = SearchBar()
     let count = NSTextField(labelWithString: "")
     var onClick: () -> Void = {}
 
+    /// The fields of a search, below the path.
+    var isSearchShown: Bool {
+        get { !search.isHidden }
+        set {
+            guard newValue == search.isHidden else { return }
+            search.isHidden = !newValue
+            needsLayout = true
+        }
+    }
     var isStripShown = false {
         didSet {
             strip.isHidden = !isStripShown
@@ -55,6 +65,7 @@ final class PaneView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         strip.isHidden = true
+        search.isHidden = true
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         count.textColor = .secondaryLabelColor
         count.alignment = .center
@@ -64,7 +75,7 @@ final class PaneView: NSView {
         destination.contentTintColor = .controlAccentColor
         destination.toolTip = "Files are copied and moved here"
         destination.isHidden = true
-        [strip, path, count, destination, tintView].forEach(addSubview)
+        [strip, path, search, count, destination, tintView].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -93,7 +104,14 @@ final class PaneView: NSView {
             top += TabStrip.height
         }
         path.frame = NSRect(x: inner.minX + 4, y: top, width: inner.width - 8, height: PathBar.height)
-        let listTop = inner.minY + headerHeight
+        var listTop = inner.minY + headerHeight
+        if isSearchShown {
+            let width = inner.width - 16
+            let height = min(search.height(for: width), inner.height / 2)
+            search.frame = NSRect(x: inner.minX + 8, y: listTop + 2, width: width, height: height)
+            search.place()
+            listTop += height + 4
+        }
         let listBottom = inner.maxY - Self.countHeight
         let listPlace = NSRect(
             x: inner.minX + 1, y: listTop, width: inner.width - 2, height: listBottom - listTop)
@@ -110,6 +128,11 @@ final class PaneView: NSView {
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(
@@ -143,6 +166,8 @@ final class PaneView: NSView {
     func showMessage(
         _ title: String?, detail: String = "", buttons: [(String, @MainActor () -> Void)] = []
     ) {
+        // How far a search is, is told many times in a second.
+        if title == message?.title, buttons.isEmpty, detail.isEmpty { return }
         message?.removeFromSuperview()
         message = nil
         list?.isHidden = false

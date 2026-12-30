@@ -14,6 +14,9 @@ extension MainWindowController {
                 command("view.list", "as List", "list.bullet", "cmd+2", mode(.list)).on(isMode(.list)),
                 command("view.columns", "as Columns", "rectangle.split.3x1", "cmd+3", mode(.columns))
                     .on(isMode(.columns)),
+                command("view.flat", "Files of All Folders", "list.bullet.indent", "shift+cmd+e") {
+                    $0.active.toggleFlat()
+                }.on { [weak self] in self?.active.isFlat == true },
                 nil,
                 command("view.preview", "Show Preview in Other Pane", "doc.text.image", "opt+cmd+p f9") {
                     $0.showPreview(!$0.isPreviewShown)

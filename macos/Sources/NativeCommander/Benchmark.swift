@@ -81,7 +81,7 @@ final class Benchmark: NSObject {
 
     /// From the click on a header until the rows are drawn again.
     private func measureSorting() {
-        for column in Column.allCases {
+        for column in Column.usual {
             var up = Report.Line(name: "sort by \(column.rawValue), up")
             var down = Report.Line(name: "sort by \(column.rawValue), down")
             for _ in 0..<Self.rounds {
