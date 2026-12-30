@@ -74,6 +74,9 @@ private:
         timer->start(10);
     }
     void openMenu(const QPoint &at) const {
+        // Qt takes a click for the end of the one that opened the menu if the pointer has not moved
+        // since.
+        QTest::mouseMove(list()->viewport(), at);
         QContextMenuEvent event(QContextMenuEvent::Mouse, at, list()->viewport()->mapToGlobal(at));
         QCoreApplication::sendEvent(list()->viewport(), &event);
     }

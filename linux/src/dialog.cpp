@@ -6,6 +6,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 
+#include <utility>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -64,7 +66,13 @@ Dialog::Dialog(QWidget *window, const QString &title, int width)
 }
 
 Dialog::~Dialog() {
-    --openDialogs;
+    leave();
+}
+
+/// It lives a little longer than it is open.
+void Dialog::leave() {
+    if (std::exchange(m_open, false))
+        --openDialogs;
 }
 
 bool Dialog::isAnyOpen() {
@@ -114,6 +122,7 @@ void Dialog::done() {
     if (m_before)
         m_before->setFocus();
     hide();
+    leave();
     deleteLater();
     emit closed();
 }

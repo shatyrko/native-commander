@@ -47,8 +47,11 @@ protected:
     void place();
 
 private:
+    void leave();
+
     QWidget *m_window;
     QPointer<QWidget> m_before; ///< What had the keys.
+    bool m_open = true;
     QWidget *m_card;
     Label *m_title;
     IconButton *m_close;
