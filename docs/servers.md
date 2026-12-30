@@ -5,7 +5,8 @@ everything else works as on a disk: panes, copying with a plan, search, archives
 
 On Linux the system is GVfs, and the way to it is GIO ([servers.cpp](../linux/src/servers.cpp)). So the keys and
 the settings in `~/.ssh` count, a server that another program has connected is there too, and the passwords are
-in the keyring. The program never writes a password anywhere, and an address with a password in it is refused.
+in the keyring. The program never writes a password anywhere: if somebody types one into an address, it is left
+out, and asked for when the server wants it.
 
 ## Rules
 
