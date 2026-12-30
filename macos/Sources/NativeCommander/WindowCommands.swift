@@ -429,7 +429,9 @@ extension MainWindowController {
         }
         if hasChosenFiles { add(["file.checksums"], to: menu) }
         // They are only for some files, and nobody should have to read about them for the others.
-        let ofDocuments = ["file.toMarkdown", "edit.copyContents", "file.toObsidian"]
+        let ofDocuments = [
+            "file.convertPictures", "file.toMarkdown", "edit.copyContents", "file.toObsidian",
+        ]
         add(ofDocuments.filter { commands[$0]?.isPossible() == true }, to: menu)
         add([nil, "edit.copy", "edit.cut", "edit.paste", "edit.copyPath", "edit.copyName", nil], to: menu)
         if !isPacked {

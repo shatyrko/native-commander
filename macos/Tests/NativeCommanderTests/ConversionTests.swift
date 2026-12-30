@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageIO
 import XCTest
 
 @testable import NativeCommander
@@ -123,6 +124,126 @@ final class ConversionTests: WindowTestCase {
         notes.save()
         try await until("the sum is written") { exists("left/notes.md5.sha256") }
         XCTAssertEqual(text("left/notes.md5.sha256"), sha("nothing of that kind") + "  notes.md5\n")
+    }
+
+    /// A picture of one color. Without a color it is clear.
+    private func picture(_ width: Int, _ height: Int, _ color: NSColor?) throws -> CGImage {
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        if let color {
+            context.setFillColor(color.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func paint(_ path: String, _ image: CGImage, orientation: Int = 1) throws {
+        let kind = path.hasSuffix(".jpg") ? "public.jpeg" : "public.png"
+        let url = URL(fileURLWithPath: joined(root, path))
+        let file = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, kind as CFString, 1, nil))
+        CGImageDestinationAddImage(
+            file, image, [kCGImagePropertyOrientation: orientation] as [CFString: Any] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(file))
+    }
+
+    private func opened(_ data: Data) throws -> NSBitmapImageRep {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        return NSBitmapImageRep(cgImage: try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)))
+    }
+
+    private func color(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> [CGFloat] {
+        let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+        return color.map { [$0.redComponent, $0.greenComponent, $0.blueComponent, $0.alphaComponent] } ?? []
+    }
+
+    func testEveryFormatThatIsOfferedCanBeWritten() throws {
+        try paint("a.png", picture(300, 200, .init(srgbRed: 1, green: 0, blue: 0, alpha: 1)))
+        let read = try PictureFiles.read(joined(root, "a.png"), Archives.GoOn())
+        let all = PictureFiles.formats
+        for format in [PictureFiles.Format.png, .jpeg, .tiff, .bmp] { XCTAssertTrue(all.contains(format)) }
+        for format in all {
+            let back = try opened(PictureFiles.write(read, .init(format: format)))
+            XCTAssertEqual(back.pixelsWide, format == .ico ? 256 : 300, format.title)
+            let found = color(back, 100, 100)
+            XCTAssertTrue(found[0] > 0.9 && found[1] < 0.1 && found[2] < 0.1, "\(format.title): \(found)")
+        }
+    }
+
+    func testAPictureOnlyBecomesSmaller() throws {
+        try paint("a.png", picture(2000, 1000, .blue))
+        let read = try PictureFiles.read(joined(root, "a.png"), Archives.GoOn())
+        let small = try opened(PictureFiles.write(read, .init(format: .png, longest: 500)))
+        XCTAssertEqual([small.pixelsWide, small.pixelsHigh], [500, 250])
+        let same = try opened(PictureFiles.write(read, .init(format: .png, longest: 3840)))
+        XCTAssertEqual([same.pixelsWide, same.pixelsHigh], [2000, 1000])
+    }
+
+    func testClearPartsBecomeWhiteWhereThereAreNone() throws {
+        try paint("a.png", picture(20, 20, nil))
+        let read = try PictureFiles.read(joined(root, "a.png"), Archives.GoOn())
+        XCTAssertGreaterThan(
+            color(try opened(PictureFiles.write(read, .init(format: .jpeg))), 10, 10)[1], 0.97)
+        XCTAssertEqual(color(try opened(PictureFiles.write(read, .init(format: .png))), 10, 10)[3], 0)
+    }
+
+    func testAPhotographIsUpright() throws {
+        try paint("a.jpg", picture(40, 20, .green), orientation: 6)
+        let read = try PictureFiles.read(joined(root, "a.jpg"), Archives.GoOn())
+        XCTAssertEqual([read.image.width, read.image.height], [20, 40])
+        // Nobody turns it once more.
+        let data = try PictureFiles.write(read, .init(format: .jpeg))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        XCTAssertEqual(facts?[kCGImagePropertyOrientation] as? Int ?? 1, 1)
+        XCTAssertEqual(facts?[kCGImagePropertyPixelHeight] as? Int, 40)
+    }
+
+    func testPicturesAreConvertedAndTakenBack() async throws {
+        try paint("left/a.png", picture(60, 40, .red))
+        try paint("left/b.png", picture(60, 40, .blue))
+        try make("left/b.jpg", "is there already")
+        try make("left/c.txt", "no picture")
+        let taken = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes(
+            [.modificationDate: taken], ofItemAtPath: joined(root, "left/a.png"))
+        try await choose(["c.txt"])
+        XCTAssertFalse(controller.commands["file.convertPictures"]?.isPossible() ?? true)
+        // What is no picture stays out of it.
+        try await choose(["a.png", "b.png", "c.txt"])
+        XCTAssertTrue(controller.commands.run("file.convertPictures"))
+        let model = try XCTUnwrap(controller.sheetModel as? PicturesModel)
+        model.format = .jpeg
+        try await until("the names are known") { model.lines.map(\.after) == ["a.jpg", "b (2).jpg"] }
+        try await until("the size is known") { model.example.contains(" instead of ") }
+        model.leavesOut = true
+        XCTAssertEqual(model.lines.map(\.after), ["a.jpg", ""])
+        XCTAssertEqual(model.chosen.map(nameOf), ["a.png"])
+        model.leavesOut = false
+        press("return")
+        try await until("they are ready") { controller.bar.notice?.text == "2 files are ready" }
+        let new = try PictureFiles.read(joined(root, "left/a.jpg"), Archives.GoOn()).image
+        XCTAssertEqual([new.width, new.height], [60, 40])
+        let facts = try FileManager.default.attributesOfItem(atPath: joined(root, "left/a.jpg"))
+        XCTAssertEqual(facts[.modificationDate] as? Date, taken)
+        XCTAssertEqual(text("left/b.jpg"), "is there already")
+        XCTAssertEqual(store.settings.pictureFormat, .jpeg)
+        controller.bar.notice?.undo?()
+        try await until("they are taken back") { !exists("left/a.jpg") && !exists("left/b (2).jpg") }
+        XCTAssertTrue(exists("left/a.png") && exists("left/b.jpg"))
+    }
+
+    func testABrokenPictureIsTold() async throws {
+        try make("left/broken.png", "no picture at all")
+        try await choose(["broken.png"])
+        controller.commands.run("file.convertPictures")
+        let model = try XCTUnwrap(controller.sheetModel as? PicturesModel)
+        try await until("it is said early") { model.example.hasPrefix("“broken.png”: ") }
+        model.convert()
+        try await until("it is said") { controller.works.isEmpty && window.attachedSheet != nil }
+        XCTAssertEqual(controller.table.listing?.find("broken.jpg"), nil)
     }
 
     func testANewFileNeverTouchesAnother() throws {

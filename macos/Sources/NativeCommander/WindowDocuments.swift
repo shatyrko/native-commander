@@ -93,6 +93,12 @@ extension MainWindowController {
                     let files = chosenFiles
                     return !files.isEmpty && files.allSatisfy { Documents.reading(of: $0) != .unknown }
                 },
+                command("file.convertPictures", "Convert Picture…", "photo.badge.arrow.down") {
+                    $0.convertPictures($0.chosenFiles.filter(PictureFiles.isPicture))
+                }.possible { [weak self] in
+                    guard let self, isChoiceSmall else { return false }
+                    return chosenFiles.contains(where: PictureFiles.isPicture)
+                },
                 command("file.toObsidian", "Send to Obsidian…", "paperplane") {
                     $0.sendToObsidian($0.table.chosenPaths)
                 }.possible { [weak self] in

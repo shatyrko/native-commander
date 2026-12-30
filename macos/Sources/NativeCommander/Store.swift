@@ -65,6 +65,13 @@ struct Settings: Codable, Equatable {
     var packFormat: UInt32 = 0
     var packLevel: UInt32 = 1
     var packToOther = false
+    /// How pictures were converted last: the choices of `PicturesModel`.
+    var pictureFormat: PictureFiles.Format?
+    var pictureQuality = 1
+    var pictureSize = 0
+    var picturesToOther = false
+    /// A picture is left out if the name of its new file is taken.
+    var pictureLeavesOut = false
     /// Where files were sent last in Obsidian.
     var vault = ""
     /// In that vault; empty for its top.
@@ -115,6 +122,11 @@ struct Settings: Codable, Equatable {
         from.read(.packFormat, into: &packFormat)
         from.read(.packLevel, into: &packLevel)
         from.read(.packToOther, into: &packToOther)
+        from.read(.pictureFormat, into: &pictureFormat)
+        from.read(.pictureQuality, into: &pictureQuality)
+        from.read(.pictureSize, into: &pictureSize)
+        from.read(.picturesToOther, into: &picturesToOther)
+        from.read(.pictureLeavesOut, into: &pictureLeavesOut)
         from.read(.vault, into: &vault)
         from.read(.vaultFolder, into: &vaultFolder)
         from.read(.openInObsidian, into: &openInObsidian)
