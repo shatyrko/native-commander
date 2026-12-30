@@ -7,6 +7,11 @@ and making an archive are operations, in `core/src/ops/transfer/unpack.rs` and `
 libarchive does the reading and writing. It is a part of macOS and of every Linux distribution, so its
 security fixes come with the system. Only the AppImage brings its own copy.
 
+The libarchive of macOS does not know zstd. It would start a program named `zstd`, which almost no Mac has, and
+two of these can wait for each other for ever. So on macOS the core packs and unpacks zstd itself, in
+`core/src/archive/squeezed.rs`, and libarchive gets what is inside. LZ4 has the same problem and is so rare
+that it is left out there.
+
 ## What opens
 
 | | Formats |

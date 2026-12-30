@@ -1133,8 +1133,11 @@ fn run(folder: &Path, line: &str) -> bool {
             let done = done.unwrap();
             let text = [done.stdout, done.stderr].concat();
             let text = String::from_utf8_lossy(&text);
-            // tar leaves some formats to xz or bzip2.
-            if text.contains("Cannot exec") || text.contains("status 127") {
+            // tar leaves some formats to xz, bzip2 or zstd.
+            let has_no_helper = ["Cannot exec", "status 127", "external program"]
+                .iter()
+                .any(|part| text.contains(part));
+            if has_no_helper {
                 return false;
             }
             assert!(done.status.success(), "{line}: {text}");

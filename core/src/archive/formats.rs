@@ -11,7 +11,13 @@ const ARCHIVES: [&str; 22] = [
 ];
 
 /// Endings of one compressed file, or of a compressed tar archive.
-const COMPRESSED: [&str; 8] = ["gz", "bz2", "xz", "zst", "lzma", "lz4", "lz", "z"];
+const COMPRESSED: [&str; 8] = ["gz", "bz2", "xz", "zst", "lzma", "lz", "z", LZ4];
+/// The library of macOS cannot read it, so there it is a file like any other.
+const LZ4: &str = if cfg!(target_os = "macos") {
+    "gz"
+} else {
+    "lz4"
+};
 
 /// What a file name says about the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

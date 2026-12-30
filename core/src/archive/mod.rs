@@ -11,6 +11,8 @@ mod index;
 mod letters;
 mod library;
 mod outside;
+#[cfg(any(target_os = "macos", test))]
+mod squeezed;
 
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;

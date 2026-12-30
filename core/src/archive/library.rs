@@ -19,6 +19,8 @@ use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
 use super::Trouble;
+#[cfg(any(target_os = "macos", test))]
+use super::squeezed::{self, Squeezing, Unpacked};
 use crate::entry::{Kind, Timestamp};
 
 /// How much is read from the disk at once.
@@ -39,6 +41,8 @@ type ReadCallback = unsafe extern "C" fn(*mut Archive, Data, *mut *const c_void)
 type SkipCallback = unsafe extern "C" fn(*mut Archive, Data, i64) -> i64;
 type SeekCallback = unsafe extern "C" fn(*mut Archive, Data, i64, c_int) -> i64;
 type OpenCallback = unsafe extern "C" fn(*mut Archive, Data) -> c_int;
+#[cfg(any(target_os = "macos", test))]
+type WriteCallback = unsafe extern "C" fn(*mut Archive, Data, *const c_void, usize) -> isize;
 
 const EOF: c_int = 1;
 const OK: c_int = 0;
@@ -112,7 +116,17 @@ unsafe extern "C" {
         value: *const c_char,
     ) -> c_int;
     fn archive_write_set_passphrase(archive: *mut Archive, passphrase: *const c_char) -> c_int;
+    #[cfg(any(target_os = "macos", test))]
+    fn archive_write_open(
+        archive: *mut Archive,
+        data: Data,
+        open: Option<OpenCallback>,
+        write: Option<WriteCallback>,
+        close: Option<OpenCallback>,
+    ) -> c_int;
     fn archive_write_open_fd(archive: *mut Archive, file: c_int) -> c_int;
+    #[cfg(any(target_os = "macos", test))]
+    fn archive_write_set_bytes_in_last_block(archive: *mut Archive, bytes: c_int) -> c_int;
     fn archive_write_header(archive: *mut Archive, entry: *mut RawEntry) -> c_int;
     fn archive_write_data(archive: *mut Archive, data: *const c_void, length: usize) -> isize;
     fn archive_write_finish_entry(archive: *mut Archive) -> c_int;
@@ -237,11 +251,26 @@ pub enum Source {
         /// How many bytes it has.
         length: u64,
     },
+    /// What was inside of zstd. It can only be read from its start to its end.
+    #[cfg(any(target_os = "macos", test))]
+    Unpacked(Box<Unpacked>),
 }
 
 impl Source {
-    fn read_at(&self, buffer: &mut [u8], position: u64) -> io::Result<usize> {
+    /// Whether every place in it can be read at any time.
+    fn has_places(&self) -> bool {
         match self {
+            #[cfg(any(target_os = "macos", test))]
+            Self::Unpacked(_) => false,
+            _ => true,
+        }
+    }
+
+    /// Reads some bytes, and says also how many were taken from the disk for them.
+    pub fn read_at(&mut self, buffer: &mut [u8], position: u64) -> io::Result<(usize, u64)> {
+        let read = match self {
+            #[cfg(any(target_os = "macos", test))]
+            Self::Unpacked(unpacked) => return unpacked.next(buffer),
             Self::File(file) => file.read_at(buffer, position),
             Self::Bytes(bytes) => {
                 let start = usize::try_from(position)
@@ -260,7 +289,8 @@ impl Source {
                 let wanted = buffer.len().min(left);
                 file.read_at(&mut buffer[..wanted], start.saturating_add(position))
             }
-        }
+        };
+        read.map(|length| (length, length as u64))
     }
 }
 
@@ -318,18 +348,18 @@ unsafe extern "C" fn read_part(_: *mut Archive, data: Data, buffer: *mut *const 
         shared.stopped.set(true);
         return -1;
     }
-    let length = loop {
+    let (length, taken) = loop {
         match part.source.read_at(&mut part.buffer, part.position) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => {
                 *shared.failed.borrow_mut() = Some(error);
                 return -1;
             }
-            Ok(length) => break length,
+            Ok(done) => break done,
         }
     };
     part.position += length as u64;
-    shared.read.set(shared.read.get() + length as u64);
+    shared.read.set(shared.read.get() + taken);
     // SAFETY: the archive gives a place for one pointer. The buffer stays until the next call.
     unsafe { *buffer = part.buffer.as_ptr().cast() };
     isize::try_from(length).unwrap_or(-1)
@@ -407,6 +437,13 @@ impl<'a> Reader<'a> {
         password: Option<&str>,
         go_on: &'a mut GoOn<'a>,
     ) -> Result<Self, Trouble> {
+        #[cfg(any(target_os = "macos", test))]
+        let sources = if knows_zstd() {
+            sources
+        } else {
+            squeezed::opened(sources)?
+        };
+        let has_places = sources.iter().all(|(_, source)| source.has_places());
         let utf8 = Utf8::new();
         // SAFETY: it takes nothing and gives a new archive, or null.
         let archive = NonNull::new(unsafe { archive_read_new() })
@@ -440,9 +477,11 @@ impl<'a> Reader<'a> {
             archive_read_support_filter_gzip(archive);
             archive_read_support_filter_bzip2(archive);
             archive_read_support_filter_xz(archive);
-            archive_read_support_filter_zstd(archive);
+            if knows_zstd() {
+                archive_read_support_filter_zstd(archive);
+                archive_read_support_filter_lz4(archive);
+            }
             archive_read_support_filter_lzma(archive);
-            archive_read_support_filter_lz4(archive);
             archive_read_support_filter_lzip(archive);
             archive_read_support_filter_compress(archive);
             if is_one_file {
@@ -470,8 +509,10 @@ impl<'a> Reader<'a> {
         let opened = unsafe {
             archive_read_set_open_callback(archive, open_part);
             archive_read_set_read_callback(archive, read_part);
-            archive_read_set_skip_callback(archive, skip_part);
-            archive_read_set_seek_callback(archive, seek_part);
+            if has_places {
+                archive_read_set_skip_callback(archive, skip_part);
+                archive_read_set_seek_callback(archive, seek_part);
+            }
             for (index, part) in reader.parts.iter().enumerate() {
                 let data = part.as_ptr().cast::<c_void>();
                 if index == 0 {
@@ -495,6 +536,10 @@ impl<'a> Reader<'a> {
             return Trouble::Stopped;
         }
         match shared.failed.borrow_mut().take() {
+            // It was not the disk.
+            Some(error) if error.raw_os_error().is_none() => {
+                Trouble::Damaged("it is damaged".to_owned())
+            }
             Some(error) => error.into(),
             None => trouble(self.archive.as_ptr()),
         }
@@ -624,11 +669,55 @@ pub enum Written {
     TarZst,
 }
 
+/// Where the bytes of an archive go that this program packs itself.
+#[cfg(any(target_os = "macos", test))]
+struct Sink {
+    squeezing: Option<Squeezing>,
+    failed: Option<io::Error>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+unsafe extern "C" fn write_squeezed(
+    _: *mut Archive,
+    data: Data,
+    bytes: *const c_void,
+    length: usize,
+) -> isize {
+    // SAFETY: `data` is the sink of the writer that is being used, and nothing else refers to it now. The
+    // archive gives so many bytes.
+    let (sink, bytes) = unsafe {
+        let sink = &mut *data.cast::<Sink>();
+        (sink, std::slice::from_raw_parts(bytes.cast::<u8>(), length))
+    };
+    let Some(squeezing) = &mut sink.squeezing else {
+        return -1;
+    };
+    match squeezing.write(bytes) {
+        Ok(()) => isize::try_from(length).unwrap_or(-1),
+        Err(error) => {
+            sink.failed = Some(error);
+            -1
+        }
+    }
+}
+
+/// Whether the library can work with zstd. The one of macOS would start another program for it.
+fn knows_zstd() -> bool {
+    #[cfg(test)]
+    if tests::IS_WITHOUT_ZSTD.get() {
+        return false;
+    }
+    !cfg!(target_os = "macos")
+}
+
 /// An archive that is being written into an open file.
 pub struct Writer<'f> {
     archive: NonNull<Archive>,
     entry: NonNull<RawEntry>,
     is_closed: bool,
+    // A box that was taken apart, because the archive knows its address.
+    #[cfg(any(target_os = "macos", test))]
+    sink: Option<NonNull<Sink>>,
     _utf8: Option<Utf8>,
     _file: PhantomData<BorrowedFd<'f>>,
 }
@@ -656,10 +745,13 @@ impl<'f> Writer<'f> {
             }
             return Err(no_memory());
         };
-        let writer = Self {
+        #[allow(unused_mut)] // Only one system changes it.
+        let mut writer = Self {
             archive,
             entry,
             is_closed: false,
+            #[cfg(any(target_os = "macos", test))]
+            sink: None,
             _utf8: utf8,
             _file: PhantomData,
         };
@@ -673,6 +765,12 @@ impl<'f> Writer<'f> {
             }
         };
         writer.check(result)?;
+        #[cfg(any(target_os = "macos", test))]
+        if format == Written::TarZst && !knows_zstd() {
+            let file = File::from(file.try_clone_to_owned()?);
+            writer.squeeze(Squeezing::new(file, level.unwrap_or(3), some(threads))?)?;
+            return Ok(writer);
+        }
         // SAFETY: as above, with a filter that belongs to the format.
         let result = unsafe {
             match format {
@@ -689,8 +787,7 @@ impl<'f> Writer<'f> {
         }
         if matches!(format, Written::TarXz | Written::TarZst) {
             // An older library may not know this. Then it is only slower.
-            let cores = std::thread::available_parallelism().map_or(1, usize::from);
-            let _ = writer.option(true, c"threads", &threads.min(cores).to_string());
+            let _ = writer.option(true, c"threads", &some(threads).to_string());
         }
         if let Some(password) = password {
             let password = CString::new(password)
@@ -704,6 +801,23 @@ impl<'f> Writer<'f> {
         let result = unsafe { archive_write_open_fd(archive, file.as_raw_fd()) };
         writer.check(result)?;
         Ok(writer)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn squeeze(&mut self, squeezing: Squeezing) -> Result<(), Trouble> {
+        let sink = NonNull::from(Box::leak(Box::new(Sink {
+            squeezing: Some(squeezing),
+            failed: None,
+        })));
+        self.sink = Some(sink);
+        let (archive, data) = (self.archive.as_ptr(), sink.as_ptr().cast());
+        // SAFETY: the writer keeps the sink longer than the archive.
+        let result = unsafe {
+            // A file does not need whole blocks, as a tape does.
+            archive_write_set_bytes_in_last_block(archive, 1);
+            archive_write_open(archive, data, None, Some(write_squeezed), None)
+        };
+        self.check(result)
     }
 
     fn option(&self, is_filter: bool, name: &CStr, value: &str) -> Result<(), Trouble> {
@@ -727,10 +841,21 @@ impl<'f> Writer<'f> {
 
     fn check(&self, result: c_int) -> Result<(), Trouble> {
         if result < WARN {
-            Err(trouble(self.archive.as_ptr()))
+            Err(self.trouble())
         } else {
             Ok(())
         }
+    }
+
+    fn trouble(&self) -> Trouble {
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(mut sink) = self.sink {
+            // SAFETY: the archive uses it only during a call.
+            if let Some(error) = unsafe { sink.as_mut() }.failed.take() {
+                return error.into();
+            }
+        }
+        trouble(self.archive.as_ptr())
     }
 
     /// Starts an entry. For a file, exactly `size` bytes have to follow.
@@ -780,7 +905,7 @@ impl<'f> Writer<'f> {
         };
         // After a warning the entry may be without its contents.
         if result == FAILED {
-            return Err(trouble(self.archive.as_ptr()));
+            return Err(self.trouble());
         }
         self.check(result)
     }
@@ -795,7 +920,7 @@ impl<'f> Writer<'f> {
                 Ok(written) if written > 0 => bytes = &bytes[written.min(bytes.len())..],
                 // The entry has all the bytes that were promised.
                 Ok(_) => return Ok(()),
-                Err(_) => return Err(trouble(archive)),
+                Err(_) => return Err(self.trouble()),
             }
         }
         Ok(())
@@ -813,7 +938,15 @@ impl<'f> Writer<'f> {
         self.is_closed = true;
         // SAFETY: the archive is open and is not used after this, except to free it.
         let result = unsafe { archive_write_close(self.archive.as_ptr()) };
-        self.check(result)
+        self.check(result)?;
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(mut sink) = self.sink {
+            // SAFETY: the archive uses it only during a call.
+            if let Some(squeezing) = unsafe { sink.as_mut() }.squeezing.take() {
+                squeezing.finish()?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -828,5 +961,247 @@ impl Drop for Writer<'_> {
             archive_write_free(self.archive.as_ptr());
             archive_entry_free(self.entry.as_ptr());
         }
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(sink) = self.sink.take() {
+            // SAFETY: it is freed once, and after the archive that knew its address.
+            drop(unsafe { Box::from_raw(sink.as_ptr()) });
+        }
+    }
+}
+
+/// As many threads as wanted, but not more than the computer can run at once.
+fn some(threads: usize) -> usize {
+    threads.min(std::thread::available_parallelism().map_or(1, usize::from))
+}
+
+#[cfg(test)]
+mod tests {
+    //! zstd as on macOS, where the library cannot do it, on every system.
+
+    use std::fs;
+    use std::os::fd::AsFd;
+    use std::path::Path;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    thread_local! {
+        pub static IS_WITHOUT_ZSTD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    const TIME: Timestamp = Timestamp {
+        seconds: 1_000_000_000,
+        nanos: 0,
+    };
+
+    fn with_our_zstd<T>(work: impl FnOnce() -> T) -> T {
+        IS_WITHOUT_ZSTD.set(true);
+        let result = work();
+        IS_WITHOUT_ZSTD.set(false);
+        result
+    }
+
+    /// Contents that do not get small.
+    fn noise(length: usize) -> Vec<u8> {
+        let mut state = 7_u32;
+        let bytes = std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        });
+        bytes.take(length).collect()
+    }
+
+    fn pack(path: &Path, files: &[(&str, &[u8])]) -> Result<(), Trouble> {
+        let file = File::create(path).unwrap();
+        let mut writer = Writer::new(file.as_fd(), Written::TarZst, Some(5), 4, None)?;
+        for (name, contents) in files {
+            let size = contents.len() as u64;
+            writer.begin(OsStr::new(name), Kind::File, size, (0o644, TIME), None)?;
+            writer.write(contents)?;
+            writer.finish()?;
+        }
+        writer.close()
+    }
+
+    type Files = Vec<(String, Vec<u8>)>;
+
+    /// The files, and the most bytes that were taken from the disk.
+    fn unpack(parts: &[PathBuf], is_one_file: bool) -> Result<(Files, u64), Trouble> {
+        let mut most = 0;
+        let mut go_on = |read| {
+            most = read;
+            true
+        };
+        let mut files = Files::new();
+        let mut reader = Reader::open(parts, is_one_file, None, &mut go_on)?;
+        while let Some(header) = reader.next()? {
+            let mut contents = Vec::new();
+            while let Some((at, bytes)) = reader.block()? {
+                contents.resize(usize::try_from(at).unwrap(), 0);
+                contents.extend(bytes);
+            }
+            files.push((String::from_utf8(header.name).unwrap(), contents));
+        }
+        drop(reader);
+        Ok((files, most))
+    }
+
+    fn is_damaged<T>(result: Result<T, Trouble>) -> bool {
+        matches!(result, Err(Trouble::Damaged(_)))
+    }
+
+    #[test]
+    fn both_ways_of_zstd_understand_each_other() {
+        let place = TempDir::new().unwrap();
+        let noise = noise(3_000_000);
+        let files: [(&str, &[u8]); 3] = [("a", b"one"), ("f/noise", &noise), ("empty", b"")];
+        let expected = files.map(|(name, contents)| (name.to_owned(), contents.to_vec()));
+        let (ours, theirs) = (place.path().join("ours"), place.path().join("theirs"));
+        with_our_zstd(|| pack(&ours, &files)).unwrap();
+        pack(&theirs, &files).unwrap();
+        for path in [ours, theirs] {
+            let size = fs::metadata(&path).unwrap().len();
+            let parts = [path];
+            assert!(unpack(&parts, false).unwrap().0 == expected);
+            let (files, read) = with_our_zstd(|| unpack(&parts, false)).unwrap();
+            assert!(files == expected);
+            // What a person sees of the progress is measured by the file.
+            assert!(read > size / 2 && read <= size, "{read} of {size}");
+        }
+    }
+
+    #[test]
+    fn our_zstd_reads_what_other_programs_make() {
+        let place = TempDir::new().unwrap();
+        let path = |name: &str| place.path().join(name);
+        pack(&path("whole"), &[("a", &noise(500_000)), ("b", b"two")]).unwrap();
+        let whole = fs::read(path("whole")).unwrap();
+        let expected = unpack(&[path("whole")], false).unwrap().0;
+
+        // One that was cut into two files, and one with a piece in front that is only for programs.
+        fs::write(path("1"), &whole[..999]).unwrap();
+        fs::write(path("2"), &whole[999..]).unwrap();
+        let marked = [&[0x50, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 9, 9], &whole[..]].concat();
+        fs::write(path("marked"), marked).unwrap();
+        for parts in [vec![path("1"), path("2")], vec![path("marked")]] {
+            assert!(with_our_zstd(|| unpack(&parts, false)).unwrap().0 == expected);
+        }
+
+        // One file without an archive around it, in two pieces that belong together.
+        let piece = |text: &[u8]| zstd::encode_all(text, 3).unwrap();
+        fs::write(path("one"), [piece(b"first, "), piece(b"second")].concat()).unwrap();
+        let (files, _) = with_our_zstd(|| unpack(&[path("one")], true)).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1, b"first, second");
+
+        // Something else stays as it is.
+        fs::write(path("other"), b"no archive at all, but long enough").unwrap();
+        assert!(with_our_zstd(|| unpack(&[path("other")], false)).is_err());
+        for short in ["", "\u{28}"] {
+            fs::write(path("short"), short).unwrap();
+            let _ = with_our_zstd(|| unpack(&[path("short")], false));
+        }
+    }
+
+    #[test]
+    fn our_zstd_reads_packages_of_fedora() {
+        let place = TempDir::new().unwrap();
+        let cpio = |name: &str, contents: &str| {
+            let sizes = (contents.len(), name.len() + 1);
+            let numbers = [1, 0o100_644, 0, 0, 1, 0, sizes.0, 0, 0, 0, 0, sizes.1, 0];
+            let mut bytes = b"070701".to_vec();
+            bytes.extend(
+                numbers
+                    .map(|number| format!("{number:08x}"))
+                    .concat()
+                    .bytes(),
+            );
+            for text in [&format!("{name}\0"), contents] {
+                bytes.extend(text.bytes());
+                bytes.resize(bytes.len().next_multiple_of(4), 0);
+            }
+            bytes
+        };
+        let inside = [cpio("usr/bin/tree", "program"), cpio("TRAILER!!!", "")].concat();
+        let mut package = vec![0xed, 0xab, 0xee, 0xdb, 3, 0];
+        package.resize(96, 0);
+        // Two lists. The first one does not end at a round place.
+        for store in [&b"abc"[..], b"12345"] {
+            package.resize(package.len().next_multiple_of(8), 0);
+            package.extend([0x8e, 0xad, 0xe8, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+            package.push(u8::try_from(store.len()).unwrap());
+            package.extend([0, 0, 3, 232, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 3]);
+            package.extend(store);
+        }
+        for level in [None, Some(3)] {
+            let inside = match level {
+                Some(level) => zstd::encode_all(&inside[..], level).unwrap(),
+                None => inside.clone(),
+            };
+            let path = place.path().join("tree.rpm");
+            fs::write(&path, [&package[..], &inside].concat()).unwrap();
+            let (files, _) = with_our_zstd(|| unpack(&[path], false)).unwrap();
+            assert_eq!(files, [("usr/bin/tree".to_owned(), b"program".to_vec())]);
+        }
+        // One that was cut off says nothing.
+        for length in (0..package.len()).step_by(5) {
+            let path = place.path().join("cut.rpm");
+            fs::write(&path, &package[..length]).unwrap();
+            let _ = with_our_zstd(|| unpack(&[path], false));
+        }
+    }
+
+    #[test]
+    fn our_zstd_notices_damage() {
+        let place = TempDir::new().unwrap();
+        let path = place.path().join("a");
+        with_our_zstd(|| pack(&path, &[("noise", &noise(600_000))])).unwrap();
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        assert!(is_damaged(with_our_zstd(|| {
+            unpack(std::slice::from_ref(&path), false)
+        })));
+        let mut changed = whole.clone();
+        changed[whole.len() / 2] ^= 0xff;
+        fs::write(&path, changed).unwrap();
+        assert!(is_damaged(with_our_zstd(|| unpack(&[path], false))));
+    }
+
+    #[test]
+    fn our_zstd_can_be_stopped_and_says_why_it_cannot_write() {
+        let place = TempDir::new().unwrap();
+        let path = place.path().join("a");
+        with_our_zstd(|| {
+            pack(&path, &[("noise", &noise(3_000_000))]).unwrap();
+            let mut left = 3;
+            let mut go_on = |_| {
+                left -= 1;
+                left > 0
+            };
+            let mut reader =
+                Reader::open(std::slice::from_ref(&path), false, None, &mut go_on).unwrap();
+            let mut read = || {
+                while reader.next()?.is_some() {
+                    while reader.block()?.is_some() {}
+                }
+                Ok(())
+            };
+            assert!(matches!(read(), Err(Trouble::Stopped)));
+
+            // A file that can only be read stands for a full disk.
+            let file = File::open(&path).unwrap();
+            let writer = Writer::new(file.as_fd(), Written::TarZst, None, 1, None).unwrap();
+            assert!(matches!(writer.close(), Err(Trouble::System(..))));
+            // One that nobody wants any more leaves nothing behind.
+            let file = File::create(&path).unwrap();
+            let mut writer = Writer::new(file.as_fd(), Written::TarZst, None, 4, None).unwrap();
+            let size = 1 << 30;
+            writer
+                .begin(OsStr::new("a"), Kind::File, size, (0o644, TIME), None)
+                .unwrap();
+            writer.write(&noise(400_000)).unwrap();
+            drop(writer);
+        });
     }
 }
