@@ -217,7 +217,7 @@ final class ViewTests: WindowTestCase {
             if case .words = inspector.shown { true } else { false }
         }
         XCTAssertEqual(
-            inspector.shown, .words("5 items selected", ["2 KB"], symbol: "square.on.square"))
+            inspector.shown, .words("5 items selected", [Texts.size(2310)], symbol: "square.on.square"))
     }
 
     func testPermissionsAreWrittenLikeLsDoes() {
