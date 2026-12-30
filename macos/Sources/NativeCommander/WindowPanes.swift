@@ -220,6 +220,7 @@ extension MainWindowController {
             return
         }
         let popover = NSPopover()
+        popover.animates = Self.popoversMove
         layouts = popover
         let run: (LayoutsView.Choice) -> Void = { [weak self, weak popover] choice in
             popover?.close()

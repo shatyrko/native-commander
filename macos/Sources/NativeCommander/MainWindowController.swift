@@ -26,6 +26,8 @@ final class MainWindowController: NSWindowController {
     /// What was shown before another view was chosen.
     var viewBefore: ViewState?
     var layouts: NSPopover?
+    /// Tests turn this off.
+    static var popoversMove = true
     let panesView: PanesView
     let terminal: TerminalPanel
     /// Opens the browser or the mail program.
