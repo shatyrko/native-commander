@@ -13,6 +13,9 @@ on:
       few:
         description: Everything for Linux, and of macOS only the core on an Intel Mac, which is free sooner
         type: boolean
+      swift:
+        description: Only whether the Swift code compiles, which takes a few minutes
+        type: boolean
 
 permissions:
   contents: read
@@ -31,7 +34,7 @@ env:
 jobs:
   core:
     name: Core (${{ matrix.system }})
-    if: ${{ !inputs.mac }}
+    if: ${{ !inputs.mac && !inputs.swift }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +74,7 @@ jobs:
 
   linux:
     name: Linux window (Debian 13, Qt 6.8)
-    if: ${{ !inputs.mac }}
+    if: ${{ !inputs.mac && !inputs.swift }}
     runs-on: ubuntu-24.04
     container:
       image: debian:trixie
@@ -116,9 +119,24 @@ jobs:
             results/
             window-linux.png
 
+  swift:
+    name: Swift code compiles
+    if: ${{ inputs.swift }}
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The window
+        # The core is only needed to join the parts, and that does not happen here.
+        run: swift build --package-path macos --target NativeCommander
+      - name: The tests
+        run: swift build --package-path macos --target NativeCommanderTests
+
   macos:
     name: macOS window (${{ matrix.system }})
-    if: ${{ !inputs.few }}
+    if: ${{ !inputs.few && !inputs.swift }}
     strategy:
       fail-fast: false
       matrix:
@@ -136,8 +154,25 @@ jobs:
           persist-credentials: false
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: The core as it was built last time
+        id: core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: core-${{ matrix.system }}-${{ hashFiles('Cargo.*', 'bench/**', 'core/**', 'documents/**', 'ffi/**') }}
+          restore-keys: core-${{ matrix.system }}-
+      - name: Nothing in it has changed
+        # The checkout makes every file new, and Cargo looks at the times.
+        if: steps.core.outputs.cache-hit == 'true'
+        run: git ls-files -z Cargo.* bench core documents ffi | xargs -0 touch -t 202001010000
       - name: Build
         run: macos/build.sh
+      - name: Keep the core for the next time
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.core.outputs.cache-primary-key }}
       - name: Test
         run: python3 macos/run-tests.py
       - name: Where it crashed
@@ -164,7 +199,7 @@ jobs:
 
   macos-universal:
     name: macOS app for Apple silicon and Intel
-    if: ${{ !inputs.mac && !inputs.few }}
+    if: ${{ !inputs.mac && !inputs.few && !inputs.swift }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -212,7 +247,7 @@ jobs:
 
   appimage:
     name: AppImage (built on Ubuntu 22.04)
-    if: ${{ !inputs.mac }}
+    if: ${{ !inputs.mac && !inputs.swift }}
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 30

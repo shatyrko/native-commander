@@ -218,7 +218,7 @@ final class ComparisonModel: SheetModel {
     }
 
     private func go() {
-        plans.forEach { operations.start($0.id) }
+        for plan in plans { _ = operations.start(plan.id) }
         plans = []
         isPreparing = false
         for hand in [Comparison.Hand.left, .right] {

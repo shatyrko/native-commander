@@ -86,7 +86,7 @@ final class PagesModel {
         let rest = pages.indices.filter { !chosen.contains($0) }
         let at = rest.filter { $0 < before }.count
         let others = rest.map { pages[$0] }
-        change(Array(others[..<at] + together + others[at...]))
+        change(Array(others[..<at]) + together + Array(others[at...]))
         chosen = Set(at..<at + together.count)
     }
 
