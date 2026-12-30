@@ -18,7 +18,14 @@
 using namespace Qt::StringLiterals;
 
 void MainWindow::addDiskCommands() {
-    // The disk that the person means: the line with the keys in Places, or where the pane is.
+    // The disk that the person means: the line with the keys in Places, or where the pane is. A
+    // server is let go in the same way.
+    const auto connected = [this] {
+        if (const auto server = m_places->serverWithKeys())
+            return server;
+        return m_places->removableWithKeys() ? std::nullopt
+                                             : m_places->serverWith(active()->folder());
+    };
     const auto wanted = [this] {
         if (const auto disk = m_places->removableWithKeys())
             return disk;
@@ -26,12 +33,17 @@ void MainWindow::addDiskCommands() {
             return disk;
         return m_places->onlyRemovable();
     };
-    Command &command = m_commands.add(u"go.eject"_s, tr("Go"), tr("Eject Disk"), Icon::Eject,
-                                      u"Ctrl+E"_s, [this, wanted] {
-                                          if (const auto disk = wanted())
-                                              eject(disk->path);
-                                      });
-    command.possible = [wanted] { return wanted().has_value(); };
+    Command &command =
+        m_commands.add(u"go.eject"_s, tr("Go"), tr("Eject or Disconnect"), Icon::Eject, u"Ctrl+E"_s,
+                       [this, wanted, connected] {
+                           if (const auto server = connected())
+                               disconnectServer(server->root, nameOfServer(server->server), false);
+                           else if (const auto disk = wanted())
+                               eject(disk->path);
+                       });
+    command.possible = [wanted, connected] {
+        return connected().has_value() || wanted().has_value();
+    };
     command.reason = [this] {
         return m_places->hasRemovable() ? tr("Go to the disk that is to be ejected")
                                         : tr("There is no disk that could be ejected");

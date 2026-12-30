@@ -1,6 +1,7 @@
 #include "archives.h"
 #include "benchmark.h"
 #include "main_window.h"
+#include "servers.h"
 #include "stopwatch.h"
 #include "store.h"
 #include "thumbnails.h"
@@ -30,6 +31,7 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationVersion(QStringLiteral(NC_VERSION));
     QApplication::setDesktopFileName(QStringLiteral("native-commander"));
     QApplication app(argc, argv);
+    tellCoreAboutLinks();
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("A file manager with two panes."));

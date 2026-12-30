@@ -64,6 +64,7 @@ enum class Icon {
     Refresh,
     Rename,
     Search,
+    Server,
     Sheet,
     Shelf,
     Sliders,

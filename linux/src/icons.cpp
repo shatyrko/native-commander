@@ -244,6 +244,8 @@ const char *drawing(Icon icon) {
                "C21.5 15.1 20.6 16 19.5 16H15.5";
     case Icon::Search:
         return "O10.5 10.5 6.5M15.3 15.3L20.5 20.5";
+    case Icon::Server:
+        return "R3 4 18 7 2R3 13 18 7 2M7 7.5V7.4M7 16.5V16.4M11 7.5H17M11 16.5H17";
     case Icon::Sheet:
         return "R3.5 4 17 16 2M3.5 9.3H20.5M3.5 14.6H20.5M9.5 9.3V20";
     case Icon::Sliders:

@@ -2,6 +2,7 @@
 
 #include "format.h"
 #include "main_window.h"
+#include "servers.h"
 #include "theme.h"
 
 #include <QDateTime>
@@ -13,6 +14,21 @@
 #include <QTest>
 
 using namespace Qt::StringLiterals;
+
+/// No test ever reaches the servers of the person.
+class NoServers : public ServerSystem {
+public:
+    QList<ServerState> look(const QList<Server> &kept) override {
+        QList<ServerState> states;
+        for (const Server &server : kept)
+            states.append({server, true, {}, {}});
+        return states;
+    }
+    ServerConnection *connectTo(const QString &, QObject *) override {
+        qFatal("This test does not connect anything");
+    }
+    Ejection disconnect(const QByteArray &, bool) override { return {}; }
+};
 
 /// The window with small folders, used by keys and by the mouse as a person does it.
 class WindowFixture : public QObject {
@@ -136,6 +152,7 @@ protected:
         qputenv("NATIVE_COMMANDER_HOME", QFile::encodeName(m_home->path()));
         // The trash of the person must stay out of this.
         qputenv("XDG_DATA_HOME", QFile::encodeName(m_home->filePath(u"data"_s)));
+        ServerSystem::set(std::make_unique<NoServers>());
         m_store = std::make_unique<Store>();
         m_store->applyLooks();
     }

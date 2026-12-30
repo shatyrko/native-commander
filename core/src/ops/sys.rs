@@ -6,6 +6,7 @@
 use std::ffi::{CStr, OsStr};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
+use std::time::Duration;
 
 use rustix::fs::{self, Access, AtFlags, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -266,10 +267,27 @@ pub fn remove_file(folder: impl AsFd, name: &OsStr) -> Result<()> {
 /// Removes a link that its file system shows as something else. Such a one that leads to a folder is taken
 /// for a folder here too, but only the link goes.
 pub fn remove_disguised(folder: impl AsFd, name: &OsStr) -> Result<()> {
-    match remove_file(&folder, name) {
-        Err(Errno::ISDIR) => remove_folder(folder, name),
-        other => other,
+    /// The kernel believes for a second what it has heard about a name.
+    const PATIENCE: [Duration; 4] = [
+        Duration::ZERO,
+        Duration::from_millis(300),
+        Duration::from_millis(500),
+        Duration::from_millis(700),
+    ];
+    let mut result = Ok(());
+    for wait in PATIENCE {
+        std::thread::sleep(wait);
+        result = match remove_file(&folder, name) {
+            Err(Errno::ISDIR) => remove_folder(&folder, name),
+            other => other,
+        };
+        // If the folder to which it leads has just been removed, the kernel still says that this is a
+        // folder, and the file system already says that it is none.
+        if result != Err(Errno::NOTDIR) {
+            break;
+        }
     }
+    result
 }
 
 /// Removes a folder, only if it is empty.

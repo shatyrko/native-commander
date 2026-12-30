@@ -590,10 +590,14 @@ void MainWindow::showPlacesMenu() {
             menu->addSeparator();
         if (!entry.section.isEmpty())
             section = entry.section;
-        QAction *action = menu->addEntry(entry.title, entry.icon,
-                                         [this, path = entry.path] { active()->open(path); });
+        QAction *action = menu->addEntry(entry.title, entry.icon, [this, entry] {
+            if (entry.path.isEmpty())
+                goToServer(entry.server);
+            else
+                active()->open(entry.path);
+        });
         action->setCheckable(true);
-        action->setChecked(entry.path == active()->folder());
+        action->setChecked(!entry.path.isEmpty() && entry.path == active()->folder());
     }
     const IconButton *button = m_toolbar->buttonFor(u"go.placesMenu"_s);
     if (button && button->isVisible())

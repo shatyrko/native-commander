@@ -213,6 +213,7 @@ void MainWindow::addCommands() {
     addViewCommands();
     addTerminalCommands();
     addDiskCommands();
+    addServerCommands();
     addShelfCommands();
 }
 
@@ -1544,7 +1545,7 @@ void MainWindow::showGoTo() {
                 if (folder != active()->folder())
                     add(folder, Icon::Clock);
             for (const Places::Entry &entry : m_places->entries())
-                if (matchScore(text, entry.title) > 0)
+                if (!entry.path.isEmpty() && matchScore(text, entry.title) > 0)
                     add(entry.path, entry.icon);
             return found;
         });

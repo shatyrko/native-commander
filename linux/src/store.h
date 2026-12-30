@@ -1,6 +1,7 @@
 #pragma once
 
 #include "commands.h"
+#include "servers.h"
 #include "theme.h"
 
 #include <QJsonObject>
@@ -46,6 +47,7 @@ struct Settings {
     bool inspectorShown = false;
     bool recentShown = true;
     QList<Favorite> favorites;
+    QList<Server> servers;
     QList<Workspace> workspaces;
     QList<ShelfSection> shelf;
     QStringList toolbar; ///< What is in it; nothing at all for the usual one.

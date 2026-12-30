@@ -79,6 +79,7 @@ add_library(window STATIC
     src/main_window_beside.cpp
     src/main_window_disks.cpp
     src/main_window_files.cpp
+    src/main_window_servers.cpp
     src/main_window_shelf.cpp
     src/main_window_terminal.cpp
     src/markdown.cpp
@@ -97,6 +98,9 @@ add_library(window STATIC
     src/quick_view.cpp
     src/search.cpp
     src/search_bar.cpp
+    src/server_address.cpp
+    src/server_dialogs.cpp
+    src/servers.cpp
     src/settings_window.cpp
     src/shelf.cpp
     src/shelf_edge.cpp
@@ -116,6 +120,10 @@ add_library(window STATIC
     src/visits.cpp)
 target_include_directories(window PUBLIC src)
 target_link_libraries(window PUBLIC Qt6::Widgets Qt6::DBus core)
+# GVfs connects servers, and GIO is the way to it.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0>=2.72)
+target_link_libraries(window PRIVATE PkgConfig::GIO)
 # Quick View shows PDF files if this module is there; everything else works without it.
 find_package(Qt6 6.8 QUIET COMPONENTS PdfWidgets)
 if(Qt6PdfWidgets_FOUND)
@@ -152,12 +160,15 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar)
+        toolbar servers)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)
         set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
+    # Servers with the real GVfs. By hand, with tests/servers_in_a_box.sh.
+    add_executable(servers-real EXCLUDE_FROM_ALL tests/servers_real_test.cpp)
+    target_link_libraries(servers-real PRIVATE window Qt6::Test)
     # Draws the window in many states, for a person who works on the design. Not a test.
     add_executable(pictures EXCLUDE_FROM_ALL tests/pictures.cpp)
     target_link_libraries(pictures PRIVATE window Qt6::Test)

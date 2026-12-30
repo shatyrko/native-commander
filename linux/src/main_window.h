@@ -117,6 +117,18 @@ private:
     void addDiskCommands();
     void tryToEject(const QByteArray &mounted, const QString &name);
     void ejected(const QByteArray &mounted, const QString &name);
+
+    void addServerCommands();
+    /// `problem` is why the last try did not work.
+    void askForServer(const Server &server, const QString &problem);
+    void keepServer(const Server &server);
+    void serversChanged();
+    void goToServer(const QString &address);
+    void connectServer(const Server &server);
+    void stopConnecting(const QString &address);
+    void disconnectServer(const QByteArray &root, const QString &name, bool force);
+    void showServerMenu(const QString &address, const QPoint &at);
+
     void addNavigationCommands();
     void addMarkCommands();
     void addViewCommands();
@@ -227,6 +239,8 @@ private:
     /// The disks that are on their way out.
     QSet<QByteArray> m_ejecting;
     QPointer<EjectDialog> m_ejectDialog;
+    /// The servers that are being connected, by address.
+    QHash<QString, ServerConnection *> m_connections;
     Toolbar *m_toolbar;
     QList<Pane *> m_panes;
     Arrangement m_arrangement;

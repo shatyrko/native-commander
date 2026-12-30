@@ -137,6 +137,11 @@ void Store::load() {
     } else {
         settings.favorites = usualFavorites();
     }
+    for (const QJsonValue &value : from.value("servers"_L1).toArray()) {
+        const QString address = value["address"_L1].toString();
+        if (!address.isEmpty())
+            settings.servers.append({address, value["name"_L1].toString()});
+    }
     for (const QJsonValue &value : from.value("workspaces"_L1).toArray())
         settings.workspaces.append({value.toObject().value("name"_L1).toString(),
                                     value.toObject().value("view"_L1).toObject()});
@@ -176,6 +181,9 @@ void Store::saveNow() {
     for (const Favorite &favorite : std::as_const(settings.favorites))
         favorites.append(
             QJsonObject{{u"path"_s, encoded(favorite.path)}, {u"name"_s, favorite.name}});
+    QJsonArray servers;
+    for (const Server &server : std::as_const(settings.servers))
+        servers.append(QJsonObject{{u"address"_s, server.address}, {u"name"_s, server.name}});
     QJsonArray workspaces;
     for (const Workspace &workspace : std::as_const(settings.workspaces))
         workspaces.append(QJsonObject{{u"name"_s, workspace.name}, {u"view"_s, workspace.view}});
@@ -225,6 +233,7 @@ void Store::saveNow() {
         {u"terminalFontSize"_s, settings.terminalFontSize},
         {u"terminalHistory"_s, settings.terminalHistory},
         {u"favorites"_s, favorites},
+        {u"servers"_s, servers},
         {u"workspaces"_s, workspaces},
         {u"shelf"_s, shelf},
         {u"shelfShown"_s, settings.shelfShown},

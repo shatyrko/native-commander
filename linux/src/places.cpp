@@ -92,32 +92,112 @@ QList<Places::Disk> Places::readDisks() {
 
 /// On another thread: a network disk that does not answer would stop the window.
 void Places::askForDisks() {
-    if (m_asking || m_isFixed)
+    if (m_isFixed)
+        return;
+    // Something may have changed since the question that is on its way.
+    m_askAgain = m_asking;
+    if (m_asking)
         return;
     m_asking = true;
-    auto promise = std::make_shared<QPromise<QList<Disk>>>();
-    promise->future().then(this, [this](const QList<Disk> &disks) {
+    using Answer = std::pair<QList<Disk>, QList<ServerState>>;
+    auto promise = std::make_shared<QPromise<Answer>>();
+    promise->future().then(this, [this](const Answer &answer) {
         m_asking = false;
         if (!m_isFixed)
-            present(disks);
+            present(answer.first, answer.second);
+        if (m_askAgain)
+            askForDisks();
     });
-    QThreadPool::globalInstance()->start([promise] {
+    QThreadPool::globalInstance()->start([promise, kept = m_store.settings.servers] {
         promise->start();
-        promise->addResult(readDisks());
+        promise->addResult(Answer(readDisks(), ServerSystem::the().look(kept)));
         promise->finish();
     });
 }
 
 void Places::setDisks(const QList<Disk> &disks) {
     m_isFixed = true;
-    present(disks);
+    present(disks, m_servers);
 }
 
-void Places::present(const QList<Disk> &disks) {
-    if (disks == m_disks)
+void Places::setServers(const QList<ServerState> &servers) {
+    m_isFixed = true;
+    present(m_disks, servers);
+}
+
+void Places::present(const QList<Disk> &disks, const QList<ServerState> &servers) {
+    if (disks == m_disks && servers == m_servers)
         return;
     m_disks = disks;
+    m_servers = servers;
     rebuild();
+}
+
+// ---- Servers ----
+
+void Places::setConnecting(const Server &server, bool connecting) {
+    m_connecting.removeIf([&](const Server &one) { return one.address == server.address; });
+    if (connecting)
+        m_connecting.append(server);
+    rebuild();
+}
+
+std::optional<ServerState> Places::server(const QString &address) const {
+    for (const ServerState &state : m_servers)
+        if (state.server.address == address)
+            return state;
+    return std::nullopt;
+}
+
+std::optional<ServerState> Places::serverWith(const QByteArray &folder) const {
+    for (const ServerState &state : m_servers)
+        if (!state.root.isEmpty() && (folder == state.root || folder.startsWith(state.root + '/')))
+            return state;
+    return std::nullopt;
+}
+
+std::optional<ServerState> Places::serverWithKeys() const {
+    if (!hasFocus() || m_keyLine < 0 || m_lines.at(m_keyLine).root.isEmpty())
+        return std::nullopt;
+    return serverWith(m_lines.at(m_keyLine).root);
+}
+
+void Places::addServers(const std::function<void(const QString &)> &section,
+                        const std::function<void(Line, double)> &add) {
+    QList<ServerState> all = m_servers;
+    for (const Server &server : std::as_const(m_connecting))
+        if (!this->server(server.address))
+            all.append({server, false, {}, {}});
+    if (all.isEmpty())
+        return;
+    section(tr("Servers"));
+    for (const ServerState &state : std::as_const(all)) {
+        Line line;
+        line.kind = Line::Kind::Place;
+        line.title = nameOfServer(state.server);
+        line.server = state.server.address;
+        line.root = state.root;
+        line.path = state.start;
+        line.icon = Icon::Server;
+        line.leaving = !state.root.isEmpty() && m_leaving.contains(state.root);
+        line.connecting =
+            std::any_of(m_connecting.cbegin(), m_connecting.cend(),
+                        [&](const Server &one) { return one.address == state.server.address; });
+        line.note = line.connecting ? tr("Connecting…")
+                    : line.leaving  ? tr("Disconnecting…")
+                                    : QString();
+        line.removable = line.connecting || !state.root.isEmpty();
+        add(line, 36);
+    }
+}
+
+/// What a click does, and Enter.
+void Places::go(int line) {
+    const Line to = m_lines.at(line);
+    if (!to.path.isEmpty())
+        emit folderWanted(to.path);
+    else if (!to.connecting)
+        emit serverWanted(to.server);
 }
 
 std::optional<Places::Disk> Places::removableWith(const QByteArray &folder) const {
@@ -128,7 +208,8 @@ std::optional<Places::Disk> Places::removableWith(const QByteArray &folder) cons
 }
 
 std::optional<Places::Disk> Places::removableWithKeys() const {
-    if (!hasFocus() || m_keyLine < 0 || !m_lines.at(m_keyLine).removable)
+    if (!hasFocus() || m_keyLine < 0 || !m_lines.at(m_keyLine).removable ||
+        !m_lines.at(m_keyLine).server.isEmpty())
         return std::nullopt;
     return removableWith(m_lines.at(m_keyLine).path);
 }
@@ -222,6 +303,8 @@ void Places::rebuild() {
                 disk(from);
     }
 
+    addServers(section, add);
+
     if (m_store.settings.recentShown && !m_recent.isEmpty()) {
         section(tr("Recent"));
         for (const QByteArray &path : std::as_const(m_recent)) {
@@ -268,7 +351,8 @@ QList<Places::Entry> Places::entries() const {
         if (line.kind == Line::Kind::Section)
             section = line.title;
         else if (line.kind == Line::Kind::Place)
-            entries.append({line.title, line.path, line.icon, std::exchange(section, QString())});
+            entries.append(
+                {line.title, line.path, line.icon, std::exchange(section, QString()), line.server});
     }
     return entries;
 }
@@ -307,6 +391,13 @@ QRect Places::ejectRectOf(const QByteArray &disk) const {
     return {};
 }
 
+QRect Places::buttonRectOf(const QString &address) const {
+    for (const Line &line : m_lines)
+        if (line.removable && line.server == address)
+            return ejectRect(line);
+    return {};
+}
+
 bool Places::isOnEject(const QPoint &at) const {
     const int line = lineAt(at.y());
     return line >= 0 && m_lines.at(line).removable && ejectRect(m_lines.at(line)).contains(at);
@@ -331,7 +422,9 @@ void Places::paintEvent(QPaintEvent *) {
         }
 
         const QRectF plate = QRectF(where).adjusted(px(8), 1, -px(8), -1);
-        const bool current = line.path == m_current;
+        const bool current = !line.path.isEmpty() && line.path == m_current;
+        // A server that is not connected is only a possibility.
+        const bool pale = !line.server.isEmpty() && line.root.isEmpty();
         QColor fill;
         if (current)
             fill = withAlpha(colors.accent, 0.22);
@@ -346,7 +439,9 @@ void Places::paintEvent(QPaintEvent *) {
         const bool disk = line.used >= 0;
         const QRect text = where.adjusted(px(48), 0, -px(18), disk ? -px(6) : 0);
         drawIcon(painter, QRect(px(18), text.top(), px(20), text.height()), line.icon, pxf(18),
-                 current ? colors.accent : colors.icon);
+                 current ? colors.accent
+                 : pale  ? colors.tint(0.4)
+                         : colors.icon);
         const QFont titleFont = uiFont(14, Weight::Medium);
         const QFont noteFont = uiFont(12);
         const int title = QFontMetrics(titleFont).horizontalAdvance(line.title);
@@ -360,14 +455,14 @@ void Places::paintEvent(QPaintEvent *) {
                 painter.setBrush(colors.tint(0.13));
                 painter.drawRoundedRect(button, px(6), px(6));
             }
-            drawIcon(painter, button, Icon::Eject, pxf(15),
+            drawIcon(painter, button, line.connecting ? Icon::X : Icon::Eject, pxf(15),
                      line.leaving ? colors.tint(0.3)
                      : over       ? colors.text
                                   : colors.icon);
         }
         const int room = note.width() - title - px(12);
         painter.setFont(titleFont);
-        painter.setPen(colors.text);
+        painter.setPen(pale ? colors.second : colors.text);
         painter.drawText(
             text, Qt::AlignVCenter,
             painter.fontMetrics().elidedText(line.title, Qt::ElideMiddle, note.width()));
@@ -423,25 +518,37 @@ void Places::mousePressEvent(QMouseEvent *event) {
 void Places::mouseReleaseEvent(QMouseEvent *event) {
     const int line = lineAt(event->position().toPoint().y());
     if (line >= 0 && line == m_pressed) {
-        const QByteArray path = m_lines.at(line).path;
+        const Line on = m_lines.at(line);
         if (!m_ejectPressed)
-            emit folderWanted(path);
-        else if (isOnEject(event->position().toPoint()))
-            emit ejectWanted(path);
+            go(line);
+        else if (!isOnEject(event->position().toPoint()))
+            ;
+        else if (on.connecting)
+            emit stopWanted(on.server);
+        else if (!on.root.isEmpty())
+            emit disconnectWanted(on.root);
+        else
+            emit ejectWanted(on.path);
     }
     m_pressed = -1;
 }
 
 void Places::contextMenuEvent(QContextMenuEvent *event) {
     const int line = lineAt(event->pos().y());
-    if (line >= 0)
-        emit menuWanted(m_lines.at(line).path, m_lines.at(line).favorite, event->globalPos());
+    if (line < 0)
+        return;
+    const Line on = m_lines.at(line);
+    if (on.server.isEmpty())
+        emit menuWanted(on.path, on.favorite, event->globalPos());
+    else
+        emit serverMenuWanted(on.server, event->globalPos());
 }
 
 void Places::takeKeys() {
     m_keyLine = -1;
     for (qsizetype i = 0; i < m_lines.size() && m_keyLine < 0; ++i)
-        if (m_lines.at(i).path == m_current && m_lines.at(i).kind == Line::Kind::Place)
+        if (m_lines.at(i).path == m_current && !m_current.isEmpty() &&
+            m_lines.at(i).kind == Line::Kind::Place)
             m_keyLine = static_cast<int>(i);
     if (m_keyLine < 0)
         moveKeys(1);
@@ -483,7 +590,7 @@ void Places::keyPressEvent(QKeyEvent *event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
         if (m_keyLine >= 0)
-            emit folderWanted(m_lines.at(m_keyLine).path);
+            go(m_keyLine);
         emit keysReturned();
         return;
     case Qt::Key_Escape:
@@ -522,6 +629,8 @@ void Places::dropEvent(QDropEvent *event) {
     const int line = lineAt(event->position().toPoint().y());
     const QList<QByteArray> paths = pathsIn(event->mimeData());
     dragLeaveEvent(nullptr);
+    if (line >= 0 && m_lines.at(line).path.isEmpty())
+        return;
     if (line >= 0) {
         const bool copy =
             event->modifiers() & (Qt::ControlModifier | Qt::AltModifier) || !event->source() ||
