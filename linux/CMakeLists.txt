@@ -40,6 +40,7 @@ target_link_libraries(core INTERFACE LibArchive::LibArchive Threads::Threads ${C
 
 # Everything except main, so that the tests can use it too.
 add_library(window STATIC
+    src/apps.cpp
     src/archive_dialogs.cpp
     src/archives.cpp
     src/arrangement.cpp
@@ -85,6 +86,7 @@ add_library(window STATIC
     src/main_window_documents.cpp
     src/main_window_files.cpp
     src/main_window_servers.cpp
+    src/main_window_share.cpp
     src/main_window_shelf.cpp
     src/main_window_terminal.cpp
     src/markdown.cpp
@@ -109,6 +111,8 @@ add_library(window STATIC
     src/server_dialogs.cpp
     src/servers.cpp
     src/settings_window.cpp
+    src/share.cpp
+    src/share_dialog.cpp
     src/sheet_view.cpp
     src/shelf.cpp
     src/shelf_edge.cpp
@@ -129,9 +133,9 @@ add_library(window STATIC
     src/visits.cpp)
 target_include_directories(window PUBLIC src)
 target_link_libraries(window PUBLIC Qt6::Widgets Qt6::DBus core)
-# GVfs connects servers, and GIO is the way to it.
+# GVfs connects servers, and GIO is the way to it and to the other programs.
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0>=2.72)
+pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0>=2.72 gio-unix-2.0>=2.72)
 target_link_libraries(window PRIVATE PkgConfig::GIO)
 # Quick View shows PDF files if this module is there; everything else works without it.
 find_package(Qt6 6.8 QUIET COMPONENTS PdfWidgets)
@@ -169,7 +173,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor documents)
+        toolbar servers comparison editor documents share)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

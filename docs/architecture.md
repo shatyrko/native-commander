@@ -82,6 +82,10 @@ row takes well below a microsecond, and a sort sends nothing across the border a
   folder wait until then.
 - **Operations** (`Operations`) sends commands to the engine of the core and asks it for a picture of all jobs a
   few times a second while something is going on. No thread of the engine calls the window.
+- **Other programs** are found with GIO (`apps.cpp`), which reads the entries of the menu. `share.cpp` knows how the
+  usual messengers and mail programs take files: some have an argument for it, all others only take what is pasted.
+  Both stand behind `AppSystem`, so that no test starts a program.
+- **Typing in a menu** also brings the entries of the menus in it, so rare commands can be in groups.
 
 ## The macOS window
 

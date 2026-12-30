@@ -1,3 +1,4 @@
+#include "apps.h"
 #include "comparison_dialog.h"
 #include "conversion.h"
 #include "copy_dialog.h"
@@ -9,6 +10,7 @@
 #include "main_window.h"
 #include "menu.h"
 #include "obsidian_dialog.h"
+#include "palette.h"
 #include "permissions_dialog.h"
 #include "quick_view.h"
 #include "search_bar.h"
@@ -65,6 +67,34 @@ public:
     Ejection disconnect(const QByteArray &, bool) override { return {}; }
 };
 
+/// Programs with invented icons.
+class PaintedPrograms : public AppSystem {
+public:
+    static App painted(const char *id, const QString &name, const QString &about, QRgb color) {
+        QPixmap icon(64, 64);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(color));
+        painter.drawRoundedRect(4, 4, 56, 56, 14, 14);
+        return {id, name, about, QIcon(icon), {name}};
+    }
+    QList<App> all() override {
+        return {painted("discord.desktop", u"Discord"_s, u"Messages"_s, 0x5865F2),
+                painted("gimp.desktop", u"GIMP"_s, u"Image Editor"_s, 0x8C7A5B),
+                painted("signal.desktop", u"Signal"_s, u"Messages"_s, 0x3A76F0),
+                painted("telegram.desktop", u"Telegram"_s, u"Messages"_s, 0x2AABEE)};
+    }
+    QList<App> appsFor(const QByteArray &) override {
+        return {painted("firefox.desktop", u"Firefox"_s, u"Web Browser"_s, 0xFF7139),
+                painted("zed.desktop", u"Zed"_s, u"Text Editor"_s, 0x4A6CF7)};
+    }
+    App forScheme(const QByteArray &) override {
+        return painted("thunderbird.desktop", u"Thunderbird"_s, u"Mail"_s, 0x1F6FD0);
+    }
+};
+
 /// Draws the window in many states into picture files, to look at the design without using the
 /// screen:
 ///   QT_QPA_PLATFORM=offscreen build/pictures FOLDER_TO_SHOW FOLDER_FOR_PICTURES [NAME ...]
@@ -91,6 +121,7 @@ int main(int argc, char *argv[]) {
     auto system = std::make_unique<PaintedServers>();
     PaintedServers *servers = system.get();
     ServerSystem::set(std::move(system));
+    AppSystem::set(std::make_unique<PaintedPrograms>());
     Store store;
     store.settings.mode = Theme::Mode::Dark;
     store.applyLooks();
@@ -882,6 +913,13 @@ int main(int argc, char *argv[]) {
     picture(u"languages"_s, [&] {
         new LanguagesDialog(&window, {u"deu"_s, u"eng"_s, u"ukr"_s, u"chi_sim"_s}, u"eng+ukr"_s);
     });
+    picture(u"share"_s, [&] {
+        window.list()->setCursorPath("Harbour report.html");
+        window.commands().run(u"file.share"_s);
+    });
+    picture(u"open-with"_s, [&] { window.commands().run(u"file.openWith"_s); });
+    if (auto *palette = window.findChild<Palette *>())
+        palette->done();
     picture(u"obsidian"_s, [&] {
         new ObsidianDialog(&window, store.settings, {"/home/me/Notes", "/home/me/Work"}, 3, 1);
     });

@@ -108,6 +108,29 @@ private slots:
         QTRY_VERIFY(!QApplication::activePopupWidget());
     }
 
+    void typingFindsEntriesOfMenusInAMenu() {
+        write(u"a"_s);
+        write(u"b"_s);
+        open();
+        openMenu(pointOf(u"b"_s));
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        // The whole menu fits on a small screen.
+        QVERIFY2(menu->sizeHint().height() < 760,
+                 qPrintable(QString::number(menu->sizeHint().height())));
+        const qsizetype before = menu->actions().size();
+        QTest::keyClicks(menu, u"select al"_s);
+        QVERIFY(menu->activeAction());
+        QCOMPARE(menu->activeAction()->text().section(u'\t', 0, 0), u"Select All"_s);
+        QTest::keyClick(menu, Qt::Key_Backspace);
+        // "Deselect All" has these letters, too.
+        QCOMPARE(menu->actions().size(), before + 2);
+        QTest::keyClick(menu, Qt::Key_L);
+        QTest::keyClick(menu, Qt::Key_Return);
+        QTRY_COMPARE(marked(), 2);
+        QTRY_VERIFY(!QApplication::activePopupWidget());
+    }
+
     void aFolderOpensInItsPlace() {
         QVERIFY(QDir(m_files->path()).mkpath(u"one/two"_s));
         write(u"one/two/file"_s);

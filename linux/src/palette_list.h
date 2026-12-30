@@ -13,6 +13,8 @@ public:
     void setFound(QList<Found> found);
     void move(int by);
     const Found *current() const;
+    const QList<Found> &all() const { return m_found; }
+    int line() const { return m_current; }
     int wantedHeight(int most) const;
 
 signals:

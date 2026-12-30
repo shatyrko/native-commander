@@ -10,8 +10,8 @@
 #include "conflicts_dialog.h"
 #include "copy_dialog.h"
 #include "dialog.h"
-#include "files_outside.h"
 #include "file_panel.h"
+#include "files_outside.h"
 #include "format.h"
 #include "history_window.h"
 #include "job_panel.h"
@@ -141,6 +141,7 @@ void MainWindow::addOperationCommands() {
 
     addArchiveCommands();
     addDocumentCommands();
+    addShareCommands();
     // Nothing can be changed in an archive.
     const auto chosenHere = [this] { return list()->isChoicePacked(); };
     const auto here = [this] { return !active()->archive().isEmpty(); };
@@ -518,6 +519,10 @@ void MainWindow::jobFinished(const Operations::Job &job) {
     if (failed)
         markFailed(job.failedSources);
     lookBeside();
+    if (const auto then = m_afterPacking.take(job.id); then && !job.created.isEmpty() && !failed) {
+        then(job.created.constFirst());
+        return;
+    }
     if (job.kind == Kind::Pack)
         archiveMade(job);
     switch (job.kind) {

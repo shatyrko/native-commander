@@ -149,8 +149,11 @@ void PaletteList::paintEvent(QPaintEvent *event) {
         }
         const QColor text = current ? colors.onAccent : colors.text;
         const QColor second = current ? withAlpha(colors.onAccent, 0.85) : colors.second;
-        drawIcon(painter, QRect(px(18), where.top(), px(24), height), found.icon, pxf(18),
-                 current ? text : colors.icon);
+        const QRect sign(px(18), where.top(), px(24), height);
+        if (found.picture.isNull())
+            drawIcon(painter, sign, found.icon, pxf(18), current ? text : colors.icon);
+        else
+            found.picture.paint(&painter, sign);
         int right = where.right() - px(20);
         painter.setFont(uiFont(12));
         painter.setPen(second);
@@ -191,7 +194,7 @@ Palette::Palette(QWidget *window, const QString &hint, Search search)
     m_card->installEventFilter(this);
     window->installEventFilter(this);
     connect(m_field, &QLineEdit::textChanged, this, &Palette::look);
-    connect(m_list, &PaletteList::chosen, this, &Palette::choose);
+    connect(m_list, &PaletteList::chosen, this, [this] { choose(); });
 }
 
 Palette::~Palette() = default;
@@ -227,11 +230,11 @@ void Palette::look(const QString &text) {
     place();
 }
 
-void Palette::choose() {
+void Palette::choose(bool other) {
     const Found *found = m_list->current();
     if (!found)
         return;
-    const auto run = found->run;
+    const auto run = other && found->runOther ? found->runOther : found->run;
     done();
     run();
 }
@@ -276,7 +279,7 @@ bool Palette::eventFilter(QObject *watched, QEvent *event) {
             return true;
         case Qt::Key_Return:
         case Qt::Key_Enter:
-            choose();
+            choose(static_cast<QKeyEvent *>(event)->modifiers() & Qt::ShiftModifier);
             return true;
         case Qt::Key_Down:
         case Qt::Key_Tab:

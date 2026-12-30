@@ -9,6 +9,7 @@
 #include "pane.h"
 #include "places.h"
 #include "settings_window.h"
+#include "share.h"
 #include "store.h"
 #include "toolbar.h"
 #include "visits.h"
@@ -193,6 +194,12 @@ private:
     void sendToObsidian(const QList<QByteArray> &paths);
     void tellAboutNotes(const QList<Conversion::Outcome> &done, const QString &text);
 
+    void addShareCommands();
+    void showOpenWith(const QList<QByteArray> &files);
+    void openWith(const App &app, const QList<QByteArray> &files, bool always);
+    void showShare();
+    void sendTo(const Receiver &receiver, const QList<QByteArray> &paths);
+
     void addArchiveCommands();
     QList<QByteArray> chosenArchives() const;
     QByteArray folderForCopies() const;
@@ -300,6 +307,8 @@ private:
     bool m_hasVaults = false;
     /// A file that is being unpacked for another program; empty if there is none.
     Archives::GoOn m_takingOut;
+    /// What happens with an archive that was made only to be sent.
+    QHash<Operations::JobId, std::function<void(const QByteArray &)>> m_afterPacking;
     /// The old and the new path of every rename that is under way.
     QHash<Operations::JobId, std::pair<QByteArray, QByteArray>> m_renames;
 };

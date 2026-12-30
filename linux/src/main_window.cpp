@@ -1248,18 +1248,25 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         note = row && row->has_size ? formatSize(row->size) : QString();
     }
     auto *menu = new Menu(this, header, note);
+    // Lines with nothing between them are drawn only once.
     const auto addAll = [&](const QList<const char *> &ids) {
-        bool any = false;
         for (const char *id : ids) {
             QAction *action = menu->addCommand(m_commands.find(QLatin1StringView(id)));
-            any = any || action;
             if (action && QLatin1StringView(id) == "file.trash"_L1)
                 Menu::setDanger(action);
         }
-        if (any)
-            menu->addSeparator();
     };
-    const auto add = [&](std::initializer_list<const char *> ids) { addAll(ids); };
+    const auto add = [&](std::initializer_list<const char *> ids) {
+        addAll(ids);
+        menu->addSeparator();
+    };
+    const auto addGroup = [&](const QString &title, Icon icon,
+                              std::initializer_list<const char *> ids) {
+        QList<const Command *> commands;
+        for (const char *id : ids)
+            commands.append(m_commands.find(QLatin1StringView(id)));
+        menu->addCommands(title, icon, commands);
+    };
     if (onEntry) {
         const auto row = files->cursor() ? files->listing()->entry(*files->cursor()) : std::nullopt;
         if (marks.count <= 1) {
@@ -1272,20 +1279,22 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
                 else if (Archives::isName(exactName(*row)))
                     ids << "file.openOutside";
             }
-            addAll(ids << "go.reveal" << "file.view" << "file.editHere" << "file.edit"
-                       << "tab.newFromFolder"
-                       << "go.inOther");
+            addAll(ids << "go.reveal" << "file.view" << "file.openWith");
+            addGroup(tr("Open In"), Icon::Go,
+                     {"file.editHere", "file.edit", "tab.newFromFolder", "go.inOther"});
+            menu->addSeparator();
         }
         if (marks.folders > 0 || (marks.count == 0 && row && row->kind == NC_KIND_FOLDER))
             add({"file.sizes"});
         add({"edit.copy", "edit.cut", "edit.paste"});
         add({"file.copy", "file.move", "file.copyHere", "shelf.add"});
-        add({"archive.extractHere", "archive.extract", "archive.create"});
-        add({"file.toMarkdown", "file.toObsidian"});
-        if (marks.count > 1)
-            add({"edit.copyName", "edit.copyPath", "file.permissions"});
-        else
-            add({"file.rename", "edit.copyName", "edit.copyPath", "file.permissions"});
+        add({"archive.extractHere", "archive.extract"});
+        addAll({"file.share", "archive.create"});
+        addGroup(tr("Convert"), Icon::Sheet, {"file.toMarkdown"});
+        menu->addSeparator();
+        if (marks.count <= 1)
+            addAll({"file.rename"});
+        addAll({"edit.copyName", "edit.copyPath", "file.permissions"});
         Menu *select = menu->addSubmenu(tr("Select"), Icon::CheckCircle);
         for (const QString &id :
              {u"mark.all"_s, u"mark.opposite"_s, u"mark.extension"_s, u"mark.none"_s})

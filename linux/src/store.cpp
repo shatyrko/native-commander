@@ -122,6 +122,8 @@ void Store::load() {
     settings.packToOther = flag("packToOther", usual.packToOther);
     settings.editor = from.value("editor"_L1).toString();
     settings.recognizedLanguages = from.value("recognizedLanguages"_L1).toString();
+    for (const QJsonValue one : from.value("shareOrder"_L1).toArray())
+        settings.shareOrder << one.toString();
     settings.vault = from.value("vault"_L1).toString();
     settings.vaultFolder = from.value("vaultFolder"_L1).toString();
     settings.openInObsidian = flag("openInObsidian", usual.openInObsidian);
@@ -233,6 +235,7 @@ void Store::saveNow() {
         {u"packToOther"_s, settings.packToOther},
         {u"editor"_s, settings.editor},
         {u"recognizedLanguages"_s, settings.recognizedLanguages},
+        {u"shareOrder"_s, QJsonArray::fromStringList(settings.shareOrder)},
         {u"vault"_s, settings.vault},
         {u"vaultFolder"_s, settings.vaultFolder},
         {u"openInObsidian"_s, settings.openInObsidian},

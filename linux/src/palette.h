@@ -2,6 +2,7 @@
 
 #include "icons.h"
 
+#include <QIcon>
 #include <QPointer>
 #include <QWidget>
 
@@ -17,6 +18,10 @@ struct Found {
     QString keys;
     Icon icon = Icon::None;
     std::function<void()> run;
+    /// For Shift+Enter; the same as `run` if there is nothing here.
+    std::function<void()> runOther = {};
+    /// The one of a program, in place of `icon`.
+    QIcon picture = {};
 };
 
 /// A field with a list below it: all commands, or all folders.
@@ -44,7 +49,7 @@ protected:
 private:
     void place();
     void look(const QString &text);
-    void choose();
+    void choose(bool other = false);
 
     QWidget *m_window;
     QPointer<QWidget> m_before; ///< What had the keys.

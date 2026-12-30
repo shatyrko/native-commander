@@ -1,5 +1,6 @@
 #pragma once
 
+#include "apps.h"
 #include "format.h"
 #include "main_window.h"
 #include "servers.h"
@@ -30,6 +31,44 @@ public:
     Ejection disconnect(const QByteArray &, bool) override { return {}; }
 };
 
+/// No test ever starts a program of the person.
+class PaintedApps : public AppSystem {
+public:
+    struct Opened {
+        QByteArray app;
+        QStringList words;
+    };
+    QList<App> apps;
+    QList<Opened> opened;
+    QByteArray usual;
+
+    static App named(const QByteArray &id, const QString &name) {
+        return {id, name, {}, {}, {name.toLower()}};
+    }
+    QList<App> appsFor(const QByteArray &) override {
+        return apps.first(qMin<qsizetype>(2, apps.size()));
+    }
+    QList<App> all() override { return apps; }
+    App forScheme(const QByteArray &) override {
+        return apps.isEmpty() ? App() : apps.constFirst();
+    }
+    bool open(const App &app, const QList<QByteArray> &files, QString &) override {
+        QStringList names;
+        for (const QByteArray &file : files)
+            names << QFile::decodeName(file);
+        opened.append({app.id, names});
+        return true;
+    }
+    bool start(const App &app, const QStringList &arguments) override {
+        opened.append({app.id, app.command + arguments});
+        return true;
+    }
+    bool makeUsual(const App &app, const QByteArray &, QString &) override {
+        usual = app.id;
+        return true;
+    }
+};
+
 /// The window with small folders, used by keys and by the mouse as a person does it.
 class WindowFixture : public QObject {
     Q_OBJECT
@@ -39,6 +78,7 @@ protected:
     std::unique_ptr<QTemporaryDir> m_files;
     std::unique_ptr<Store> m_store;
     std::unique_ptr<MainWindow> m_window;
+    PaintedApps *m_apps = nullptr;
 
     QString at(const QString &name) const { return m_files->filePath(name); }
 
@@ -155,6 +195,9 @@ protected:
         // Neither do the notes of the person belong to a test.
         qputenv("XDG_CONFIG_HOME", QFile::encodeName(m_home->filePath(u"config"_s)));
         ServerSystem::set(std::make_unique<NoServers>());
+        auto apps = std::make_unique<PaintedApps>();
+        m_apps = apps.get();
+        AppSystem::set(std::move(apps));
         m_store = std::make_unique<Store>();
         m_store->applyLooks();
     }

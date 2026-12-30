@@ -53,6 +53,9 @@ The first version is nearly done on both systems and has not been released yet.
 - **Any of them becomes Markdown**, also a PDF, a scan or a picture with letters in it: with pictures, tables and
   headings, as a file beside it, as a text to paste, or as a note in Obsidian. Nothing leaves your computer. This is
   only on Linux so far.
+- **Share** puts a file on the clipboard as a picture, a text, a file or a path with one key, and gives it to
+  Telegram, the mail program and other messengers. Folders are packed on the way. **Open With** finds any program by a
+  few letters; `Shift+Enter` makes it the one for such files. On macOS both are those of the system.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.

@@ -68,6 +68,8 @@ int main(int argc, char *argv[]) {
     store.applyLooks();
     Thumbnails::the().setFolder(Store::folder() + QStringLiteral("/pictures"));
     Archives::removeOldCopies();
+    // Folders that were packed to send them.
+    QDir(Store::folder() + QLatin1StringView("/shared")).removeRecursively();
     QObject::connect(&app, &QObject::destroyed, [] { Archives::removeCopies(); });
     MainWindow window(store);
     window.show();

@@ -122,6 +122,14 @@ Menu *Menu::addSubmenu(const QString &title, Icon icon) {
     return submenu;
 }
 
+void Menu::addCommands(const QString &title, Icon icon, const QList<const Command *> &commands) {
+    QList<const Command *> possible = commands;
+    possible.removeIf([](const Command *command) { return !command->isPossible(); });
+    Menu *menu = possible.size() > 1 ? addSubmenu(title, icon) : this;
+    for (const Command *command : std::as_const(possible))
+        menu->addCommand(command);
+}
+
 void Menu::setDanger(QAction *action) {
     if (action)
         action->setProperty(dangerProperty, true);
@@ -150,6 +158,8 @@ void Menu::applySearch(const QString &text) {
     for (QAction *action : std::as_const(m_hiddenBySearch))
         action->setVisible(true);
     m_hiddenBySearch.clear();
+    qDeleteAll(m_broughtBySearch);
+    m_broughtBySearch.clear();
     if (text.isEmpty()) {
         update();
         return;
@@ -165,6 +175,26 @@ void Menu::applySearch(const QString &text) {
             m_hiddenBySearch.append(action);
         } else if (fits && !first && action->isEnabled()) {
             first = action;
+        }
+    }
+    for (QAction *action : actions()) {
+        if (!action->menu())
+            continue;
+        for (QAction *inside : action->menu()->actions()) {
+            if (inside->isSeparator() || inside->property(topProperty).toBool() ||
+                !inside->text().section(u'\t', 0, 0).contains(text, Qt::CaseInsensitive))
+                continue;
+            auto *brought = new QAction(inside->text(), this);
+            brought->setProperty(iconProperty, inside->property(iconProperty));
+            brought->setProperty(dangerProperty, inside->property(dangerProperty));
+            brought->setEnabled(inside->isEnabled());
+            brought->setCheckable(inside->isCheckable());
+            brought->setChecked(inside->isChecked());
+            connect(brought, &QAction::triggered, inside, &QAction::trigger);
+            addAction(brought);
+            m_broughtBySearch.append(brought);
+            if (!first && brought->isEnabled())
+                first = brought;
         }
     }
     setActiveAction(first);

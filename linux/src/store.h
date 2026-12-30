@@ -77,6 +77,8 @@ struct Settings {
     QString editor;               ///< A command; empty for the program of the system.
     /// In which languages letters were recognized the last time, such as "eng+ukr".
     QString recognizedLanguages;
+    /// The programs in Share, by their ids.
+    QStringList shareOrder;
     QString vault;       ///< Of Obsidian, the one used last.
     QString vaultFolder; ///< In that vault; empty for its top.
     bool openInObsidian = true;
