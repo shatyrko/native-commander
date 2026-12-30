@@ -4,7 +4,9 @@
 #include "main_window.h"
 
 #include "archive_dialogs.h"
+#include "archives.h"
 #include "clipboard.h"
+#include "comparison_dialog.h"
 #include "conflicts_dialog.h"
 #include "copy_dialog.h"
 #include "dialog.h"
@@ -81,6 +83,10 @@ void MainWindow::addOperationCommands() {
         .add(u"file.permissions"_s, file, tr("Permissions…"), Icon::Lock, {},
              [this] { askForPermissions(this, m_operations, list()->chosenPaths()); })
         .possible = chosen;
+    m_commands
+        .add(u"file.compare"_s, file, tr("Compare Folders…"), Icon::TwoPanes, u"Ctrl+Shift+F2"_s,
+             [this] { compareFolders(); })
+        .possible = [this] { return active() != other(); };
     m_commands.add(u"file.newFolder"_s, file, tr("New Folder…"), Icon::FolderPlus, u"F7"_s,
                    [this] { askForNewFolder(active()); });
     m_commands.add(u"file.newFolderInOther"_s, file, tr("New Folder in Other Pane…"),
@@ -231,6 +237,33 @@ void MainWindow::transferStarted(const QList<QByteArray> &sources, bool moves) {
 void MainWindow::filesDropped(const QList<QByteArray> &paths, const QByteArray &folder,
                               Qt::DropAction action) {
     startQuietly(action == Qt::MoveAction ? Transfer::Move : Transfer::Copy, paths, folder);
+}
+
+/// The folders of the two panes with everything in them. What is left is the pane that is before
+/// the other one on the screen.
+void MainWindow::compareFolders() {
+    const int first = qMin(m_active, m_destination);
+    const int second = qMax(m_active, m_destination);
+    const QByteArray left = pane(first)->folder();
+    const QByteArray right = pane(second)->folder();
+    if (!Archives::of(left).isEmpty() || !Archives::of(right).isEmpty()) {
+        m_notice->show(tr("Folders in an archive cannot be compared. Extract them first."));
+        return;
+    }
+    if (left == right) {
+        m_notice->show(tr("Both panes show the same folder. Open the other one beside it."));
+        return;
+    }
+    auto *dialog =
+        new ComparisonDialog(this, m_operations, m_store.settings, left, right, m_active == first);
+    connect(dialog, &ComparisonDialog::removeWanted, this, &MainWindow::askToRemove);
+    connect(dialog, &ComparisonDialog::showWanted, this,
+            [this, first, second](Comparison::Hand hand, const QByteArray &path) {
+                const int number = hand == Comparison::Hand::Left ? first : second;
+                activate(number);
+                pane(number)->reveal(path);
+            });
+    dialog->open();
 }
 
 void MainWindow::putOnClipboard(const QList<QByteArray> &paths, bool cut, bool packed) {

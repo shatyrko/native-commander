@@ -47,6 +47,8 @@ add_library(window STATIC
     src/clipboard.cpp
     src/columns.cpp
     src/commands.cpp
+    src/comparison.cpp
+    src/comparison_dialog.cpp
     src/conflicts_dialog.cpp
     src/controls.cpp
     src/copy_dialog.cpp
@@ -160,7 +162,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers)
+        toolbar servers comparison)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

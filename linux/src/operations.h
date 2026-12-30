@@ -9,6 +9,8 @@
 #include <memory>
 #include <optional>
 
+struct NcComparison;
+
 /// The engine of the core that copies, moves, renames and throws away, as the window sees it:
 /// commands go in, and pictures of what is happening come out. Nothing here waits for a disk.
 class Operations : public QObject {
@@ -273,6 +275,8 @@ public:
     /// 0 if this is impossible; `problem` then says why.
     PlanId plan(Transfer kind, const QList<QByteArray> &sources, const QByteArray &destination,
                 const QByteArray &newName, const Manner &manner, QString *problem);
+    /// The same for what is wanted on one side (NcHand) of a comparison.
+    PlanId plan(const NcComparison *comparison, quint32 hand, Check check, QString *problem);
     /// Another folder or another name; the sources are not counted again. False if it is
     /// impossible.
     bool setDestination(PlanId plan, const QByteArray &folder, QString *problem);

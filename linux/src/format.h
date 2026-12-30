@@ -7,6 +7,8 @@
 /// 1.2 KB, 34 bytes.
 QString formatSize(quint64 bytes);
 QString formatCount(qint64 count);
+/// "1 file", "1,234 files".
+QString formatFiles(quint64 count);
 
 /// The date of a file in the format that the person chose in the settings.
 QString formatDate(qint64 secondsSinceEpoch);

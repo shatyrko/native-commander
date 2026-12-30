@@ -36,6 +36,9 @@ The first version is nearly done on both systems and has not been released yet.
 - **Servers** are connected with `Ctrl+K` by an address such as `me@attic:/films`: SFTP, Windows shares, WebDAV and
   FTP. After that they are folders like all others, and Places keeps them. The passwords stay in the keyring of
   the system. This is only on Linux so far.
+- **Two folders are compared** with everything in them: `Ctrl+Shift+F2` shows what is new, older or missing on each
+  side, by size and date or by contents, and copies what you want of it, one way or both. A mirror makes one side
+  the same as the other. This is only on Linux so far.
 - **Permissions** of one file or of many at once, also of everything in a folder: with a click, or as a number
   such as `640`.
 - **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.

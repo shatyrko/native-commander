@@ -63,6 +63,30 @@ removed in groups, each after the disk has confirmed the copies.
 
 **Archives.** Files that come out of one are copied by the same rules, see [archives.md](archives.md).
 
+## Comparing two folders
+
+Both folders are read at the same time, with everything in them, and nothing is changed. Two files with the same
+size and the same time count as the same; if somebody wants that, the contents of files of the same size decide
+instead. On a disk that keeps times only to two seconds, two seconds make no difference. A folder that is only on
+one side is one line, with everything in it.
+
+What to do about the differences starts as a proposal and can be changed line by line:
+
+- **One way** copies what is new or newer on one side. Nothing is replaced that is newer or that nobody can judge,
+  and nothing is deleted.
+- **Both ways** does the same in both directions.
+- **A mirror** makes one side the same as the other. It also replaces newer files and moves what exists only
+  there to the trash. The window says how many newer files that are.
+
+The copying is a plan and a job like any other, with the same rules, one step to undo, and the trash for what is
+replaced. The files that were compared are what may be replaced: if something else is there by now, or somebody
+has changed the file, that is a question.
+
+- A folder that could not be read is never taken for an empty one. Nothing can be done about it.
+- What was left out, such as `node_modules`, stays on both sides. A folder that contains something of that kind is
+  not deleted by a mirror, because nobody has seen everything in it. A person can still ask for that.
+- The two folders must not be the same or in each other. Folders in archives cannot be compared.
+
 ## The trash
 
 Linux: the [specification of freedesktop.org](https://specifications.freedesktop.org/trash-spec/latest/)

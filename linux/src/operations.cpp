@@ -306,6 +306,16 @@ Operations::PlanId Operations::plan(Transfer kind, const QList<QByteArray> &sour
     return plan;
 }
 
+Operations::PlanId Operations::plan(const NcComparison *comparison, quint32 hand, Check check,
+                                    QString *problem) {
+    NcError error;
+    const PlanId plan = nc_comparison_plan(m_engine->handle, comparison, hand,
+                                           static_cast<uint32_t>(check), &error);
+    if (plan == 0 && problem)
+        *problem = QString::fromUtf8(error.message);
+    return plan;
+}
+
 bool Operations::setDestination(PlanId plan, const QByteArray &folder, QString *problem) {
     NcError error;
     if (nc_plan_set_destination(m_engine->handle, plan, bytesOf(folder), lengthOf(folder), &error))

@@ -52,6 +52,14 @@ QString formatCount(qint64 count) {
     return QLocale().toString(count);
 }
 
+QString formatFiles(quint64 count) {
+    const auto text = [](const char *source) {
+        return QCoreApplication::translate("Format", source);
+    };
+    return count == 1 ? text("1 file")
+                      : text("%1 files").arg(formatCount(static_cast<qint64>(count)));
+}
+
 QString formatDate(qint64 secondsSinceEpoch) {
     const QDateTime time = QDateTime::fromSecsSinceEpoch(secondsSinceEpoch);
     const QString &format = chosenDateFormat();

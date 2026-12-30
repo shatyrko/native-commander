@@ -119,6 +119,7 @@ private:
     void ejected(const QByteArray &mounted, const QString &name);
 
     void addServerCommands();
+    void compareFolders();
     /// `problem` is why the last try did not work.
     void askForServer(const Server &server, const QString &problem);
     void keepServer(const Server &server);

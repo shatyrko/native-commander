@@ -1,3 +1,4 @@
+#include "comparison_dialog.h"
 #include "copy_dialog.h"
 #include "dialog.h"
 #include "eject_dialog.h"
@@ -602,6 +603,43 @@ int main(int argc, char *argv[]) {
         window.commands().run(u"file.permissions"_s);
         QTest::qWait(200);
         window.commands().run(u"mark.none"_s);
+    });
+    picture(u"compare"_s, [&] {
+        const QDir work(home.filePath(u"work"_s));
+        const auto keep = [&](const QString &path, int size, int days) {
+            work.mkpath(QFileInfo(path).path());
+            QFile file(work.filePath(path));
+            if (!file.open(QIODevice::WriteOnly))
+                qFatal("cannot write");
+            file.write(QByteArray(size, 'x'));
+            file.flush();
+            file.setFileTime(QDateTime({2028, 12, 20}, {14, 30}).addDays(-days),
+                             QFileDevice::FileModificationTime);
+        };
+        for (const QString &side : {u"Photos/"_s, u"Backup/Photos/"_s}) {
+            for (int i = 0; i < 40; ++i)
+                keep(side + u"2027/IMG_%1.jpg"_s.arg(4000 + i), 2'400'000 + i * 1000, 300 + i);
+            keep(side + u"notes.md"_s, 1200, side.startsWith(u"Photos"_s) ? 1 : 30);
+            keep(side + u"list.txt"_s, 900, side.startsWith(u"Photos"_s) ? 60 : 2);
+            keep(side + u"plan.ods"_s, side.startsWith(u"Photos"_s) ? 5100 : 5000, 9);
+        }
+        for (int i = 0; i < 12; ++i)
+            keep(u"Photos/2028/Carpathians/IMG_%1.jpg"_s.arg(5000 + i), 3'100'000, 20);
+        keep(u"Photos/2027/IMG_4100.jpg"_s, 2'300'000, 200);
+        keep(u"Photos/2027/a very long name of a picture that somebody has sent in a letter.jpg"_s,
+             700'000, 201);
+        keep(u"Backup/Photos/2025/old/scan.tif"_s, 9'000'000, 900);
+        keep(u"Backup/Photos/tmp.part"_s, 80, 40);
+        window.pane(0)->open(QFile::encodeName(work.filePath(u"Photos"_s)));
+        window.pane(1)->open(QFile::encodeName(work.filePath(u"Backup/Photos"_s)));
+        wait();
+        window.commands().run(u"file.compare"_s);
+        QTest::qWait(400);
+        auto *shown = window.findChild<ComparisonDialog *>();
+        QTest::mouseClick(shown->mirror(), Qt::LeftButton);
+        shown->list()->moveTo(5, false);
+        shown->list()->moveTo(6, true);
+        QTest::qWait(200);
     });
     picture(u"history"_s, [&] {
         window.commands().run(u"edit.history"_s);
