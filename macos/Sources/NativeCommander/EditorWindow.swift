@@ -111,8 +111,7 @@ extension MainWindowController {
             moveEditorOut()
             editor.onEscape = { [weak self] in self?.endEditing() }
             preview.editor = editor
-            // The preview has to put it into its place before.
-            DispatchQueue.main.async { editor.takeKeys() }
+            editor.takeKeys()
         }
     }
 

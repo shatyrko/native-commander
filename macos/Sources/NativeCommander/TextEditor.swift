@@ -32,6 +32,7 @@ final class TextEditor {
     @ObservationIgnored private var step = "    "
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var waiting: [(Bool) -> Void] = []
+    @ObservationIgnored private var wantsKeys = false
 
     /// The same for all texts, until the program ends.
     private static var zoom: CGFloat = 0
@@ -66,7 +67,15 @@ final class TextEditor {
     var text: String { storage.string }
     var window: NSWindow? { textView.window }
 
-    func takeKeys() { window?.makeFirstResponder(textView) }
+    /// In the preview it may take a moment until it is in the window. Then it takes them there.
+    func takeKeys() {
+        wantsKeys = window == nil
+        window?.makeFirstResponder(textView)
+    }
+
+    fileprivate func cameIntoWindow() {
+        if wantsKeys { takeKeys() }
+    }
 
     // MARK: Reading
 
@@ -445,6 +454,12 @@ final class EditorTextView: NSTextView {
     }
 
     override var undoManager: UndoManager? { undo }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The window is still busy with putting it there.
+        DispatchQueue.main.async { [weak self] in self?.editor?.cameIntoWindow() }
+    }
 
     override func didChangeText() {
         super.didChangeText()
