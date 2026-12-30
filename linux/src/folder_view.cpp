@@ -3,6 +3,7 @@
 #include "format.h"
 #include "icons.h"
 #include "markdown.h"
+#include "share_row.h"
 #include "theme.h"
 #include "thin_scroll_bar.h"
 
@@ -493,38 +494,10 @@ void FolderView::drawBar(QPainter &painter, const QRect &where) const {
     painter.restore();
 }
 
-void FolderView::drawRow(QPainter &painter, const Item &item) const {
-    const Colors &colors = Theme::the().colors();
-    const QRect &where = item.where;
+void FolderView::drawRow(QPainter &painter, const Item &item) {
     const bool others = item.part == Part::Others;
-    if (!others)
-        drawIcon(painter, QRect(where.left() + px(8), where.top(), px(18), where.height()),
-                 item.isFolder ? Icon::Folder : iconForName(item.text), pxf(16), colors.icon);
-    painter.setFont(uiFont(13));
-    painter.setPen(colors.second);
-    int right = where.right() - px(8);
-    const int valueWidth = px(76);
-    painter.drawText(QRect(right - valueWidth, where.top(), valueWidth, where.height()),
-                     Qt::AlignVCenter | Qt::AlignRight, item.value);
-    right -= valueWidth + px(8);
-    // In a narrow place the name is worth more than the bar.
-    if (const int meter = qMin(px(180), where.width() / 4); meter >= px(56)) {
-        const QRectF track(right - meter, where.center().y() - pxf(2.5), meter, pxf(6));
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(colors.tint(0.08));
-        painter.drawRoundedRect(track, pxf(3), pxf(3));
-        QRectF filled = track;
-        filled.setWidth(qMax(pxf(3), track.width() * qBound(0.0, item.share, 1.0)));
-        painter.setBrush(others ? colors.tint(0.32) : colors.accent);
-        if (item.share > 0)
-            painter.drawRoundedRect(filled, pxf(3), pxf(3));
-        right -= meter + px(12);
-    }
-    const int left = where.left() + px(34);
-    painter.setPen(others ? colors.second : colors.text);
-    painter.drawText(
-        QRect(left, where.top(), right - left, where.height()), Qt::AlignVCenter,
-        painter.fontMetrics().elidedText(item.text, Qt::ElideMiddle, qMax(0, right - left)));
+    const Icon icon = others ? Icon::None : item.isFolder ? Icon::Folder : iconForName(item.text);
+    drawShareRow(painter, item.where, {icon, item.text, item.value, qMax(0.0, item.share), others});
 }
 
 void FolderView::drawFile(QPainter &painter, const Item &item) const {

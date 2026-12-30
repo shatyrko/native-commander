@@ -892,6 +892,7 @@ QuickView *MainWindow::showQuickView(std::unique_ptr<ViewedFiles> files) {
     if (files->path().isEmpty())
         return nullptr;
     auto *view = new QuickView(this, std::move(files));
+    view->panel()->view()->setPlaysAtOnce(m_store.settings.playsAtOnce);
     connect(view, &QuickView::openWanted, this, [this](const QByteArray &path) {
         if (path == joined(active()->folder(), list()->cursorPath()))
             openPath(path);

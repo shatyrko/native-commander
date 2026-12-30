@@ -3,6 +3,7 @@
 #include "apps.h"
 #include "format.h"
 #include "main_window.h"
+#include "media_view.h"
 #include "servers.h"
 #include "theme.h"
 
@@ -198,6 +199,8 @@ protected:
         auto apps = std::make_unique<PaintedApps>();
         m_apps = apps.get();
         AppSystem::set(std::move(apps));
+        // Nobody shall hear a test.
+        MediaView::setSilent();
         m_store = std::make_unique<Store>();
         m_store->applyLooks();
     }

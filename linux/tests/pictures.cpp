@@ -9,6 +9,7 @@
 #include "job_panel.h"
 #include "layout_menu.h"
 #include "main_window.h"
+#include "media_view.h"
 #include "menu.h"
 #include "obsidian_dialog.h"
 #include "palette.h"
@@ -128,6 +129,7 @@ int main(int argc, char *argv[]) {
     PaintedServers *servers = system.get();
     ServerSystem::set(std::move(system));
     AppSystem::set(std::make_unique<PaintedPrograms>());
+    MediaView::setSilent();
     Store store;
     store.settings.mode = Theme::Mode::Dark;
     store.applyLooks();
@@ -941,6 +943,32 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < 40; ++i)
             QTest::qWait(50);
     });
+    // The same for Quick View: `SHOW` names files, and each gets a picture "show-NAME". `LIGHT`
+    // makes them light.
+    if (qEnvironmentVariableIsSet("LIGHT"))
+        Theme::the().setMode(Theme::Mode::Light);
+    for (const QString &one : qEnvironmentVariable("SHOW").split(u':', Qt::SkipEmptyParts)) {
+        const QFileInfo file(one);
+        picture(u"show-"_s + file.fileName(), [&] {
+            window.pane(0)->open(QFile::encodeName(file.absolutePath()));
+            wait();
+            window.list()->setCursorPath(QFile::encodeName(file.fileName()));
+            key(Qt::Key_Space);
+            QTest::qWait(1800);
+        });
+        for (auto *opened : window.findChildren<QuickView *>())
+            opened->done();
+        QTest::qWait(300);
+        // And in the narrow place beside the panes.
+        picture(u"beside-"_s + file.fileName(), [&] {
+            window.pane(0)->open(QFile::encodeName(file.absolutePath()));
+            wait();
+            if (!window.preview() || !window.preview()->isVisible())
+                window.commands().run(u"view.preview"_s);
+            window.list()->setCursorPath(QFile::encodeName(file.fileName()));
+            QTest::qWait(1800);
+        });
+    }
     // Real pages are more telling than empty ones: `PDF` names some files.
     const QStringList books = qEnvironmentVariable("PDF").split(u':', Qt::SkipEmptyParts);
     const auto openBooks = [&](qsizetype count) {

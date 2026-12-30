@@ -252,6 +252,12 @@ const char *drawing(Icon icon) {
         return "R3.5 4 17 16 2M3.5 9.3H20.5M3.5 14.6H20.5M9.5 9.3V20";
     case Icon::Sliders:
         return "M4 7H13M18 7H20O15.5 7 2.4M4 17H6M11 17H20O8.5 17 2.4";
+    case Icon::Sound:
+        return "M11 5L6.5 9H3.5V15H6.5L11 19ZM14.5 9C15.3 9.8 15.7 10.9 15.7 12"
+               "C15.7 13.1 15.3 14.2 14.5 15M17.3 6.2C18.9 7.7 19.8 9.8 19.8 12"
+               "C19.8 14.2 18.9 16.3 17.3 17.8";
+    case Icon::SoundOff:
+        return "M11 5L6.5 9H3.5V15H6.5L11 19ZM15.5 9.5L20.5 14.5M20.5 9.5L15.5 14.5";
     case Icon::Star:
         return "M12 3.5L14.6 9L20.6 9.7L16.2 13.8L17.4 19.7L12 16.7L6.6 19.7L7.8 13.8"
                "L3.4 9.7L9.4 9Z";
@@ -350,8 +356,8 @@ Icon iconForName(const QString &name) {
         add(Icon::Image,
             u"jpg jpeg png gif webp bmp svg tif tiff heic heif avif jxl ico psd raw cr2 "
             "nef arw dng xcf"_s);
-        add(Icon::Film, u"mp4 mkv mov avi webm m4v wmv mpg mpeg flv ogv 3gp ts"_s);
-        add(Icon::Music, u"mp3 flac ogg opus wav m4a aac wma aiff aif mid midi"_s);
+        add(Icon::Film, u"mp4 mkv mov avi webm m4v wmv mpg mpeg flv ogv 3gp ts mts m2ts vob"_s);
+        add(Icon::Music, u"mp3 flac ogg opus wav m4a aac wma aiff aif mid midi oga mka"_s);
         add(Icon::Archive, u"zip tar gz tgz bz2 xz zst 7z rar lz lz4 cab iso dmg deb rpm jar apk "
                            "appimage"_s);
         add(Icon::Pdf, u"pdf"_s);

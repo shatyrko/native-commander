@@ -29,7 +29,7 @@ uint32_t nc_document_reading(const uint8_t *path, size_t path_length);
 /* The languages in which letters can be recognized, such as "eng", each ended by a zero. Asks another program. */
 NcBytes nc_recognized_languages(void);
 
-typedef struct NcWish {
+typedef struct NcReadWish {
     /* Everything, and not only as much as somebody looks at. */
     bool whole;
     /* Letters in pictures may be recognized. That can take minutes. */
@@ -43,7 +43,7 @@ typedef struct NcWish {
      */
     bool (*go_on)(void *context, size_t done, size_t of);
     void *context;
-} NcWish;
+} NcReadWish;
 
 /*
  * Reads a document, which can take seconds. wish may be NULL for a look. Nothing of a document is ever run or
@@ -51,7 +51,7 @@ typedef struct NcWish {
  * Tesseract. NULL with an error: NC_ERROR_DAMAGED, NC_ERROR_LOCKED, NC_ERROR_TOO_LARGE, NC_ERROR_NOT_TEXT for a
  * kind it does not know, NC_ERROR_MISSING, NC_ERROR_NO_TEXT, NC_ERROR_STOPPED, or one of the system.
  */
-NcDocument *nc_document_read(const uint8_t *path, size_t path_length, const NcWish *wish, NcError *error);
+NcDocument *nc_document_read(const uint8_t *path, size_t path_length, const NcReadWish *wish, NcError *error);
 
 /* A document out of a text that is Markdown already, to save it like the others. */
 NcDocument *nc_document_from_text(const uint8_t *text, size_t length);
@@ -206,7 +206,7 @@ void nc_model_free(NcModel *model);
 #define NC_CHECK(condition) _Static_assert(condition, #condition)
 #endif
 #if UINTPTR_MAX == UINT64_MAX
-NC_CHECK(sizeof(NcWish) == 40);
+NC_CHECK(sizeof(NcReadWish) == 40);
 NC_CHECK(sizeof(NcPiece) == 56);
 NC_CHECK(offsetof(NcPiece, look) == 52);
 NC_CHECK(sizeof(NcTake) == 12);

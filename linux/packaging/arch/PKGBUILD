@@ -8,8 +8,8 @@ arch=(x86_64 aarch64)
 url="https://github.com/shatyrko/native-commander"
 # Not decided yet.
 license=(LicenseRef-none)
-# Quick View shows PDF files with a part of qt6-webengine.
-depends=(gcc-libs glib2 glibc hicolor-icon-theme libarchive qt6-base qt6-webengine)
+# Quick View shows PDF files with a part of qt6-webengine, and plays films with qt6-multimedia.
+depends=(gcc-libs glib2 glibc hicolor-icon-theme libarchive qt6-base qt6-multimedia qt6-webengine)
 makedepends=(cargo cmake git ninja)
 optdepends=("qt6-svg: icons of the desktop's theme"
             "qt6-wayland: windows on Wayland"

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "archives.h"
+#include "model.h"
+#include "package.h"
 #include "sheet_view.h"
 
 #include <QByteArray>
@@ -33,6 +35,10 @@ struct Preview {
         Document, ///< Of another program, read as Markdown.
         Pdf,
         Folder,
+        Package, ///< An archive, or something to install.
+        Model,
+        Font,
+        Media, ///< A film or music.
         Bytes,
         Problem,
     };
@@ -53,16 +59,26 @@ struct Preview {
     QSize pictureSize; ///< Of the file; the picture itself may be smaller.
     QString text;      ///< Of a text, or what is wrong.
     QString language;  ///< Of a program text, see Highlighter.
-    /// Of a document that people also read as it is written, such as a web page.
+    /// As it is written, of a document that people also read that way, such as a web page, and of a
+    /// text that got better line breaks.
     QString source;
     QList<Sheet> sheets;             ///< Of a document that is nothing but tables.
     QHash<QString, QImage> pictures; ///< Of a document, by the names in its text.
-    bool isCut = false;              ///< Only the beginning was read.
+    std::shared_ptr<const Package> package;
+    std::shared_ptr<const Model> model;
+    QByteArray font;        ///< The whole file.
+    qint64 packedSize = 0;  ///< Of a file that was compressed alone, before it was unpacked.
+    bool isFromEnd = false; ///< The end of a log is what somebody wants to see.
+    bool isCut = false;     ///< Only the beginning was read, or the end.
     qsizetype lines = 0;
     size_t folders = 0;
     size_t files = 0;
     Readme readme; ///< Of a folder.
 
+    /// Nobody keeps this in memory for later.
+    bool isHeavy() const {
+        return font.size() > 16 * 1024 * 1024 || (model && model->triangles() > 1'000'000);
+    }
     bool isPictureReduced() const { return picture.width() < pictureSize.width(); }
 };
 

@@ -45,7 +45,7 @@ using Pointer = std::unique_ptr<NcDocument, Freer>;
 
 Pointer open(const QByteArray &file, const Documents::Wish &wish, Documents::Result &result) {
     const QByteArray languages = wish.languages.value_or(QString()).toUtf8();
-    NcWish asked{};
+    NcReadWish asked{};
     asked.whole = wish.whole;
     asked.recognize = wish.languages.has_value();
     asked.languages = bytes(languages);
@@ -133,6 +133,14 @@ Result convert(const QByteArray &file, const Wish &wish, const QByteArray &folde
     if (document)
         save(document, folder, name, result);
     return result;
+}
+
+QString tidied(const QByteArray &name, const QString &text) {
+    const QByteArray plain = text.toUtf8();
+    const NcBytes made = nc_text_tidy(bytes(name), length(name), bytes(plain), length(plain));
+    const QString tidy = QString::fromUtf8(view(made.data, made.length));
+    nc_bytes_free(made);
+    return tidy;
 }
 
 Result readPlain(const QByteArray &path, qint64 most, const QByteArray &folder,

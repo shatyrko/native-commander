@@ -47,6 +47,9 @@ The first version is nearly done on both systems and has not been released yet.
 - **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.
 - **A look into files** with the space bar: Quick Look on macOS, and on Linux pictures, text, code, Markdown and
   PDF.
+- **Many more files say what they are** without a program for them: tables of SQLite databases, packages of Linux
+  distributions, archives and disc images, fonts, and models in 3D that can be turned. Films and music play, a log opens at
+  its end, and JSON or XML that is all on one line gets lines. This is only on Linux so far.
 - **Texts are changed where they are shown**: `E` in Quick View, or `Shift+F3`. Markdown looks like the finished page
   while you write, and only the line with the cursor shows its signs. The ends of the lines, the permissions and
   everything else about the file stay as they are. This is only on Linux so far.
@@ -119,7 +122,8 @@ access to folders like Documents after every build.
 ## Linux
 
 Needs Qt 6.8, GLib, libarchive, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all
-of them. With the PDF module of Qt, Quick View and the window for PDF pages also show what is on them. Servers are connected by the GVfs of the
+of them. With the PDF module of Qt, Quick View and the window for PDF pages also show what is on them, and with
+Qt Multimedia it plays films and music; the AppImage has no player. Servers are connected by the GVfs of the
 system, which most desktops bring along; the window names the package if something is missing. To turn PDF files
 into texts it uses `pdftohtml` of Poppler, and to recognize letters Tesseract, both only if they are installed.
 

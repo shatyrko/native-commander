@@ -85,6 +85,9 @@ row takes well below a microsecond, and a sort sends nothing across the border a
 - **Other programs** are found with GIO (`apps.cpp`), which reads the entries of the menu. `share.cpp` knows how the
   usual messengers and mail programs take files: some have an argument for it, all others only take what is pasted.
   Both stand behind `AppSystem`, so that no test starts a program.
+- **Films and music** (`MediaView`) are played by Qt Multimedia if it was there when the program was built. The player is made
+  when the first film is shown, and it lets go of the file when something else is. In the preview beside the panes
+  nothing plays by itself.
 - **Typing in a menu** also brings the entries of the menus in it, so rare commands can be in groups.
 
 ## The macOS window

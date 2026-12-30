@@ -73,6 +73,7 @@ add_library(window STATIC
     src/folder_digest.cpp
     src/folder_view.cpp
     src/folder_watcher.cpp
+    src/font_view.cpp
     src/format.cpp
     src/highlighter.cpp
     src/history_window.cpp
@@ -94,10 +95,15 @@ add_library(window STATIC
     src/main_window_terminal.cpp
     src/markdown.cpp
     src/markdown_styler.cpp
+    src/media_view.cpp
     src/menu.cpp
+    src/model.cpp
+    src/model_view.cpp
     src/notice.cpp
     src/obsidian_dialog.cpp
     src/operations.cpp
+    src/package.cpp
+    src/package_view.cpp
     src/pages_view.cpp
     src/pale_readme.cpp
     src/palette.cpp
@@ -121,6 +127,7 @@ add_library(window STATIC
     src/settings_window.cpp
     src/share.cpp
     src/share_dialog.cpp
+    src/share_row.cpp
     src/sheet_view.cpp
     src/shelf.cpp
     src/shelf_edge.cpp
@@ -154,6 +161,14 @@ if(Qt6PdfWidgets_FOUND)
 else()
     message(STATUS "Qt PDF was not found, so Quick View will not show PDF files")
 endif()
+# It also plays films and music if this one is there.
+find_package(Qt6 6.8 QUIET COMPONENTS Multimedia)
+if(Qt6Multimedia_FOUND)
+    target_link_libraries(window PUBLIC Qt6::Multimedia)
+    target_compile_definitions(window PUBLIC NC_MEDIA)
+else()
+    message(STATUS "Qt Multimedia was not found, so Quick View will not play films and music")
+endif()
 target_compile_options(window PUBLIC -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 target_compile_definitions(window PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII
     QT_DISABLE_DEPRECATED_UP_TO=0x060800)
@@ -182,7 +197,8 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor documents share convert pdf shrink checksums)
+        toolbar servers comparison editor documents share convert pdf shrink checksums
+        preview)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

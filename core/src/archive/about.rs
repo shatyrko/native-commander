@@ -191,7 +191,20 @@ pub fn about(path: &Path, go_on: &mut dyn FnMut() -> bool) -> Result<About, Trou
     drop(reader);
     if !control.is_empty() {
         about.sort = Sort::Debian;
-        counted = about.take_debian(control);
+        // The files are in a second archive. If that cannot be read, there may be a list of them.
+        let listed = about.take_debian(control);
+        let mut inside = Counted::default();
+        let mut step = |_| go_on();
+        if let Some((file, start, length)) = debian_files(path) {
+            if let Ok(mut reader) = Reader::of_section(file, start, length, &mut step) {
+                about.is_cut |= inside.add_all(&mut reader);
+            }
+        }
+        counted = if inside.files + inside.folders > 0 {
+            inside
+        } else {
+            listed
+        };
     }
     if about.sort == Sort::Arch {
         // Notes for the installer.
@@ -228,6 +241,19 @@ struct Counted {
 }
 
 impl Counted {
+    /// Everything that the reader finds. Says whether there is more that it could not read.
+    fn add_all(&mut self, reader: &mut Reader<'_>) -> bool {
+        loop {
+            match reader.next() {
+                Ok(Some(header)) => {
+                    self.add(&clean(&header.name), header.kind, header.size.unwrap_or(0));
+                }
+                Ok(None) => return false,
+                Err(_) => return true,
+            }
+        }
+    }
+
     fn add(&mut self, inside: &[u8], kind: Kind, size: u64) {
         if inside.is_empty() {
             return;
@@ -295,6 +321,25 @@ fn first_bytes(path: &Path) -> io::Result<[u8; 16]> {
     let mut start = [0; 16];
     File::open(path)?.read_at(&mut start, 0)?;
     Ok(start)
+}
+
+/// Where in a Debian package the archive with its files lies: the start and the length.
+fn debian_files(path: &Path) -> Option<(File, u64, u64)> {
+    const HEAD: u64 = 60;
+    let file = File::open(path).ok()?;
+    let mut at = 8;
+    // There are three parts, and sometimes one with a signature.
+    for _ in 0..8 {
+        let mut head = [0; HEAD as usize];
+        file.read_exact_at(&mut head, at).ok()?;
+        let length = std::str::from_utf8(&head[48..58]).ok()?;
+        let length: u64 = length.trim().parse().ok()?;
+        if head.starts_with(b"data.tar") {
+            return Some((file, at + HEAD, length));
+        }
+        at = at.checked_add(HEAD + length + length % 2)?;
+    }
+    None
 }
 
 /// `Name: value` in lines. A line that begins with a space belongs to the one before.
@@ -896,11 +941,17 @@ mod tests {
             &[("./control", control), ("./md5sums", sums)],
         ))
         .unwrap();
+        let files = place.packed(
+            "data.tar",
+            Written::TarXz,
+            &[("./usr/bin/tree", b"program"), ("./usr/readme", b"text")],
+        );
+        let files = fs::read(files).unwrap();
         let mut ar = b"!<arch>\n".to_vec();
         for (name, bytes) in [
             ("debian-binary", b"2.0\n".as_slice()),
             ("control.tar.xz", &inner),
-            ("data.tar.xz", b""),
+            ("data.tar.xz", &files),
         ] {
             ar.extend(
                 format!(
@@ -928,10 +979,28 @@ mod tests {
             ("lists files", "Shows them\n\nas a tree.")
         );
         assert_eq!(told.needs, ["libc6 (>= 2.34)", "sh"]);
-        assert_eq!(
-            (told.files, told.paths[0].to_str()),
-            (2, Some("usr/bin/tree"))
+        assert_eq!((told.files, told.size, told.is_cut), (2, 11, false));
+        assert_eq!(told.paths, ["usr/bin/tree", "usr/readme"]);
+    }
+
+    #[test]
+    fn a_debian_package_may_only_have_a_list_of_its_files() {
+        let place = Place::new();
+        let inner = place.packed(
+            "control.tar",
+            Written::TarXz,
+            &[
+                ("./control", b"Package: a\n"),
+                ("./md5sums", b"0123  usr/bin/a\n"),
+            ],
         );
+        let inner = fs::read(inner).unwrap();
+        let length = inner.len();
+        let mut ar = format!("!<arch>\n{:<48}{length:<10}`\n", "control.tar.xz").into_bytes();
+        ar.extend(&inner);
+        let told = told(&place.written("a.deb", &ar));
+        assert_eq!((told.sort, told.files), (Sort::Debian, 1));
+        assert_eq!(told.paths, ["usr/bin/a"]);
     }
 
     #[test]

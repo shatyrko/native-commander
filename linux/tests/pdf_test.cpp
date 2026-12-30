@@ -49,7 +49,7 @@ class PdfTest : public WindowFixture {
                        start + "\n%%EOF\n");
     }
     /// How wide the pages of a file are; a page that lies on its side is 200 wide.
-    QList<int> widthsOf(const QString &name) const {
+    QList<int> widthsOf([[maybe_unused]] const QString &name) const {
         QList<int> widths;
 #ifdef NC_PDF
         QPdfDocument document;

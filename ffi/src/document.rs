@@ -87,7 +87,7 @@ pub(crate) unsafe fn path_of<'a>(path: *const u8, length: usize) -> &'a Path {
 /// How a document shall be read.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct NcWish {
+pub struct NcReadWish {
     /// Everything, and not only what somebody looks at.
     pub whole: bool,
     /// Letters in pictures may be recognized.
@@ -102,7 +102,7 @@ pub struct NcWish {
     pub context: *mut c_void,
 }
 
-const _: () = assert!(size_of::<NcWish>() == 40);
+const _: () = assert!(size_of::<NcReadWish>() == 40);
 
 /// How a file with this name would be read: `NC_READING_UNKNOWN` and the others.
 ///
@@ -163,7 +163,7 @@ pub extern "C" fn nc_recognized_languages() -> NcBytes {
 pub unsafe extern "C" fn nc_document_read(
     path: *const u8,
     path_length: usize,
-    wish: *const NcWish,
+    wish: *const NcReadWish,
     error: *mut NcError,
 ) -> *mut NcDocument {
     // SAFETY: the same promises.
@@ -179,7 +179,7 @@ pub unsafe extern "C" fn nc_document_read(
         String::from_utf8_lossy(languages).into_owned()
     });
     let mut go_on = |done, of| match wish {
-        Some(NcWish {
+        Some(NcReadWish {
             go_on: Some(ask),
             context,
             ..

@@ -33,7 +33,7 @@ fn a_document_is_read_and_saved() {
         let mut error = std::mem::zeroed::<NcError>();
         assert_eq!(nc_document_reading(name.as_ptr(), name.len()), 1);
         assert_eq!(nc_document_reading(b"a.exe".as_ptr(), 5), 0);
-        let mut wish = std::mem::zeroed::<NcWish>();
+        let mut wish = std::mem::zeroed::<NcReadWish>();
         wish.whole = true;
         let document = nc_document_read(name.as_ptr(), name.len(), &wish, &mut error);
         assert!(!document.is_null() && error.code == 0);

@@ -64,6 +64,7 @@ struct Settings {
     QString leaveOut = QStringLiteral("node_modules; .git; *.tmp");
     /// Enter shows what is in an archive. Otherwise the archive opens in its program.
     bool archivesOpened = true;
+    bool playsAtOnce = true; ///< Films and music in Quick View.
     bool sizesCounted = false; ///< Of folders, without asking.
     bool readmeShown = true;   ///< Below the files of a small folder.
     /// The last choices for a new archive: numbers of PackFormat and PackLevel.

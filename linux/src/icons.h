@@ -69,6 +69,8 @@ enum class Icon {
     Sheet,
     Shelf,
     Sliders,
+    Sound,
+    SoundOff,
     Star,
     Swap,
     Terminal,

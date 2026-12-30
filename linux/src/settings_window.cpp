@@ -380,6 +380,8 @@ QWidget *SettingsWindow::filesPage() {
     addSwitch(all, tr("Open archives like folders"),
               tr("Otherwise they open in their application. Ctrl+PageDown always looks inside."),
               &Settings::archivesOpened);
+    addSwitch(all, tr("Play films and music at once in Quick View"),
+              tr("Otherwise they wait for the P key or a click."), &Settings::playsAtOnce);
     addSwitch(all, tr("README below the files"),
               tr("In pale ink, if a small folder leaves room for it."), &Settings::readmeShown);
     addSwitch(all, tr("Always calculate folder sizes"),

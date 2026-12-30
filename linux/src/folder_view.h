@@ -80,7 +80,7 @@ private:
     const Item *itemOf(Part part, const QByteArray &below) const;
     void draw(QPainter &painter, const Item &item, bool hovered) const;
     void drawBar(QPainter &painter, const QRect &where) const;
-    void drawRow(QPainter &painter, const Item &item) const;
+    static void drawRow(QPainter &painter, const Item &item);
     void drawFile(QPainter &painter, const Item &item) const;
     QString tipAt(const QPoint &point) const;
 

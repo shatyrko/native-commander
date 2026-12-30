@@ -49,6 +49,9 @@ Result convert(const QByteArray &file, const Wish &wish, const QByteArray &folde
 /// A text that is no document. It is only read, or written into a folder if there is one.
 Result readPlain(const QByteArray &file, qint64 most, const QByteArray &folder,
                  const QString &name);
+/// A text such as JSON that a program has written without line breaks, with a line for every part
+/// of it. Empty if there is nothing to improve.
+QString tidied(const QByteArray &name, const QString &text);
 /// What to tell a person about a file that could not be read.
 QString problemText(const Result &result);
 

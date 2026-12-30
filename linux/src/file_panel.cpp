@@ -107,6 +107,8 @@ bool FilePanel::isLocked() const {
 
 void FilePanel::updateAll() {
     m_open->setText(isLocked() ? tr("Enter Password…") : tr("Open"));
+    // The words differ, but not their number.
+    m_views->setTitles({m_view->isTidied() ? tr("Tidy") : tr("Page"), tr("Source")});
     m_views->setVisible(m_view->hasSource());
     m_smaller->setVisible(m_view->canZoom());
     m_larger->setVisible(m_view->canZoom());

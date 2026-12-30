@@ -11,8 +11,12 @@
 #include <optional>
 
 class FolderView;
+class FontView;
 class Highlighter;
 class Label;
+class MediaView;
+class ModelView;
+class PackageView;
 class PictureView;
 class QKeyEvent;
 class QPdfDocument;
@@ -41,6 +45,10 @@ public:
     /// Whether folders that come over a network are counted too.
     void setCountsFarFolders(bool counts);
     FolderView *folderView() const { return m_folder; }
+    /// Whether films and music begin at once. Otherwise they wait for somebody who wants it.
+    void setPlaysAtOnce(bool plays) { m_playsAtOnce = plays; }
+    /// Only if a film or music is shown.
+    MediaView *mediaView() const;
 
     /// What is shown now; it may still be the file before.
     const Preview *shown() const { return m_shown.get(); }
@@ -49,8 +57,10 @@ public:
     /// What cannot be known from the outside: the size of a picture, the number of pages.
     QStringList details() const;
 
-    /// Markdown and web pages can be shown as a page or as they are written.
+    /// Markdown and web pages can be shown as a page or as they are written, and a text that was
+    /// written without line breaks also with them.
     bool hasSource() const;
+    bool isTidied() const;
     bool isSourceShown() const { return m_asSource; }
     void setSourceShown(bool source);
 
@@ -91,6 +101,8 @@ private:
     void present(const Loaded &preview);
     void presentText();
     void presentPdf();
+    void presentMedia(const Loaded &preview);
+    template<typename View> View *made(View *&view);
     void showOnly(QWidget *widget);
     void beginEditing();
     void applyLooks();
@@ -113,12 +125,19 @@ private:
     Label *m_message;
     QPdfDocument *m_document = nullptr;
     QPdfView *m_pages = nullptr;
+    /// Those that few people need are made for the first file.
+    PackageView *m_package = nullptr;
+    ModelView *m_model = nullptr;
+    FontView *m_font = nullptr;
+    MediaView *m_media = nullptr;
+    QList<QWidget *> m_views;
     QWidget *m_content = nullptr;   ///< The one of these that is shown.
     TextEditor *m_editor = nullptr; ///< Made when somebody needs it.
     bool m_isEditing = false;
     bool m_isEditWanted = false;
     /// Where the person was in the text that was changed just now.
     std::optional<TextEditor::Place> m_placeAfter;
+    bool m_playsAtOnce = false;
     bool m_asSource = false;
     int m_textZoom = 0;
 };

@@ -201,6 +201,15 @@ void QuickView::updateHint() {
         m_panel->setHint(tr("Ctrl+S  save     Esc  back to reading"));
         return;
     }
+    if (m_panel->view()->mediaView()) {
+        m_panel->setHint(
+            tr("←  →  next file     P  pause     Shift+←  →  10 seconds     S  sound"));
+        return;
+    }
+    if (shown() && shown()->kind == Preview::Kind::Model) {
+        m_panel->setHint(tr("←  →  next file     Drag or Shift+arrows  turn     0  as at first"));
+        return;
+    }
     const bool folder = shown() && shown()->kind == Preview::Kind::Folder;
     m_panel->setHint(folder && followsPane()
                          ? tr("←  →  next file     Backspace  the folder around it     O  open")

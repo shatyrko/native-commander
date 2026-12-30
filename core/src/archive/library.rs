@@ -228,6 +228,15 @@ pub enum Source {
     File(File),
     /// An archive that was in another one.
     Bytes(Vec<u8>),
+    /// An archive that lies in the middle of a file.
+    Section {
+        /// The file around it.
+        file: File,
+        /// Where it begins.
+        start: u64,
+        /// How many bytes it has.
+        length: u64,
+    },
 }
 
 impl Source {
@@ -241,6 +250,15 @@ impl Source {
                 let length = buffer.len().min(bytes.len() - start);
                 buffer[..length].copy_from_slice(&bytes[start..start + length]);
                 Ok(length)
+            }
+            Self::Section {
+                file,
+                start,
+                length,
+            } => {
+                let left = usize::try_from(length.saturating_sub(position)).unwrap_or(usize::MAX);
+                let wanted = buffer.len().min(left);
+                file.read_at(&mut buffer[..wanted], start.saturating_add(position))
             }
         }
     }
@@ -366,6 +384,21 @@ impl<'a> Reader<'a> {
     pub fn of_bytes(bytes: Vec<u8>, go_on: &'a mut GoOn<'a>) -> Result<Self, Trouble> {
         let sources = vec![(bytes.len() as u64, Source::Bytes(bytes))];
         Self::start(sources, false, None, go_on)
+    }
+
+    /// The same for an archive that lies in the middle of a file.
+    pub fn of_section(
+        file: File,
+        start: u64,
+        length: u64,
+        go_on: &'a mut GoOn<'a>,
+    ) -> Result<Self, Trouble> {
+        let source = Source::Section {
+            file,
+            start,
+            length,
+        };
+        Self::start(vec![(length, source)], false, None, go_on)
     }
 
     fn start(

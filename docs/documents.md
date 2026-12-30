@@ -11,6 +11,13 @@ without its program, to turn it into a Markdown file, and to copy its text.
 | Printed pages | `pdf` | the letters and their places come from another program, the rest is put together here |
 | Pictures of letters | scans in a `pdf`, `png`, `jpg`, `tiff` and others | the letters are recognized by another program |
 
+Two more kinds are only shown:
+
+| Kind | Files | How |
+| --- | --- | --- |
+| Databases | `sqlite`, `sqlite3`, `db`, and any file that begins like one | every table with its first rows |
+| Models | `stl`, `obj`, `gltf`, `glb` | drawn by the processor, without a graphics chip |
+
 ## Rules
 
 - **Nothing in a document is run or fetched.** Macros, scripts and fields stay where they are, and pictures from the
@@ -97,3 +104,26 @@ where a format has none, and the new file keeps the date of the old one. What th
 the place, may get lost; the old file stays as it is.
 
 The new files are made in the background (`file_work.cpp`), several at once. A name that is taken is never touched.
+
+## Databases
+
+`database.rs` reads the pages of an SQLite file itself. So nothing is locked, written or recovered beside a database that
+another program is using. What that program has written lately stands in a second file (`-wal`) and is read too. Views,
+virtual tables and the tables that SQLite keeps for itself are left out.
+
+## Models
+
+`model/` reads the triangles and draws them on several threads, a band of the picture on each. While a model is
+turned, every dot is drawn once, and a moment after it stands still, the edges become smooth. A million triangles take
+about 20 milliseconds. Colors come from the materials, textures do not. A model never reads files outside of its folder.
+
+## Texts on one line
+
+`tidy.rs` gives lines to JSON and XML that a program wrote without them. This changes only what is shown: "Source" and
+the editor always have the text of the file. A file that has lines already is shown as it is, and so is one that is
+not valid.
+
+## Packages and archives
+
+`core/src/archive/about.rs` reads what a package says about itself, for Debian, RPM, Arch, Android, Python, Java and disc
+images, and counts what is inside. It takes at most three seconds for a look; after that the window says that there is more.

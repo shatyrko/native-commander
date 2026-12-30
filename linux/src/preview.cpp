@@ -3,12 +3,14 @@
 #include "documents.h"
 #include "format.h"
 #include "highlighter.h"
+#include "icons.h"
 #include "listing.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
 #include <QImageReader>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringDecoder>
 
@@ -34,6 +36,13 @@ constexpr int mostPictures = 60;
 constexpr int widestPicture = 1600;
 /// Bigger pictures are first read at about this size.
 constexpr int reducedSide = 3000;
+/// In megabytes, for one picture.
+constexpr int mostPictureMemory = 1024;
+/// So long somebody waits for what lies in an archive, in milliseconds. Then a part is enough.
+constexpr qint64 mostPatience = 3000;
+/// A file that was compressed alone is shown as if it was not, up to this size.
+constexpr quint64 mostUnpackedAlone = quint64(128) * 1024 * 1024;
+constexpr qint64 mostFont = 64 * 1024 * 1024;
 
 qint64 stampOf(const struct stat &info) {
     return static_cast<qint64>(info.st_mtim.tv_sec) * 1'000'000'000 + info.st_mtim.tv_nsec;
@@ -148,7 +157,7 @@ bool readPicture(QFile &file, Preview &preview, bool whole) {
     QImageReader reader(&file);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
-    QImageReader::setAllocationLimit(1024);
+    QImageReader::setAllocationLimit(mostPictureMemory);
     QSize size = reader.size();
     if (size.isValid() && !whole) {
         const int side = qMax(size.width(), size.height());
@@ -160,8 +169,15 @@ bool readPicture(QFile &file, Preview &preview, bool whole) {
             size = size.scaled(QSize(reducedSide, reducedSide), Qt::KeepAspectRatio);
     }
     preview.picture = reader.read();
-    if (preview.picture.isNull())
-        return false;
+    if (preview.picture.isNull()) {
+        const qint64 needed = qint64(4) * size.width() * size.height();
+        if (!size.isValid() || needed < qint64(mostPictureMemory) * 1024 * 1024)
+            return false;
+        preview.kind = Preview::Kind::Problem;
+        preview.text = translated("This picture is too large to show it here: %1 × %2 points")
+                           .arg(formatCount(size.width()), formatCount(size.height()));
+        return true;
+    }
     if (reader.transformation() & QImageIOHandler::TransformationRotate90)
         size.transpose();
     preview.pictureSize = size.isValid() ? size : preview.picture.size();
@@ -183,8 +199,36 @@ bool isSheet(const QString &extension) {
     return sheets.contains(extension);
 }
 
+bool isDatabase(const QByteArray &head) {
+    return head.startsWith("SQLite format 3\0"_ba);
+}
+
+/// The newest lines of a log are at its end.
+bool isLog(const QByteArray &path) {
+    static const QRegularExpression name(u"\\.log([.-][0-9]+)?$"_s,
+                                         QRegularExpression::CaseInsensitiveOption);
+    return name.match(readable(nameOf(path))).hasMatch();
+}
+
+bool isFont(const QByteArray &head, const QString &extension) {
+    static const QSet<QString> endings{u"ttf"_s, u"otf"_s,  u"ttc"_s,
+                                       u"otc"_s, u"woff"_s, u"woff2"_s};
+    if (!endings.contains(extension))
+        return false;
+    for (const QByteArrayView start : {"\0\1\0\0"_ba, "OTTO"_ba, "true"_ba, "ttcf"_ba, "wOF"_ba})
+        if (head.startsWith(start))
+            return true;
+    return false;
+}
+
+/// Something that is played.
+bool isMedia(const QByteArray &path) {
+    const Icon icon = iconForName(readable(nameOf(path)));
+    return icon == Icon::Film || icon == Icon::Music;
+}
+
 /// Reads a document as a page. Without one the file is shown like any other.
-bool readDocument(Preview &preview, const Archives::GoOn &goOn) {
+bool readDocument(Preview &preview, const Archives::GoOn &goOn, bool isTables) {
     Documents::Wish wish;
     wish.goOn = goOn;
     const Documents::Result result = Documents::read(preview.file, wish);
@@ -199,7 +243,7 @@ bool readDocument(Preview &preview, const Archives::GoOn &goOn) {
         return preview.isGivenUp;
     preview.kind = Preview::Kind::Document;
     preview.text = result.markdown;
-    if (isSheet(extensionOf(preview.path)))
+    if (isTables)
         preview.sheets = sheetsIn(preview.text);
     int shown = 0;
     for (auto it = result.pictures.cbegin(); it != result.pictures.cend(); ++it) {
@@ -215,6 +259,40 @@ bool readDocument(Preview &preview, const Archives::GoOn &goOn) {
         if (const QImage picture = reader.read(); !picture.isNull())
             preview.pictures.insert(it.key(), picture);
     }
+    return true;
+}
+
+/// What an archive says about itself, or what is in a file that was compressed alone. Without
+/// either the file is shown like any other.
+bool readPackage(Preview &preview, bool wholePicture, const Archives::GoOn &goOn) {
+    NcErrorCode code = NC_OK;
+    preview.package = Package::read(preview.file, goOn, mostPatience, code);
+    preview.isGivenUp = goOn && !goOn->load();
+    if (preview.isGivenUp)
+        return true;
+    if (code == NC_ERROR_LOCKED) {
+        preview.isLocked = true;
+        preview.kind = Preview::Kind::Problem;
+        preview.text = translated("This archive is protected by a password");
+        return true;
+    }
+    if (!preview.package)
+        return false;
+    preview.kind = Preview::Kind::Package;
+    const Package &package = *preview.package;
+    if (package.sort != NC_SORT_ONE_FILE || package.parts.size() != 1 || package.isCut ||
+        package.size > mostUnpackedAlone)
+        return true;
+    Preview inside =
+        loadPreview(joined(preview.file, package.parts.constFirst().name), wholePicture, goOn);
+    if (inside.kind == Preview::Kind::Problem && !inside.isGivenUp)
+        return true;
+    inside.path = preview.path;
+    inside.archive = preview.archive.isEmpty() ? preview.path : preview.archive;
+    inside.stamp = preview.stamp;
+    inside.modified = preview.modified;
+    inside.packedSize = preview.size;
+    preview = std::move(inside);
     return true;
 }
 
@@ -305,8 +383,18 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         return preview;
     }
     const bool isText = looksLikeText(head);
-    if (Documents::readingOf(path) == Documents::Reading::Document && !head.isEmpty() &&
-        readDocument(preview, goOn)) {
+    if (Model::isName(path) && !head.isEmpty()) {
+        NcErrorCode code = NC_OK;
+        preview.model = Model::read(preview.file, goOn, code);
+        preview.isGivenUp = code == NC_ERROR_STOPPED;
+        if (preview.model || preview.isGivenUp) {
+            preview.kind = Preview::Kind::Model;
+            return preview;
+        }
+    }
+    const bool hasTables = isDatabase(head);
+    if ((hasTables || Documents::readingOf(path) == Documents::Reading::Document) &&
+        !head.isEmpty() && readDocument(preview, goOn, hasTables || isSheet(extension))) {
         if (preview.kind == Preview::Kind::Document && isText && isWrittenByHand(extension)) {
             preview.isCut = info.st_size > mostText;
             file.seek(0);
@@ -318,6 +406,18 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         }
         return preview;
     }
+    if (isFont(head, extension) && info.st_size <= mostFont) {
+        preview.kind = Preview::Kind::Font;
+        preview.font = file.readAll();
+        return preview;
+    }
+    if (!isText && !head.isEmpty() && isMedia(path)) {
+        preview.kind = Preview::Kind::Media;
+        return preview;
+    }
+    if (!isText && !head.isEmpty() && Package::isName(nameOf(path)) &&
+        readPackage(preview, wholePicture, goOn))
+        return preview;
     if ((isPictureName(extension) || !isText) && !head.isEmpty() &&
         readPicture(file, preview, wholePicture))
         return preview;
@@ -330,7 +430,15 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         return preview;
     }
     preview.isCut = info.st_size > mostText;
-    preview.text = decoded(file.read(mostText), preview.isCut);
+    preview.isFromEnd = isLog(path);
+    if (preview.isFromEnd && preview.isCut) {
+        // The first line is probably not a whole one.
+        file.seek(info.st_size - mostText);
+        const QByteArray end = file.read(mostText);
+        preview.text = decoded(end.sliced(end.indexOf('\n') + 1), false);
+    } else {
+        preview.text = decoded(file.read(mostText), preview.isCut);
+    }
     preview.text.replace("\r\n"_L1, "\n"_L1);
     preview.lines = preview.text.count(u'\n') + 1;
     if (extension == "md"_L1 || extension == "markdown"_L1) {
@@ -340,7 +448,13 @@ Preview loadPreview(const QByteArray &path, bool wholePicture, const Archives::G
         preview.kind = Preview::Kind::Text;
         preview.language = Highlighter::languageOf(
             readable(nameOf(path)), preview.text.first(qMin<qsizetype>(200, preview.text.size())));
+        const QString tidy =
+            preview.isCut ? QString() : Documents::tidied(nameOf(path), preview.text);
         preview.text = withoutEndlessLines(preview.text);
+        if (!tidy.isEmpty()) {
+            preview.source = std::exchange(preview.text, tidy);
+            preview.lines = 0;
+        }
     }
     return preview;
 }
