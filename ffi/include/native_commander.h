@@ -80,7 +80,8 @@ typedef enum NcErrorCode {
     NC_ERROR_TOO_LARGE = 9,
     NC_ERROR_STOPPED = 10,  /* the caller has ended it */
     NC_ERROR_NOT_TEXT = 11, /* a file that is no text in UTF-8 */
-    NC_ERROR_CHANGED = 12   /* by somebody else */
+    NC_ERROR_CHANGED = 12,  /* by somebody else */
+    NC_ERROR_DAMAGED = 13   /* a document that is something else than its name says */
 } NcErrorCode;
 
 typedef struct NcError {

@@ -4,6 +4,7 @@
 
 mod archive;
 mod digest;
+mod document;
 mod error;
 mod guard;
 mod holders;
@@ -27,6 +28,7 @@ use nc_core::{Direction, ReadOptions, SortKey, Tree};
 
 pub use archive::*;
 pub use digest::*;
+pub use document::*;
 pub use error::{NcError, NcErrorCode};
 use guard::guarded;
 pub use holders::*;

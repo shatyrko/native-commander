@@ -1,0 +1,22 @@
+[package]
+name = "nc-documents"
+description = "Reads documents and writes them as Markdown, for Native Commander"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+encoding_rs = "0.8.35"
+# Only to choose the way in which `zip` unpacks: the one without a library in C.
+flate2 = "1.1"
+quick-xml = "0.41"
+serde_json = "1"
+# Newer versions need Rust 1.88.
+zip = { version = "2.6", default-features = false, features = ["deflate-flate2", "flate2"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

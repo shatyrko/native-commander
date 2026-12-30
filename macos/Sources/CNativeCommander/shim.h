@@ -3,3 +3,4 @@
 #include "../../../ffi/include/native_commander.h"
 #include "../../../ffi/include/native_commander_ops.h"
 #include "../../../ffi/include/native_commander_terminal.h"
+#include "../../../ffi/include/native_commander_documents.h"

@@ -34,6 +34,8 @@ pub enum NcErrorCode {
     NotText = 11,
     /// Somebody else has changed the file.
     Changed = 12,
+    /// A document that is damaged or something else.
+    Damaged = 13,
 }
 
 const MESSAGE_SIZE: usize = 248;
