@@ -78,7 +78,9 @@ typedef enum NcErrorCode {
     NC_ERROR_LOCKED = 7,   /* an archive that needs a password */
     NC_ERROR_WRONG_PASSWORD = 8,
     NC_ERROR_TOO_LARGE = 9,
-    NC_ERROR_STOPPED = 10  /* the caller has ended it */
+    NC_ERROR_STOPPED = 10,  /* the caller has ended it */
+    NC_ERROR_NOT_TEXT = 11, /* a file that is no text in UTF-8 */
+    NC_ERROR_CHANGED = 12   /* by somebody else */
 } NcErrorCode;
 
 typedef struct NcError {
@@ -566,6 +568,32 @@ NcBytes nc_archive_places_outside(const NcText *paths, size_t count,
 bool nc_archive_give_out(const NcText *paths, size_t count,
                          const uint8_t *folder, size_t folder_length,
                          uint64_t largest, NcGoOn go_on, void *context, NcError *error);
+
+/* ---- Changing texts ---- */
+
+/* A text file that somebody changes in the window. Use it on one thread at a time. */
+typedef struct NcTextFile NcTextFile;
+
+/*
+ * Reads a file of at most so many bytes. The text is UTF-8 with only \n between its lines, whatever the file
+ * has; the caller frees it. Error codes besides those of the system: NC_ERROR_TOO_LARGE, NC_ERROR_NOT_TEXT.
+ */
+NcTextFile *nc_text_open(const uint8_t *path, size_t path_length, uint64_t largest, NcBytes *text,
+                         NcError *error);
+
+/*
+ * Writes the whole text into the file and waits until it is safe on the disk. The ends of the lines, the mark at
+ * the beginning, permissions, attributes and the owner stay as they are, and so do links. If it fails, the file
+ * has its old text.
+ *
+ * NC_ERROR_CHANGED if somebody else has written something into the file since it was read or saved, and
+ * NC_ERROR_NOT_FOUND if it is gone. With anyway the text is written in these cases too.
+ */
+bool nc_text_save(NcTextFile *file, const uint8_t *text, size_t text_length, bool anyway, NcError *error);
+
+/* Whether the file may have changed since it was read or saved. Asks the disk, but does not read the file. */
+bool nc_text_is_outdated(const NcTextFile *file);
+void nc_text_free(NcTextFile *file);
 
 /*
  * The library is built from ffi/src/lib.rs, which checks the same numbers. A change on one side only

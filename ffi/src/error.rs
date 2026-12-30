@@ -30,6 +30,10 @@ pub enum NcErrorCode {
     TooLarge = 9,
     /// The caller has ended it.
     Stopped = 10,
+    /// The file is no text in UTF-8.
+    NotText = 11,
+    /// Somebody else has changed the file.
+    Changed = 12,
 }
 
 const MESSAGE_SIZE: usize = 248;
@@ -65,7 +69,7 @@ impl NcError {
         Self::new(NcErrorCode::InvalidArgument, 0, reason)
     }
 
-    fn new(code: NcErrorCode, os_code: i32, text: &str) -> Self {
+    pub(crate) fn new(code: NcErrorCode, os_code: i32, text: &str) -> Self {
         let mut length = text.len().min(MESSAGE_SIZE - 1);
         while !text.is_char_boundary(length) {
             length -= 1;

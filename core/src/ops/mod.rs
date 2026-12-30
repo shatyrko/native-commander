@@ -22,6 +22,7 @@ mod recover;
 mod rename;
 mod run;
 mod sys;
+mod text;
 mod transfer;
 mod trash;
 #[cfg(target_os = "macos")]
@@ -37,6 +38,7 @@ pub use differences::{
 pub use engine::{Config, Engine};
 pub use mode::summary_of_modes;
 pub use pack::proposed_name;
+pub use text::{NotSaved, TextFile, Unfit};
 pub use trash::SystemTrash;
 pub use types::{
     Amount, Answer, Check, Conflict, ConflictState, Contents, Expected, Failure, FailureKind,

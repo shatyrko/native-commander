@@ -12,6 +12,7 @@ mod marks;
 mod ops;
 mod search;
 mod terminal;
+mod text;
 mod types;
 mod visits;
 
@@ -34,6 +35,7 @@ pub use marks::*;
 pub use ops::*;
 pub use search::*;
 pub use terminal::*;
+pub use text::*;
 pub use types::{NcMarks, NcRow};
 pub use visits::*;
 
