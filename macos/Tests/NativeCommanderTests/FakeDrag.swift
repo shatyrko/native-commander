@@ -36,7 +36,6 @@ final class FakeDrag: NSObject, @preconcurrency NSDraggingInfo {
 
     var draggedImageLocation: NSPoint { draggingLocation }
     var draggedImage: NSImage? { nil }
-    func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
     func slideDraggedImage(to screenPoint: NSPoint) {}
     func resetSpringLoading() {}
     func enumerateDraggingItems(
