@@ -62,6 +62,36 @@ fn names_can_be_exchanged_in_every_way() {
 }
 
 #[test]
+fn small_jobs_follow_each_other() {
+    let world = World::new();
+    let folder = world.path("a");
+    // The first one takes much longer than those that follow it.
+    let many: Vec<String> = (0..300).map(|i| format!("many {i}")).collect();
+    for name in many.iter().map(String::as_str).chain(["old", "next"]) {
+        world.write(format!("a/{name}"), name);
+    }
+    let new: Vec<String> = many.iter().map(|name| format!("{name} new")).collect();
+    let mut changes: Vec<(&str, &str)> = many.iter().zip(&new).map(|(a, b)| (&**a, &**b)).collect();
+    changes.push(("old", "older"));
+    let jobs = [
+        rename(world.engine(), &folder, &changes),
+        // This name is free only when the first job is over.
+        rename(world.engine(), &folder, &[("next", "old")]),
+        world.engine().make_file(&folder, "next".into()).unwrap(),
+    ];
+    for job in jobs {
+        world.done(job);
+    }
+    assert_eq!(read(folder.join("old")), "next");
+    assert_eq!(read(folder.join("next")), "");
+    for name in ["next", "next", "many 0"] {
+        assert_eq!(world.engine().undo_label().unwrap().first_name, name);
+        world.done(world.engine().undo().unwrap());
+    }
+    assert_eq!(names_in(&folder).len(), 302);
+}
+
+#[test]
 fn a_new_name_never_hits_another_file() {
     let world = World::new();
     let folder = world.path("a");

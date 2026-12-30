@@ -27,9 +27,32 @@ use super::types::{
 use super::volume::{SystemVolumes, Volumes};
 use crate::archive;
 
-/// How long turning back waits for small jobs that are about to end. It must not be felt, also when
-/// a disk hangs.
+/// How long a small job and turning back wait for small jobs that are about to end. It must not be
+/// felt, also when a disk hangs.
 const ABOUT_TO_END: Duration = Duration::from_millis(250);
+
+/// A job that is usually over before anybody sees it.
+fn is_small(kind: JobKind) -> bool {
+    matches!(
+        kind,
+        JobKind::Rename
+            | JobKind::MakeFolder
+            | JobKind::MakeFile
+            | JobKind::WriteFile
+            | JobKind::Mode
+            | JobKind::Undo
+            | JobKind::Redo
+    )
+}
+
+/// Waits until the small ones of these jobs have ended, but not long.
+fn let_small_ones_end(jobs: &[Arc<Job>]) {
+    let until = Instant::now() + ABOUT_TO_END;
+    let ends_soon = |job: &Arc<Job>| is_small(job.kind) && matches!(job.state(), JobState::Running);
+    while Instant::now() < until && jobs.iter().any(ends_soon) {
+        thread::sleep(Duration::from_millis(1));
+    }
+}
 
 /// What the engine needs to know about the program and the system.
 pub struct Config {
@@ -530,31 +553,10 @@ impl Engine {
         lock(&self.shared.history).label(Way::Redo)
     }
 
-    /// A new name can be seen in its folder before its job has ended. Whoever turns back at that
-    /// moment means this change and not the one before.
-    fn let_small_jobs_end(&self) {
-        let is_small = |kind| {
-            matches!(
-                kind,
-                JobKind::Rename
-                    | JobKind::MakeFolder
-                    | JobKind::MakeFile
-                    | JobKind::WriteFile
-                    | JobKind::Mode
-                    | JobKind::Undo
-                    | JobKind::Redo
-            )
-        };
-        let until = Instant::now() + ABOUT_TO_END;
-        let ends_soon =
-            |job: &Arc<Job>| is_small(job.kind) && matches!(job.state(), JobState::Running);
-        while Instant::now() < until && self.all_jobs().iter().any(ends_soon) {
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-
     fn turn_back(&self, way: Way, step: Option<u64>) -> Option<JobId> {
-        self.let_small_jobs_end();
+        // A new name can be seen in its folder before its job has ended. Whoever turns back at that
+        // moment means this change and not the one before.
+        let_small_ones_end(&self.all_jobs());
         let entry = lock(&self.shared.history).take(way, step)?;
         let label = entry.label();
         let mut job = Job::new(
@@ -594,8 +596,25 @@ impl Engine {
             return None;
         }
         let (id, job) = (job.id, Arc::new(job));
-        lock(&self.jobs).push(job.clone());
-        self.work_on(job, task);
+        let before = {
+            let mut jobs = lock(&self.jobs);
+            let before = if is_small(job.kind) {
+                jobs.clone()
+            } else {
+                Vec::new()
+            };
+            jobs.push(job.clone());
+            before
+        };
+        let shared = self.shared.clone();
+        self.spawn(move || {
+            // Two small changes in a row belong together: the second may take a name that the first one
+            // gives up, and it is the first one to be turned back.
+            let_small_ones_end(&before);
+            drop(before);
+            run(&shared, &job, task);
+        });
+        self.shared.bell.ring();
         Some(id)
     }
 
