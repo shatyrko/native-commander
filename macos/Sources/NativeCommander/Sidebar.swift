@@ -64,7 +64,7 @@ final class Sidebar: NSViewController {
         outline.target = self
         outline.action = #selector(clicked(_:))
         outline.sidebar = self
-        outline.registerForDraggedTypes([.fileURL, Self.favoriteType])
+        outline.registerForDraggedTypes(Drops.types + [Self.favoriteType])
         outline.setAccessibilityLabel("Places")
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 400))
         scroll.documentView = outline

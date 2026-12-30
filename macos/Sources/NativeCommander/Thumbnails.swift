@@ -12,6 +12,8 @@ final class Thumbnails {
         /// The longest side in points.
         let side: Int
         let scale: CGFloat
+        /// It is in an archive and has to be taken out first.
+        var isPacked = false
     }
 
     struct Picture {
@@ -45,6 +47,8 @@ final class Thumbnails {
 
     private static let mostWanted = 300
     private static let mostRunning = 6
+    /// Bytes of a file in an archive that is unpacked for its picture.
+    private nonisolated static let mostUnpacked: UInt64 = 64 << 20
     /// Between these sizes a picture is only made smaller, so that zooming does not make it again and again.
     private static let sides = [32, 64, 96, 128, 192, 256, 384]
 
@@ -95,10 +99,23 @@ final class Thumbnails {
         }
     }
 
+    /// What could not be read before can perhaps be read now: an archive got its password.
+    func tryAgain() { kept.removeAllObjects() }
+
     private nonisolated static func make(_ wish: Wish) async -> Made {
+        guard wish.isPacked else { return await make(wish, from: wish.path) }
+        let copy = await Paths.inBackground {
+            try? Archives.takeOutForMyself(wish.path, atMost: mostUnpacked)
+        }
+        guard let copy else { return Made() }
+        defer { try? FileManager.default.removeItem(atPath: copy) }
+        return await make(wish, from: copy)
+    }
+
+    private nonisolated static func make(_ wish: Wish, from file: String) async -> Made {
         await withCheckedContinuation { continuation in
             let request = QLThumbnailGenerator.Request(
-                fileAt: URL(fileURLWithPath: wish.path),
+                fileAt: URL(fileURLWithPath: file),
                 size: CGSize(width: wish.side, height: wish.side), scale: wish.scale,
                 representationTypes: .all)
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {

@@ -82,7 +82,7 @@ extension MainWindowController {
             use(store.settings, in: pane)
             pane.table.filter(filterText)
         }
-        while panes.count > count { panes.removeLast().stopWatching() }
+        while panes.count > count { panes.removeLast().end() }
     }
 
     func addPane() {
@@ -102,7 +102,7 @@ extension MainWindowController {
         guard panes.count > 1, panes.indices.contains(index) else { return }
         var new = arrangement
         new.removePane(index)
-        panes.remove(at: index).stopWatching()
+        panes.remove(at: index).end()
         // The next one has the keys, or the last one if there is no next.
         if activeIndex > index { activeIndex -= 1 }
         activeIndex = min(activeIndex, panes.count - 1)

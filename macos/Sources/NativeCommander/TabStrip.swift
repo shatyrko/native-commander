@@ -25,7 +25,7 @@ final class TabStrip: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(Drops.types)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("Tabs")
     }

@@ -126,9 +126,12 @@ class WindowTestCase: XCTestCase {
                 XCTFail("No such key: \(text)", file: file, line: line)
                 continue
             }
-            let target = window.attachedSheet ?? window
+            var target = window
+            while let sheet = target.attachedSheet { target = sheet }
             if target.performKeyEquivalent(with: event) { continue }
-            if let item = item(for: key, in: NSApplication.shared.mainMenu), let action = item.action {
+            if let item = item(for: key, in: NSApplication.shared.mainMenu), let action = item.action,
+                (item as? CommandItem)?.validateMenuItem(item) != false
+            {
                 // The menu bar asks the active window, and a program that runs tests has none.
                 if let target = item.target {
                     _ = target.perform(action, with: item)

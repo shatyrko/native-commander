@@ -32,6 +32,8 @@ final class SheetWindow: NSWindow {
     var yesKeys: [Key] = []
     var onYes: () -> Void = {}
 
+    func end() { sheetParent?.endSheet(self) }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let key = Key(event), yesKeys.contains(key) {
             onYes()

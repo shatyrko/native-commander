@@ -28,7 +28,7 @@ final class PathBar: NSView, NSTextFieldDelegate {
         control.bar = self
         control.setAccessibilityLabel("Path")
         addSubview(control)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(Drops.types)
         // The path control would take what is dropped as a new path for itself.
         control.unregisterDraggedTypes()
     }

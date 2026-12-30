@@ -50,6 +50,12 @@ final class Pane: NSObject {
     private var foundWhileHeld = false
     private var typing: Task<Void, Never>?
     var search: SearchBar { view.search }
+    /// The folder that is being read just now, which may be in an archive.
+    private var beingRead: String?
+    /// Return on an archive shows what is in it.
+    var isArchiveOpened = true
+    /// The archive that is shown, or in which the folder lies; empty for an ordinary folder.
+    var archive: String { table.listing?.archive ?? "" }
 
     /// A folder was read, or it was not, with the reason.
     var onOpened: (String?) -> Void = { _ in }
@@ -60,6 +66,8 @@ final class Pane: NSObject {
     /// A person went from one folder to another, but not back or forward.
     var onMove: (_ from: String, _ to: String) -> Void = { _, _ in }
     var onSelectionChange: () -> Void = {}
+    /// Somebody wants to give the password of the archive that this path leads to or into.
+    var onUnlock: (String) -> Void = { _ in }
 
     private static let historyLength = 100
     /// So many searches keep what they have found while the person is elsewhere.
@@ -77,6 +85,7 @@ final class Pane: NSObject {
             self?.open(folder, cursor: name)
         }
         columns.onFolders = { [weak self] in self?.watchFolders() }
+        columns.info.onUnlock = { [weak self] in self?.onUnlock($0) }
 
         table.onFocus = { [weak self] in self?.onActivate() }
         table.onOpen = { [weak self] in self?.activate($0) }
@@ -132,7 +141,10 @@ final class Pane: NSObject {
         view.strip.folderOfTab = { [weak self] index in
             self.flatMap { $0.tabs.indices.contains(index) ? $0.tabs[index].folder : nil }
         }
-        watcher.onChange = { [weak self] in self?.changedOnDisk($0) }
+        watcher.onChange = { [weak self] path in
+            guard let self else { return }
+            if path == archive { archiveChanged() } else { changedOnDisk(path) }
+        }
     }
 
     var folder: String { tabs[current].folder }
@@ -177,8 +189,12 @@ final class Pane: NSObject {
     private func activate(_ id: UInt32) {
         guard let listing = table.listing, let file = listing.entry(id) else { return }
         let path = joined(folder, listing.path(of: id))
+        let isPacked = listing.isPacked(id)
+        // An archive in an archive has to be taken out first, so it goes to its program.
+        let isArchive =
+            isArchiveOpened && !isPacked && !file.isFolderLike && Archives.isName(nameOf(file.name))
         // A program is a folder too, but nobody wants to look inside when they start it.
-        if file.isFolderLike, !NSWorkspace.shared.isFilePackage(atPath: path) {
+        if isArchive || (file.isFolderLike && (isPacked || !NSWorkspace.shared.isFilePackage(atPath: path))) {
             open(path)
         } else {
             onOpenFile(path)
@@ -195,27 +211,49 @@ final class Pane: NSObject {
         wantedCursor = cursor
         wantedScroll = scroll
         forgetRequests()
+        beingRead = folder
         // Before reading, or a file that appears meanwhile would be missed.
         watcher.watch([folder])
         let now = request
         Task { [weak self] in
             // Only when it takes long: a text that flashes up says nothing.
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let self, now == request, isReading, table.folder != folder else { return }
-            table.show(nil, folder: folder)
-            view.showMessage("Reading Folder…")
+            repeat { try? await Task.sleep(for: .milliseconds(300)) } while self?.sayThatItReads(now) == true
         }
         Task { [weak self] in
             let opened = await Listing.open(path: folder)
             guard let self, now == request else { return }
+            if case .failure(let failure) = opened.result, failure.kind == .stopped {
+                // Another pane has gone away from the same archive.
+                load(folder, cursor: wantedCursor, scroll: wantedScroll)
+                return
+            }
+            beingRead = nil
             present(folder, opened)
         }
         onFolderChange()
         onStateChange()
     }
 
+    /// Says whether there will be more to say.
+    private func sayThatItReads(_ asked: Int) -> Bool {
+        guard asked == request, isReading, tabs[current].search == nil else { return false }
+        if table.folder != folder { table.show(nil, folder: folder) }
+        guard table.listing == nil else { return false }
+        // A large archive has to be read from its beginning to its end.
+        let share = Archives.progress(folder)
+        view.showMessage(share.map { "Reading Archive… \(Int($0 * 100)) %" } ?? "Reading Folder…")
+        return true
+    }
+
+    /// Nobody waits any more for an archive that is still being read.
+    private func stopReading() {
+        if let beingRead { Archives.stopReading(beingRead) }
+        beingRead = nil
+    }
+
     /// Whatever was asked for before is about something else now.
     private func forgetRequests() {
+        stopReading()
         request += 1
         isReading = true
         expectedCursor = nil
@@ -277,7 +315,13 @@ final class Pane: NSObject {
             view.showMessage("\(name) Does Not Exist", detail: shortPath(folder))
         case .notAFolder:
             view.showMessage("\(name) Is Not a Folder", detail: shortPath(folder))
-        case .other:
+        case .locked:
+            view.showMessage(
+                "This Archive Is Protected by a Password", detail: "Even the names in it are locked.",
+                buttons: [
+                    ("Enter Password…", { [weak self] in if let self { onUnlock(folder) } })
+                ])
+        case .other, .stopped:
             view.showMessage("This Folder Cannot Be Read", detail: failure.message)
         }
     }
@@ -323,6 +367,15 @@ final class Pane: NSObject {
         if let path, let name = inside(of: folder, path) { table.setCursor(name) }
     }
 
+    /// All that is shown comes from this one file.
+    private func archiveChanged() {
+        let archive = archive
+        reread()
+        for folder in columns.folders where folder == archive || Archives.contains(archive, folder) {
+            changedOnDisk(folder)
+        }
+    }
+
     private func changedOnDisk(_ changed: String) {
         if table.isHeldStill {
             changedWhileHeld.insert(changed)
@@ -353,7 +406,11 @@ final class Pane: NSObject {
             let opened = await Listing.open(path: changed)
             guard let self, now == request else { return }
             refreshing.remove(changed)
-            refreshed(changed, opened)
+            if case .failure(let failure) = opened.result, failure.kind == .stopped {
+                refresh(changed)
+            } else {
+                refreshed(changed, opened)
+            }
         }
     }
 
@@ -390,7 +447,7 @@ final class Pane: NSObject {
         let path = listing.path(of: id)
         if table.mode == .columns {
             let inside = joined(folder, path)
-            if !NSWorkspace.shared.isFilePackage(atPath: inside) { open(inside) }
+            if listing.isPacked(id) || !NSWorkspace.shared.isFilePackage(atPath: inside) { open(inside) }
             return
         }
         let (now, full) = (request, joined(folder, path))
@@ -414,13 +471,23 @@ final class Pane: NSObject {
 
     private func watchFolders() {
         guard let listing = table.listing else { return }
-        watcher.watch(
-            Set(
-                (shown == nil ? [folder] : []) + listing.openedFolders.map { joined(folder, listing.path(of: $0)) }
-                    + columns.folders))
+        let folders = Set(
+            (shown == nil ? [folder] : []) + listing.openedFolders.map { joined(folder, listing.path(of: $0)) }
+                + columns.folders)
+        let archive = archive
+        if archive.isEmpty {
+            watcher.watch(folders)
+        } else {
+            watcher.watch(
+                folders.filter { $0 != archive && !Archives.contains(archive, $0) }, files: [archive])
+        }
     }
 
-    func stopWatching() { watcher.stop() }
+    /// Before the pane goes away.
+    func end() {
+        stopReading()
+        watcher.stop()
+    }
 
     // MARK: Going around
 
@@ -821,12 +888,17 @@ final class Pane: NSObject {
 enum Paths {
     /// A disk that does not answer lets this wait, so it is asked in the background.
     static func isFolder(_ path: String) async -> Bool {
+        await inBackground {
+            var isFolder: ObjCBool = false
+            let isThere = FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
+            return isThere && isFolder.boolValue
+        }
+    }
+
+    /// The threads of Swift tasks must not wait for a disk, so this uses a queue that is made for waiting.
+    static func inBackground<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                var isFolder: ObjCBool = false
-                let isThere = FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
-                continuation.resume(returning: isThere && isFolder.boolValue)
-            }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
         }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// Every command with its place in the menu bar and its keys, and the menus of the right mouse button.
 extension MainWindowController {
@@ -28,6 +29,7 @@ extension MainWindowController {
         addViewCommands()
         addPaneCommands()
         addGoCommands()
+        protectArchives()
     }
 
     private var hasCursor: () -> Bool {
@@ -35,6 +37,10 @@ extension MainWindowController {
     }
     private var hasChosen: () -> Bool {
         { [weak self] in self?.table.listing?.marks.count ?? 0 > 0 }
+    }
+    /// The Finder knows nothing of what is in an archive.
+    private var hasChosenOnDisk: () -> Bool {
+        { [weak self] in self?.table.listing?.marks.count ?? 0 > 0 && self?.table.isChoicePacked == false }
     }
 
     func command(
@@ -92,11 +98,16 @@ extension MainWindowController {
                 }.possible(hasCursor),
                 nil,
                 command("file.info", "Get Info", "info.circle", "cmd+i") { $0.showInfo() }
-                    .possible(hasCursor),
+                    .possible(hasChosenOnDisk),
                 command("file.reveal", "Show in Finder", "", "") { window in
                     NSWorkspace.shared.activateFileViewerSelecting(
                         window.table.chosenPaths.map { URL(fileURLWithPath: $0) })
-                }.possible(hasChosen),
+                }.possible(hasChosenOnDisk),
+            ])
+        addArchiveCommands()
+        commands.add(
+            "File",
+            [
                 nil,
                 command("file.trash", "Move to Trash", "trash", "cmd+delete f8 forwarddelete") {
                     $0.trash($0.table.chosenPaths)
@@ -339,7 +350,7 @@ extension MainWindowController {
     private func add(_ ids: [String?], to menu: NSMenu) {
         for id in ids {
             if let command = id.flatMap({ commands[$0] }) {
-                menu.addItem(CommandItem(command, in: commands))
+                if !command.isForbidden() { menu.addItem(CommandItem(command, in: commands)) }
             } else if id == nil, menu.items.last?.isSeparatorItem == false {
                 menu.addItem(.separator())
             }
@@ -363,40 +374,60 @@ extension MainWindowController {
             add(["tab.new", "go.refresh", "edit.copyFolderPath"], to: menu)
             return menu
         }
-        let paths = table.chosenPaths
+        let (paths, isPacked) = (table.chosenPaths, table.isChoicePacked)
+        let name = table.cursorID.flatMap { table.listing?.entry($0) }.map { nameOf($0.name) } ?? ""
         add(["go.open"], to: menu)
+        if paths.count == 1, cursorFolder == nil, !isPacked {
+            // An archive can be opened in two ways.
+            let isArchive = Archives.isName(name)
+            if Archives.mayBeArchive(name) || (isArchive && !store.settings.archivesOpened) {
+                add(["go.inside"], to: menu)
+            } else if isArchive {
+                add(["file.openOutside"], to: menu)
+            }
+        }
         if let first = paths.first {
             let with = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
             with.submenu = openWithMenu(paths, first)
-            menu.addItem(with)
-            if paths.count == 1, NSWorkspace.shared.isFilePackage(atPath: first) {
+            if !isPacked || cursorFolder == nil { menu.addItem(with) }
+            if paths.count == 1, !isPacked, NSWorkspace.shared.isFilePackage(atPath: first) {
                 menu.addItem(item("Show Package Contents") { [weak self] in self?.active.open(first) })
             }
         }
         if cursorFolder != nil, paths.count == 1 { add(["tab.newFromFolder", "go.inOther"], to: menu) }
         add([nil, "file.copy", "file.move", "file.copyHere", "file.rename", nil], to: menu)
-        add(["file.view", "file.info"], to: menu)
-        let share = NSSharingServicePicker(items: paths.map { URL(fileURLWithPath: $0) })
-        menu.addItem(share.standardShareMenuItem)
+        if !chosenArchives.isEmpty { add(["archive.extractHere", "archive.extract"], to: menu) }
+        add(["archive.create", nil, "file.view"], to: menu)
+        if !isPacked {
+            add(["file.info"], to: menu)
+            let share = NSSharingServicePicker(items: paths.map { URL(fileURLWithPath: $0) })
+            menu.addItem(share.standardShareMenuItem)
+        }
         add([nil, "edit.copy", "edit.cut", "edit.paste", "edit.copyPath", "edit.copyName", nil], to: menu)
-        let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
-        tags.submenu = tagsMenu(paths)
-        menu.addItem(tags)
+        if !isPacked {
+            let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
+            tags.submenu = tagsMenu(paths)
+            menu.addItem(tags)
+        }
         add(["mark.extension", nil, "file.trash"], to: menu)
         return menu
     }
 
     private func openWithMenu(_ paths: [String], _ first: String) -> NSMenu {
         let menu = NSMenu()
-        let urls = paths.map { URL(fileURLWithPath: $0) }
-        let usual = NSWorkspace.shared.urlForApplication(toOpen: urls[0])
-        var apps = NSWorkspace.shared.urlsForApplications(toOpen: urls[0])
+        let (space, url) = (NSWorkspace.shared, URL(fileURLWithPath: first))
+        var usual = space.urlForApplication(toOpen: url)
+        var apps = space.urlsForApplications(toOpen: url)
+        if table.isChoicePacked, let type = UTType(filenameExtension: url.pathExtension) {
+            // There is no such file for the system yet, so it can only go by the kind.
+            (usual, apps) = (space.urlForApplication(toOpen: type), space.urlsForApplications(toOpen: type))
+        }
         if let usual { apps = [usual] + apps.filter { $0 != usual } }
         for (index, app) in apps.enumerated() {
             let name = FileManager.default.displayName(atPath: Paths.of(app))
             let isUsual = index == 0 && usual != nil
             let item = ActionItem(isUsual ? "\(name) (default)" : name) { [weak self] in
-                self?.open(urls, with: app)
+                self?.open(paths, with: app)
             }
             let icon = NSWorkspace.shared.icon(forFile: Paths.of(app))
             icon.size = NSSize(width: 16, height: 16)
@@ -405,7 +436,7 @@ extension MainWindowController {
             if isUsual, apps.count > 1 { menu.addItem(.separator()) }
         }
         if !apps.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(ActionItem("Other…") { [weak self] in self?.chooseApp(for: urls) })
+        menu.addItem(ActionItem("Other…") { [weak self] in self?.chooseApp(for: paths) })
         return menu
     }
 

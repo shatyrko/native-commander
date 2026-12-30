@@ -12,6 +12,8 @@ final class Operations {
 
     enum Transfer: UInt32 {
         case copy, move
+        /// The sources are archives, and what is in them is copied.
+        case unpack
     }
 
     enum Relation: UInt8 {
@@ -60,7 +62,7 @@ final class Operations {
 
     enum Trouble: UInt8 {
         case intoItself, alreadyThere, nameNotPossible, sameName, unreadable, tooLarge, notAFile
-        case missing, noTrash
+        case missing, noTrash, leadsOut, locked, notAnArchive
     }
 
     struct Problem {
@@ -94,10 +96,14 @@ final class Operations {
         let conflictCount: Int
         /// Without an answer.
         let openCount: Int
+
+        /// An archive that needs a password. Without it, only what is not locked comes out.
+        var lockedArchive: String? { problems.first { $0.kind == .locked }?.path }
     }
 
     enum JobKind: UInt8 {
-        case copy, move, trash, delete, rename, makeFolder, makeFile, undo, redo
+        case copy, move, trash, delete, rename, makeFolder, makeFile, undo, redo, unpack, pack, writeFile
+        case mode
     }
 
     enum JobState: UInt8 {
@@ -125,7 +131,7 @@ final class Operations {
 
     struct Failure: Identifiable {
         enum Kind: UInt8 {
-            case system, noTrash, changed, taken, notPossible, missing
+            case system, noTrash, changed, taken, notPossible, missing, locked, damaged
         }
 
         let id: Int
@@ -315,7 +321,7 @@ final class Operations {
     func giveUsualAnswers(_ plan: PlanID, version: UInt64, _ kind: Transfer) {
         answerAll(plan, version: version, .identical, .skip)
         answerAll(plan, version: version, .bothFolders, .merge)
-        if kind == .copy {
+        if kind != .move {
             answerAll(plan, version: version, .sameItem, .keepBoth)
         }
     }
@@ -327,6 +333,12 @@ final class Operations {
     /// Where there is no trash, nothing can be replaced before the person has agreed to this.
     func allowReplacingForGood(_ plan: PlanID) {
         nc_plan_allow_replacing_for_good(engine, plan, true)
+    }
+
+    /// Compares again, after an archive got its password. The answers are forgotten.
+    func lookAgain(_ plan: PlanID) {
+        nc_plan_look_again(engine, plan)
+        changes += 1
     }
 
     func drop(_ plan: PlanID) {
@@ -376,6 +388,30 @@ final class Operations {
         let (parent, name) = (Array(parent.utf8), Array(name.utf8))
         let job = nc_engine_make_file(engine, parent, parent.count, name, name.count, &error)
         return job == 0 ? message(of: error) : nil
+    }
+
+    /// Makes an archive; the numbers are those of the core. `replace`: what has the name now goes to the
+    /// trash, and otherwise the archive gets a free name. 0 if this is impossible.
+    func pack(
+        _ sources: [String], into folder: String, name: String, password: String, format: UInt32,
+        level: UInt32, replace: Bool, problem: inout String
+    ) -> JobID {
+        var error = NcError()
+        let list = bytes(sources)
+        let (folder, name, key) = (Array(folder.utf8), Array(name.utf8), Array(password.utf8))
+        let job = nc_engine_pack(
+            engine, list, list.count, folder, folder.count, name, name.count, key, key.count, format, level,
+            replace, &error)
+        problem = job == 0 ? message(of: error) : ""
+        return job
+    }
+
+    /// A name for a new archive of these things, without its ending.
+    static func proposedName(_ sources: [String]) -> String {
+        let list = Array(sources.map { Array($0.utf8) }.joined(separator: [0]))
+        let name = nc_pack_proposed_name(list, list.count)
+        defer { nc_bytes_free(name) }
+        return String(decoding: UnsafeBufferPointer(start: name.data, count: name.length), as: UTF8.self)
     }
 
     @discardableResult

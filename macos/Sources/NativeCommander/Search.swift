@@ -209,10 +209,12 @@ final class Search {
         }
         isListing = true
         listedVersion = progress.version
-        let handle = handle
+        let (handle, folder) = (handle, folder)
         Task { [weak self] in
             let stopwatch = Stopwatch()
-            let listing = await Self.inBackground { Listing(taking: nc_search_listing(handle.raw)) }
+            let listing = await Paths.inBackground {
+                Listing(taking: nc_search_listing(handle.raw), archive: Archives.of(folder))
+            }
             guard let self else { return }
             isListing = false
             wasListed = true
@@ -227,7 +229,7 @@ final class Search {
     func lookAgain() {
         let handle = handle
         Task { [weak self] in
-            await Self.inBackground { nc_search_look_again(handle.raw) }
+            await Paths.inBackground { nc_search_look_again(handle.raw) }
             self?.goOn()
         }
     }
@@ -238,12 +240,6 @@ final class Search {
         let (before, after) = (Array(from.utf8), Array(to.utf8))
         nc_search_renamed(handle.raw, before, before.count, after, after.count)
         goOn()
-    }
-
-    private nonisolated static func inBackground<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
-        }
     }
 }
 

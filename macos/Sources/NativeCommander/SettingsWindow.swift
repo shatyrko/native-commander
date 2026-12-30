@@ -56,6 +56,7 @@ private struct GeneralPage: View {
                 Toggle("Reopen last tabs at startup", isOn: $store.settings.restoreTabs)
                 Toggle("Show hidden files", isOn: $store.settings.hiddenShown)
                 Toggle("Show recent folders in the sidebar", isOn: $store.settings.recentShown)
+                Toggle("Open archives like folders", isOn: $store.settings.archivesOpened)
             }
             Section {
                 Picker("Return key", selection: $store.settings.returnKey) {

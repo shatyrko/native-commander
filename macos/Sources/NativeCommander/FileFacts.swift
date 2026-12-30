@@ -1,11 +1,14 @@
 import AppKit
 import CoreServices
+import UniformTypeIdentifiers
 
 /// What the system knows about a file, without looking into it.
 struct FileFacts: Sendable, Equatable {
     var path: String
     var exists = false
     var isFolder = false
+    /// It is in an archive, which knows only its size and its date.
+    var isPacked = false
     /// "PDF document"
     var kind = ""
     /// Where a link goes.
@@ -40,7 +43,10 @@ struct FileFacts: Sendable, Equatable {
     private static func look(at path: String) -> FileFacts {
         var facts = FileFacts(path: path)
         var about = stat()
-        guard lstat(path, &about) == 0 else { return facts }
+        guard lstat(path, &about) == 0 else {
+            // On the way to it is a file, and that may be an archive.
+            return errno == ENOTDIR ? packed(path) : facts
+        }
         facts.exists = true
         if about.st_mode & S_IFMT == S_IFLNK {
             facts.leadsTo = try? FileManager.default.destinationOfSymbolicLink(atPath: path)
@@ -61,6 +67,19 @@ struct FileFacts: Sendable, Equatable {
         facts.tags = Tags.names(of: path)
         facts.from = Tags.list("com.apple.metadata:kMDItemWhereFroms", of: path).first { !$0.isEmpty }
         facts.more = known(path)
+        return facts
+    }
+
+    private static func packed(_ path: String) -> FileFacts {
+        var facts = FileFacts(path: path)
+        guard let listing = try? Listing(path: parentOf(path)), let id = listing.find(nameOf(path)),
+            let row = listing.entry(id)
+        else { return facts }
+        (facts.exists, facts.isPacked, facts.isFolder) = (true, true, row.isFolderLike)
+        facts.size = UInt64(clamping: row.size ?? 0)
+        facts.modified = row.modified
+        let type = row.isFolderLike ? UTType.folder : row.fileExtension.flatMap { UTType(filenameExtension: $0) }
+        facts.kind = (type?.localizedDescription).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
         return facts
     }
 

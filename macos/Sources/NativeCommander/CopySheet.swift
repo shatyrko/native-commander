@@ -25,6 +25,10 @@ final class CopyModel {
     @ObservationIgnored private var answered: UInt64?
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored private var isOver = false
+    /// The person goes on without the password of an archive.
+    @ObservationIgnored private var isWithoutLocked = false
+    /// It wanted to start, but this archive needs a password. `unlocked` or `skipLocked` is the answer.
+    @ObservationIgnored var onLocked: (String) -> Void = { _ in }
     /// The number of the job, or 0 if a person has left it.
     @ObservationIgnored var onEnd: (Operations.JobID) -> Void = { _ in }
 
@@ -49,7 +53,15 @@ final class CopyModel {
     }
 
     var folder: String { typedPath(destination, from: from) }
-    var verb: String { kind == .copy ? "Copy" : "Move" }
+    var verb: String {
+        switch kind {
+        case .copy: "Copy"
+        case .move: "Move"
+        case .unpack: "Extract"
+        }
+    }
+    /// What comes out of an archive gets its name from there.
+    var hasName: Bool { sources.count == 1 && kind != .unpack }
     var isPossible: Bool { refusal.isEmpty && plan?.state != .failed }
     var isCounting: Bool { plan?.state == .counting }
     var needsAnswers: Bool { (plan?.openCount ?? 0) > 0 }
@@ -70,7 +82,7 @@ final class CopyModel {
     private func makePlan() {
         later?.cancel()
         later = nil
-        let newName = sources.count == 1 && name != nameOf(sources[0]) ? name : ""
+        let newName = hasName && name != nameOf(sources[0]) ? name : ""
         var problem = ""
         if id == 0 {
             id = operations.plan(kind, sources, to: folder, newName: newName, problem: &problem)
@@ -131,9 +143,24 @@ final class CopyModel {
         guard isPossible, let plan else { return }
         if plan.state == .counting {
             isStarting = true
+        } else if let locked = plan.lockedArchive, !isWithoutLocked {
+            onLocked(locked)
         } else if !needsAnswers {
             end(operations.start(id))
         }
+    }
+
+    /// The password was right: everything is compared again, and then it starts.
+    func unlocked() {
+        guard !isOver else { return }
+        operations.lookAgain(id)
+        isStarting = true
+        look()
+    }
+
+    func skipLocked() {
+        isWithoutLocked = true
+        go()
     }
 
     func cancel() {
@@ -167,7 +194,7 @@ struct CopySheet: View {
                     Text("To").foregroundStyle(.secondary)
                     TextField("Folder", text: $model.destination).focused($focus, equals: .destination)
                 }
-                if model.sources.count == 1 {
+                if model.hasName {
                     GridRow {
                         Text("Name").foregroundStyle(.secondary)
                         TextField("Name", text: $model.name).focused($focus, equals: .name)

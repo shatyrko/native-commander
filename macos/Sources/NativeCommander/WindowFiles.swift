@@ -8,6 +8,17 @@ extension MainWindowController {
     // MARK: Opening
 
     func openFile(_ path: String) {
+        withFiles([path]) { [weak self] files in
+            self?.openOutside(files[0])
+            if files != [path] { self?.sayThatItIsACopy() }
+        }
+    }
+
+    private func sayThatItIsACopy() {
+        bar.say("This is a copy. Changes do not go back into the archive")
+    }
+
+    private func openOutside(_ path: String) {
         NSWorkspace.shared.open(
             URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration()
         ) { _, error in
@@ -18,7 +29,14 @@ extension MainWindowController {
         }
     }
 
-    func open(_ urls: [URL], with app: URL) {
+    func open(_ paths: [String], with app: URL) {
+        withFiles(paths) { [weak self] files in
+            self?.open(files.map { URL(fileURLWithPath: $0) }, inside: app)
+            if files != paths { self?.sayThatItIsACopy() }
+        }
+    }
+
+    private func open(_ urls: [URL], inside app: URL) {
         NSWorkspace.shared.open(
             urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()
         ) { _, error in
@@ -27,14 +45,14 @@ extension MainWindowController {
         }
     }
 
-    func chooseApp(for urls: [URL]) {
+    func chooseApp(for paths: [String]) {
         guard let window else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.prompt = "Open"
         panel.beginSheetModal(for: window) { [weak self] answer in
-            if answer == .OK, let app = panel.url { self?.open(urls, with: app) }
+            if answer == .OK, let app = panel.url { self?.open(paths, with: app) }
         }
     }
 
@@ -45,7 +63,7 @@ extension MainWindowController {
         if store.settings.editor.isEmpty {
             openFile(path)
         } else {
-            open([URL(fileURLWithPath: path)], with: URL(fileURLWithPath: store.settings.editor))
+            open([path], with: URL(fileURLWithPath: store.settings.editor))
         }
     }
 
@@ -75,7 +93,7 @@ extension MainWindowController {
     // MARK: Copying and moving
 
     func transferToOther(_ kind: Operations.Transfer) {
-        transfer(kind, table.chosenPaths, to: other.folder, ask: store.settings.askBeforeCopy)
+        transfer(kind, table.chosenPaths, to: folderForCopies, ask: store.settings.askBeforeCopy)
     }
 
     /// `ask`: show the plan first. Without it a window opens only if something has to be decided.
@@ -84,7 +102,7 @@ extension MainWindowController {
         let model = CopyModel(operations, kind, sources, to: folder)
         let isSameFolder = sources.allSatisfy { parentOf($0) == folder }
         // Nobody sees where files go in these cases, so the plan is always shown.
-        if ask || isSameFolder || isOnePane {
+        if ask || isSameFolder || isOnePane || other === active {
             show(model)
         } else {
             startQuietly(model)
@@ -97,6 +115,7 @@ extension MainWindowController {
             self?.quiet.removeAll { $0 === model }
             if job != 0 { self?.transferStarted() }
         }
+        model.onLocked = { [weak self, weak model] in self?.unlock($0, for: model) }
         model.go()
         lookAtQuiet()
     }
@@ -122,8 +141,15 @@ extension MainWindowController {
             store.settings.askBeforeCopy = $0
         }
         let window = present(CopySheet(model: model, isAsking: isAsking))
-        window.yesKeys = commands[model.kind == .copy ? "file.copy" : "file.move"]?.keys ?? []
+        let command =
+            switch model.kind {
+            case .copy: "file.copy"
+            case .move: "file.move"
+            case .unpack: "archive.extract"
+            }
+        window.yesKeys = commands[command]?.keys ?? []
         window.onYes = { [weak model] in model?.go() }
+        model.onLocked = { [weak self, weak model] in self?.unlock($0, for: model) }
         model.onEnd = { [weak self, weak window] job in
             self?.sheet = nil
             if let window { self?.window?.endSheet(window) }
@@ -132,19 +158,31 @@ extension MainWindowController {
         }
     }
 
-    /// Shows a view as a sheet of this window.
+    /// A copy wanted to start, but this archive needs a password.
+    private func unlock(_ archive: String, for model: CopyModel?) {
+        // A window with the plan stays open when nobody knows the password.
+        let isQuiet = quiet.contains { $0 === model }
+        askForPassword(
+            archive, skip: { [weak model] in model?.skipLocked() },
+            cancelled: { [weak model] in if isQuiet { model?.cancel() } }
+        ) { [weak model] in model?.unlocked() }
+    }
+
+    /// Shows a view as a sheet of this window, or of the sheet that is open already.
     @discardableResult
     func present(_ view: some View) -> SheetWindow {
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.preferredContentSize]
         let sheet = SheetWindow(contentViewController: controller)
         sheet.styleMask = [.titled]
-        window?.beginSheet(sheet)
+        var host = window
+        while let next = host?.attachedSheet { host = next }
+        host?.beginSheet(sheet)
         return sheet
     }
 
     /// The person goes on with other files meanwhile, so the selection goes down to one file.
-    private func transferStarted() {
+    func transferStarted() {
         guard let cursor = table.cursorPath, table.listing?.marks.count ?? 0 > 1 else { return }
         table.setCursor(cursor)
     }
@@ -158,7 +196,14 @@ extension MainWindowController {
     func putOnClipboard(cut: Bool) {
         let paths = table.chosenPaths
         guard !paths.isEmpty else { return }
-        Clipboard.put(paths, cut: cut)
+        let packed: Set<String>
+        if let listing = table.listing, table.isChoicePacked {
+            packed = Set(
+                listing.chosen.filter(listing.isPacked).map { joined(table.folder, listing.path(of: $0)) })
+        } else {
+            packed = []
+        }
+        Clipboard.put(paths, packed: packed, cut: cut)
         updateCut()
     }
 
@@ -172,7 +217,7 @@ extension MainWindowController {
         let paths = Clipboard.paths
         guard !paths.isEmpty else { return }
         let folder = active.folder
-        let moves = moving || Clipboard.isCut
+        let moves = (moving || Clipboard.isCut) && !Clipboard.hasPacked
         if moves {
             // They are used up, and pasting them once more would only fail.
             Clipboard.clear()
@@ -382,6 +427,7 @@ extension MainWindowController {
             if let renamed, !isFailed { pane.renamed(renamed.from, renamed.to) }
             pane.lookAgain()
         }
+        if job.kind == .pack { archiveMade(job) }
         let first = job.failures.first
         switch job.kind {
         case .rename, .makeFolder, .makeFile:
@@ -480,6 +526,7 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
     /// The preview goes with the cursor.
     func selectionChanged() {
         followCursor()
+        if !outside.isEmpty { forgetOutside(but: table.chosenPaths) }
         if isQuickLookOpen, QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
     }
 
@@ -499,7 +546,49 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewed.count }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        previewed.indices.contains(index) ? URL(fileURLWithPath: previewed[index]) as NSURL : nil
+        guard previewed.indices.contains(index) else { return nil }
+        let path = previewed[index]
+        if let listing = table.listing, table.isChoicePacked {
+            let chosen = listing.chosen
+            if chosen.indices.contains(index), listing.isPacked(chosen[index]) { return outsidePreview(of: path) }
+        }
+        return URL(fileURLWithPath: path) as NSURL
+    }
+
+    /// What Quick Look shows of a file in an archive: a copy, as soon as there is one.
+    private func outsidePreview(of path: String) -> OutsidePreview {
+        if let known = outside[path] { return known }
+        let item = OutsidePreview(path)
+        outside[path] = item
+        let goOn = item.goOn
+        Task { [weak self] in
+            let taken = await Paths.inBackground {
+                Result { try Archives.takeOut(path, atMost: FilesOutside.largest, goOn) }
+            }
+            guard let self, outside[path] === item else { return }
+            switch taken {
+            case .success(let copy):
+                item.place = URL(fileURLWithPath: copy)
+                if isQuickLookOpen { QLPreviewPanel.shared().reloadData() }
+            case .failure(let error as Archives.Failure) where error.isLocked && isQuickLookOpen:
+                QLPreviewPanel.shared().orderOut(nil)
+                askForPassword(path) { [weak self] in
+                    self?.showAgain()
+                    self?.toggleQuickLook()
+                }
+            case .failure:
+                break
+            }
+        }
+        return item
+    }
+
+    /// The person looks at something else now.
+    func forgetOutside(but paths: [String] = []) {
+        for (path, item) in outside where !paths.contains(path) {
+            item.goOn.stop()
+            outside[path] = nil
+        }
     }
 
     /// The keys of the preview move the cursor in the list.
@@ -517,4 +606,16 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
     {
         table.cursorIconOnScreen ?? .zero
     }
+}
+
+/// A file in an archive for Quick Look, which shows that it is waiting until there is a copy.
+final class OutsidePreview: NSObject, QLPreviewItem {
+    let goOn = Archives.GoOn()
+    var place: URL?
+    private let name: String
+
+    init(_ path: String) { name = nameOf(path) }
+
+    var previewItemURL: URL! { place }
+    var previewItemTitle: String! { name }
 }

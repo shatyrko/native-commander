@@ -10,16 +10,35 @@ final class FolderWatcher {
     private nonisolated(unsafe) var stream: FSEventStreamRef?
     /// The folders by the path that macOS uses for them, which is without links.
     private var folders: [String: String] = [:]
+    /// Single files such as an archive, and how they looked last, by the folder that they are in.
+    private var files: [String: [String: Look]] = [:]
+    private var watched: (folders: Set<String>, files: Set<String>) = ([], [])
+
+    private struct Look: Equatable {
+        var number: UInt64 = 0
+        var size: Int64 = 0
+        var seconds = 0
+        var nanos = 0
+
+        init(_ path: String) {
+            var about = stat()
+            guard stat(path, &about) == 0 else { return }
+            (number, size) = (about.st_ino, about.st_size)
+            (seconds, nanos) = (about.st_mtimespec.tv_sec, about.st_mtimespec.tv_nsec)
+        }
+    }
 
     deinit {
         Self.end(stream)
     }
 
-    func watch(_ paths: Set<String>) {
-        guard paths != Set(folders.values) else { return }
+    func watch(_ paths: Set<String>, files single: Set<String> = []) {
+        guard watched != (paths, single) else { return }
         stop()
+        watched = (paths, single)
         folders = Dictionary(paths.map { (Self.realPath($0), $0) }, uniquingKeysWith: { a, _ in a })
-        guard !folders.isEmpty else { return }
+        for file in single { files[Self.realPath(parentOf(file)), default: [:]][file] = Look(file) }
+        guard !folders.isEmpty || !files.isEmpty else { return }
 
         var context = FSEventStreamContext()
         context.info = Unmanaged.passUnretained(self).toOpaque()
@@ -42,7 +61,7 @@ final class FolderWatcher {
             }
         }
         stream = FSEventStreamCreate(
-            nil, callback, &context, Array(folders.keys) as CFArray,
+            nil, callback, &context, Array(Set(folders.keys).union(files.keys)) as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2,
             FSEventStreamCreateFlags(
                 kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer
@@ -53,7 +72,7 @@ final class FolderWatcher {
     }
 
     func stop() {
-        folders = [:]
+        (folders, files, watched) = ([:], [:], ([], []))
         Self.end(stream)
         stream = nil
     }
@@ -66,13 +85,16 @@ final class FolderWatcher {
     }
 
     private func changed(_ paths: Set<String>, everything: Bool) {
-        let found =
-            everything
-            ? Set(folders.values)
-            : Set(
-                paths.compactMap { path in
-                    folders[path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path]
-                })
+        let paths = Set(paths.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 })
+        var found = Set(everything ? Array(folders.values) : paths.compactMap { folders[$0] })
+        for (folder, known) in files where everything || paths.contains(folder) {
+            for (file, before) in known {
+                let now = Look(file)
+                guard now != before else { continue }
+                files[folder]?[file] = now
+                found.insert(file)
+            }
+        }
         found.forEach(onChange)
     }
 

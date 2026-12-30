@@ -177,7 +177,7 @@ final class FileTable: NSObject {
     }
 
     static let draggedTypes: [NSPasteboard.PasteboardType] =
-        [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
+        Drops.types + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
 
     // MARK: List, icons, columns
 
@@ -401,7 +401,7 @@ final class FileTable: NSObject {
         guard let listing else { return RowContents() }
         guard let file = listing[row] else { return expectedContents(index: row - listing.count) }
         let path = joined(folder, listing.path(of: file.id))
-        icons.want(path)
+        if !listing.isPacked(file.id) { icons.want(path) }
         var contents = RowContents()
         for column in Column.usual { contents.texts[column] = text(of: file, in: column) }
         if rows != .folder, let found = listing.found(file.id) {
@@ -433,11 +433,14 @@ final class FileTable: NSObject {
                 .init(image: $0, isContents: false)
             }
         }
+        let isPacked = listing.isPacked(file.id)
+        // Of an archive that has to be unpacked from its beginning, only the icons are shown.
+        let isPossible = !isPacked || (!file.isFolderLike && listing.isQuick(file.id))
         let wish = Thumbnails.Wish(
             path: joined(folder, listing.path(of: file.id)),
             stamp: "\(file.size ?? -1) \(file.modified?.timeIntervalSince1970 ?? 0)",
-            side: Thumbnails.side(for: side), scale: scale)
-        return icons.thumbnails.find(wish)
+            side: Thumbnails.side(for: side), scale: scale, isPacked: isPacked)
+        return (isPossible ? icons.thumbnails.find(wish) : nil)
             ?? icons.largeIcon(for: file).map { .init(image: $0, isContents: false) }
     }
 
@@ -526,6 +529,12 @@ final class FileTable: NSObject {
         return listing.chosen.map { joined(folder, listing.path(of: $0)) }
     }
 
+    /// Whether something of it lies in an archive, where nothing can be changed.
+    var isChoicePacked: Bool {
+        guard let listing else { return false }
+        return !listing.archive.isEmpty || listing.marks.packed > 0
+    }
+
     /// Every other change of the marks goes through here.
     func changeMarks(_ change: (Listing) -> Void) {
         guard let listing else { return }
@@ -578,7 +587,7 @@ final class FileTable: NSObject {
             return
         }
         let row = cursorRow
-        guard let listing, let file = listing[row] else { return }
+        guard let listing, let file = listing[row], !listing.isPacked(file.id) else { return }
         scroll(to: row)
         let now = name(of: file)
         let field = RenameField(name: now, path: joined(folder, listing.path(of: file.id)), font: font)
@@ -866,10 +875,11 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
         dragged(row: row)
     }
 
-    func dragged(row: Int) -> NSURL? {
+    func dragged(row: Int) -> (any NSPasteboardWriting)? {
         guard let listing, let file = listing[row] else { return nil }
-        return NSURL(
-            fileURLWithPath: joined(folder, listing.path(of: file.id)), isDirectory: file.isFolderLike)
+        let path = joined(folder, listing.path(of: file.id))
+        if listing.isPacked(file.id) { return PackedPromise(path: path, isFolder: file.isFolderLike) }
+        return NSURL(fileURLWithPath: path, isDirectory: file.isFolderLike)
     }
 
     func tableView(
@@ -888,9 +898,9 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
     }
 
     func dragEnded(_ operation: NSDragOperation) {
-        let paths = chosenPaths
+        let (paths, isPacked) = (chosenPaths, isChoicePacked)
         holdStill(false)
-        if operation == .delete { onDragToTrash(paths) }
+        if operation == .delete, !isPacked { onDragToTrash(paths) }
     }
 
     // MARK: Dropping in
@@ -899,7 +909,7 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
         _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
         proposedDropOperation operation: NSTableView.DropOperation
     ) -> NSDragOperation {
-        guard listing != nil else { return [] }
+        guard canTake else { return [] }
         // On a folder, or anywhere else into the folder that is shown.
         let point = tableView.convert(info.draggingLocation, from: nil)
         let over = tableView.row(at: point)
@@ -915,7 +925,11 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
         accept(info, row: row)
     }
 
+    /// Nothing can be put into an archive.
+    var canTake: Bool { listing?.archive.isEmpty == true }
+
     func accept(_ info: any NSDraggingInfo, row: Int) -> Bool {
+        guard canTake else { return false }
         let target = dropFolder(row: row)
         return Drops.accept(info, into: target) { [weak self] paths, moving in
             self?.onDrop(paths, target, moving)
@@ -931,24 +945,27 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
 /// What happens to files that are dropped somewhere, by the rules of the Finder.
 @MainActor
 enum Drops {
+    static let types: [NSPasteboard.PasteboardType] = [.fileURL, FilesOutside.type]
+
     static func paths(_ info: any NSDraggingInfo) -> [String] {
-        let urls = info.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-        return (urls as? [URL] ?? []).map(Paths.of)
+        FilesOutside.paths(on: info.draggingPasteboard)
     }
 
     /// On the same disk they move, to another one they are copied. Option always copies, Command always
     /// moves.
     static func operation(for info: any NSDraggingInfo, into folder: String) -> NSDragOperation {
         let allowed = info.draggingSourceOperationMask
+        if Archives.isFull(folder) { return [] }
         guard let first = paths(info).first else {
             // Files that do not exist yet, such as a picture out of Photos.
             return allowed.contains(.copy) ? .copy : []
         }
         if first == folder || inside(of: first, folder) != nil { return [] }
         let held = NSEvent.modifierFlags
+        // Out of an archive nothing can be moved.
         let wantsMove =
-            held.contains(.command) || (!held.contains(.option) && isSameDisk(first, folder))
+            !FilesOutside.arePacked(on: info.draggingPasteboard)
+            && (held.contains(.command) || (!held.contains(.option) && isSameDisk(first, folder)))
         if wantsMove, allowed.contains(.move) || allowed.contains(.generic) {
             // Where they are already.
             return parentOf(first) == folder ? [] : .move

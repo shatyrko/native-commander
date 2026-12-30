@@ -40,8 +40,16 @@ final class MainWindowController: NSWindowController {
     var settingsWindow: SettingsWindow?
     var palette: Palette?
     var sheet: CopyModel?
+    var packSheet: PackModel?
+    var passwordSheet: PasswordModel?
     /// Plans without a window, until everything about them is known.
     var quiet: [CopyModel] = []
+    /// Archives that are being made, with the pane that shall show them and where its cursor was.
+    var packing: [Operations.JobID: (pane: Pane, cursor: String?)] = [:]
+    /// Files are being unpacked for another program.
+    var takingOut: Archives.GoOn?
+    /// Files in archives that Quick Look shows, by their paths.
+    var outside: [String: OutsidePreview] = [:]
     var mayQuitNow = false
     private var isStarted = false
     private lazy var workspaceMenu = FillingMenu { [weak self] in self?.fillWorkspaceMenu($0) }
@@ -77,6 +85,8 @@ final class MainWindowController: NSWindowController {
         window.commands = commands
         applySettings()
         observeFiles()
+        if store.isKept { Archives.keepCopies(in: joined(store.folder, "taken-out")) }
+        FilesOutside.onRefusal = { [weak self] in self?.outsideRefused($0) }
     }
 
     @available(*, unavailable)
@@ -115,7 +125,8 @@ final class MainWindowController: NSWindowController {
         let actions = JobActions(
             answer: { [weak self] in self?.answerQuestions(of: $0) },
             reveal: { [weak self] in self?.reveal($0) },
-            remove: { [weak self] in self?.askToRemove($0) })
+            remove: { [weak self] in self?.askToRemove($0) },
+            unlock: { [weak self] in self?.unlock($0, $1) })
         let view = NSHostingView(rootView: JobBar(model: bar, actions: actions))
         // Its size comes from the window and not the other way round.
         view.sizingOptions = []
@@ -135,7 +146,7 @@ final class MainWindowController: NSWindowController {
         }
         pane.onOpened = { [weak self, weak pane] error in
             guard let self, let pane else { return }
-            if error == nil { remember(pane.folder) }
+            if error == nil, pane.archive.isEmpty { remember(pane.folder) }
             updateExpected()
             if pane === active { onOpened(error) }
         }
@@ -149,6 +160,7 @@ final class MainWindowController: NSWindowController {
             if let pane { self?.moved(pane, from: from, to: to) }
         }
         pane.onOpenFile = { [weak self] in self?.openFile($0) }
+        pane.onUnlock = { [weak self] in self?.unlock($0) }
         pane.onStateChange = { [weak self] in self?.saveState() }
         pane.onSelectionChange = { [weak self, weak pane] in
             if let self, pane === active { selectionChanged() }
@@ -178,6 +190,7 @@ final class MainWindowController: NSWindowController {
             }
             self?.showFolderInTitle()
         }
+        for model in [preview, inspector] { model.onUnlock = { [weak self] in self?.unlock($0) } }
         sidebar.onOpen = { [weak self] in self?.active.open($0) }
         sidebar.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
         sidebar.onKeysReturned = { [weak self] in self?.active.takeKeys() }
@@ -232,7 +245,10 @@ final class MainWindowController: NSWindowController {
 
     /// The title bar draws the icon of the folder, so it has to wait for the icon service too.
     private func showFolderInTitle() {
-        let url = URL(fileURLWithPath: active.folder, isDirectory: true)
+        // In an archive it is the icon of that, which can be dragged away like a folder.
+        let folder = active.folder
+        let archive = Archives.isName(nameOf(folder)) ? folder : Archives.named(in: folder)
+        let url = URL(fileURLWithPath: archive ?? folder, isDirectory: archive == nil)
         if icons.isServiceReady, window?.representedURL != url { window?.representedURL = url }
     }
 
@@ -260,8 +276,11 @@ final class MainWindowController: NSWindowController {
         isStarted = false
         store.saveNow()
         if store.isKept { visits.save() }
-        panes.forEach { $0.stopWatching() }
+        panes.forEach { $0.end() }
+        takingOut?.stop()
+        forgetOutside()
         operations.close()
+        if store.isKept { Archives.removeCopies() }
     }
 
     func use(_ settings: Settings, in pane: Pane) {
@@ -269,6 +288,7 @@ final class MainWindowController: NSWindowController {
         pane.table.use(textSize: settings.textSize, striped: settings.striped)
         pane.columns.updateLooks(textSize: settings.textSize, hiddenShown: settings.hiddenShown)
         pane.isTabStripAlways = settings.tabStripAlways
+        pane.isArchiveOpened = settings.archivesOpened
         pane.view.style = settings.paneStyle
     }
 
@@ -323,7 +343,13 @@ final class MainWindowController: NSWindowController {
             return true
         }
         guard let command = commands.command(for: key) else { return false }
-        if !commands.run(command) { NSSound.beep() }
+        if !commands.run(command) {
+            if command.isPossible(), command.isForbidden() {
+                bar.say("Files inside an archive cannot be changed")
+            } else {
+                NSSound.beep()
+            }
+        }
         return true
     }
 }
@@ -420,7 +446,7 @@ private final class CommandToolbarItem: NSToolbarItem {
 
 extension MainWindowController: NSSharingServicePickerToolbarItemDelegate {
     func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
-        table.chosenPaths.map { URL(fileURLWithPath: $0) }
+        table.isChoicePacked ? [] : table.chosenPaths.map { URL(fileURLWithPath: $0) }
     }
 }
 

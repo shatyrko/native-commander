@@ -5,11 +5,16 @@ import AppKit
 @MainActor
 enum Clipboard {
     private static var cutCount = -1
+    /// Unpacks what is on the clipboard when another program wants it.
+    private static var unpacker: PackedOnClipboard?
 
-    static func put(_ paths: [String], cut: Bool) {
+    /// `packed`: those of them that are in an archive.
+    static func put(_ paths: [String], packed: Set<String> = [], cut: Bool) {
         let board = NSPasteboard.general
         board.clearContents()
-        board.writeObjects(paths.map { URL(fileURLWithPath: $0) as NSURL })
+        unpacker = packed.isEmpty ? nil : PackedOnClipboard(paths.filter(packed.contains))
+        let ordinary = paths.filter { !packed.contains($0) }.map { URL(fileURLWithPath: $0) as NSURL }
+        board.writeObjects(ordinary + (unpacker?.items() ?? []))
         cutCount = cut ? board.changeCount : -1
     }
 
@@ -20,15 +25,15 @@ enum Clipboard {
     }
 
     static var hasFiles: Bool {
-        NSPasteboard.general.canReadObject(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        hasPacked
+            || NSPasteboard.general.canReadObject(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
 
-    static var paths: [String] {
-        let urls = NSPasteboard.general.readObjects(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-        return (urls as? [URL] ?? []).map(Paths.of)
-    }
+    static var paths: [String] { FilesOutside.paths(on: .general) }
+
+    /// Whether some of them are in an archive, out of which nothing can be moved.
+    static var hasPacked: Bool { FilesOutside.arePacked(on: .general) }
 
     /// Whether what is there now was cut here. It ends when another program puts something there.
     static var isCut: Bool { NSPasteboard.general.changeCount == cutCount }

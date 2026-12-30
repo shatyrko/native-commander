@@ -43,6 +43,10 @@ enum Texts {
         case .makeFile: over ? "Created file \(what)" : "Creating file \(what)"
         case .undo: over ? "Undone: \(what)" : "Undoing: \(what)"
         case .redo: over ? "Redone: \(what)" : "Redoing: \(what)"
+        case .unpack: over ? "Extracted \(what)" : "Extracting \(what)"
+        case .pack: over ? "Compressed \(what)" : "Compressing \(what)"
+        case .writeFile: over ? "Created file \(what)" : "Creating file \(what)"
+        case .mode: over ? "Changed permissions of \(what)" : "Changing permissions of \(what)"
         }
     }
 
@@ -57,6 +61,10 @@ enum Texts {
         case .rename: "Rename of \(what)"
         case .makeFolder: "New Folder \(what)"
         case .makeFile: "New File \(what)"
+        case .unpack: "Extraction of \(what)"
+        case .pack: "Compression of \(what)"
+        case .writeFile: "New File \(what)"
+        case .mode: "Permissions of \(what)"
         case .undo, .redo: what
         }
     }
@@ -133,6 +141,9 @@ enum Texts {
             case .notAFile: "\(who) is not a regular file and will be skipped."
             case .missing: "\(who) no longer exists."
             case .noTrash: "This disk has no Trash: replaced files are deleted permanently."
+            case .leadsOut: "\(who) leads out of the archive and will be skipped."
+            case .locked: "\(who) needs a password."
+            case .notAnArchive: "\(who) is not an archive or is damaged and will be skipped."
             }
         }
     }

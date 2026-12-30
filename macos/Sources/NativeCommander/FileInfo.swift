@@ -1,6 +1,7 @@
 import AppKit
 import QuickLookUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the inspector, the last column and the preview tell about: one file, several, or none.
 @MainActor
@@ -12,7 +13,17 @@ final class FileInfoModel {
         case words(String, [String], symbol: String)
     }
 
+    /// Where that what is in the file can be read.
+    enum Contents: Equatable {
+        /// The file itself, or a copy of one that is in an archive.
+        case at(String)
+        case unpacking
+        case locked
+        case not(String)
+    }
+
     private(set) var shown = Shown.nothing
+    private(set) var contents = Contents.unpacking
     private(set) var digest: FolderDigest?
     /// Grows when the file was changed, so that its contents are shown again.
     private(set) var version = 0
@@ -20,6 +31,12 @@ final class FileInfoModel {
     var areContentsShown = true
     @ObservationIgnored private(set) var path: String?
     @ObservationIgnored private var request = 0
+    @ObservationIgnored private var takingOut: Archives.GoOn?
+    /// Somebody wants to give the password of the archive in which this file is.
+    @ObservationIgnored var onUnlock: (String) -> Void = { _ in }
+
+    /// Bytes. Nobody wants to wait for a look at a larger file in an archive.
+    private static let mostUnpacked: UInt64 = 512 << 20
 
     /// The file before it stays on the screen until this one was read.
     func show(_ path: String) {
@@ -35,10 +52,13 @@ final class FileInfoModel {
 
     private func present(_ facts: FileFacts) {
         if case .file(let before) = shown, before.path == facts.path {
-            if before == facts, digest?.isDone != true { return }
+            // Of a file in an archive perhaps nobody wanted to see the contents, or there was no password.
+            let isOpen = facts.isPacked && takingOut == nil && (contents == .locked || contents == .unpacking)
+            if before == facts, digest?.isDone != true, !isOpen { return }
             if before.modified != facts.modified || before.size != facts.size { version += 1 }
         }
-        if !facts.isFolder || !facts.exists {
+        findContents(facts)
+        if !facts.isFolder || !facts.exists || facts.isPacked {
             digest = nil
         } else if digest?.folder != facts.path || digest?.isDone == true {
             digest = FolderDigest(facts.path, .notFar)
@@ -46,7 +66,43 @@ final class FileInfoModel {
         shown = .file(facts)
     }
 
+    /// A file in an archive has to be taken out before anybody can look into it.
+    private func findContents(_ facts: FileFacts) {
+        takingOut?.stop()
+        takingOut = nil
+        guard facts.isPacked, !facts.isFolder else {
+            contents = .at(facts.path)
+            return
+        }
+        guard areContentsShown else {
+            contents = .unpacking
+            return
+        }
+        let (goOn, path, most) = (Archives.GoOn(), facts.path, Self.mostUnpacked)
+        takingOut = goOn
+        Task { [weak self] in
+            // Mostly it is quicker than this, and then nothing flickers.
+            try? await Task.sleep(for: .milliseconds(150))
+            if let self, takingOut === goOn { contents = .unpacking }
+        }
+        Task { [weak self] in
+            let taken = await Paths.inBackground { Result { try Archives.takeOut(path, atMost: most, goOn) } }
+            guard let self, takingOut === goOn else { return }
+            takingOut = nil
+            switch taken {
+            case .success(let copy): contents = .at(copy)
+            case .failure(let error as Archives.Failure) where error.isLocked: contents = .locked
+            case .failure(let error as Archives.Failure) where error.isTooLarge:
+                contents = .not("Too large to show it from an archive. Copy it out first.")
+            case .failure(let error):
+                contents = .not((error as? Archives.Failure)?.message ?? error.localizedDescription)
+            }
+        }
+    }
+
     func say(_ title: String, _ lines: [String] = [], symbol: String = "") {
+        takingOut?.stop()
+        takingOut = nil
         request += 1
         path = nil
         digest = nil
@@ -62,7 +118,7 @@ final class FileInfoModel {
         func date(_ date: Date?) -> String? { date?.formatted(date: .abbreviated, time: .shortened) }
         add("Link to", file.leadsTo)
         add("Where", shortPath(parentOf(file.path)))
-        if file.isFolder { add("Inside", inside) }
+        if file.isFolder, !file.isPacked { add("Inside", inside) }
         if !file.isFolder, file.size >= 1000 { add("Bytes", Texts.count(file.size)) }
         facts += file.more
         add("Created", date(file.created))
@@ -71,7 +127,9 @@ final class FileInfoModel {
         add("Tags", file.tags.joined(separator: ", "))
         add("From", file.from)
         add("Owner", file.owner)
-        add("Access", "\(FileFacts.letters(file.mode))  \(String(file.mode, radix: 8))")
+        if !file.isPacked {
+            add("Access", "\(FileFacts.letters(file.mode))  \(String(file.mode, radix: 8))")
+        }
         return facts
     }
 
@@ -87,7 +145,9 @@ final class FileInfoModel {
 
     /// "PDF document · 2 MB"
     func summary(of file: FileFacts) -> String {
-        let size: UInt64? = file.isFolder ? digest?.facts?.bytes : file.size
+        // An archive does not always say how large a file will be.
+        let size: UInt64? =
+            file.isFolder ? digest?.facts?.bytes : file.isPacked && file.size == 0 ? nil : file.size
         return [file.kind, size.map(Texts.size)].compactMap { $0 }.filter { !$0.isEmpty }
             .joined(separator: " · ")
     }
@@ -132,15 +192,21 @@ struct FileInfoPage: View {
     @ViewBuilder
     private func picture(_ file: FileFacts, height: CGFloat) -> some View {
         if file.exists, !file.isFolder, model.areContentsShown {
-            Contents(path: file.path, version: model.version, style: .compact).frame(height: height)
+            ContentsView(model: model, style: .compact).frame(height: height)
         } else if file.exists {
             HStack {
                 Spacer()
-                Image(nsImage: NSWorkspace.shared.icon(forFile: file.path))
+                Image(nsImage: icon(of: file))
                     .resizable().interpolation(.high).frame(width: 96, height: 96)
                 Spacer()
             }
         }
+    }
+
+    private func icon(of file: FileFacts) -> NSImage {
+        guard file.isPacked else { return NSWorkspace.shared.icon(forFile: file.path) }
+        let type = UTType(filenameExtension: (file.path as NSString).pathExtension)
+        return NSWorkspace.shared.icon(for: file.isFolder ? .folder : type ?? .data)
     }
 
     private func lines(_ file: FileFacts) -> some View {
@@ -186,7 +252,7 @@ struct PreviewPage: View {
             .padding(.horizontal, 12).frame(height: 34)
             Divider()
             if let file, file.exists, !file.isFolder {
-                Contents(path: file.path, version: model.version, style: .normal)
+                ContentsView(model: model, style: .normal)
             } else {
                 FileInfoPage(model: model)
             }
@@ -198,8 +264,35 @@ struct PreviewPage: View {
     }
 }
 
+/// What is in a file, or why it cannot be shown.
+private struct ContentsView: View {
+    let model: FileInfoModel
+    let style: QLPreviewViewStyle
+
+    var body: some View {
+        switch model.contents {
+        case .at(let path):
+            QuickLookView(path: path, version: model.version, style: style)
+        case .unpacking:
+            words { ProgressView().controlSize(.small) }
+        case .locked:
+            words {
+                Text("This File Is Protected by a Password")
+                Button("Enter Password…") { if let path = model.path { model.onUnlock(path) } }
+            }
+        case .not(let reason):
+            words { Text(reason).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func words<V: View>(@ViewBuilder _ what: () -> V) -> some View {
+        VStack(spacing: 10) { what() }.multilineTextAlignment(.center).padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 /// What is in a file, as Quick Look shows it.
-private struct Contents: NSViewRepresentable {
+private struct QuickLookView: NSViewRepresentable {
     let path: String
     let version: Int
     let style: QLPreviewViewStyle

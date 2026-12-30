@@ -5,9 +5,11 @@ import SwiftUI
 @Observable
 final class JobBarModel {
     let operations: Operations
-    /// Something has worked, and perhaps it can be undone. It goes away by itself.
+    /// Something has worked, and perhaps it can be undone. Or it only says why nothing happens. It goes away
+    /// by itself.
     struct Notice {
         let text: String
+        var symbol = "checkmark.circle.fill"
         var undo: (@MainActor () -> Void)?
     }
     private(set) var notice: Notice?
@@ -26,6 +28,9 @@ final class JobBarModel {
     }
     var others: Int { operations.jobs.count { $0.isActive } - (job?.isActive == true ? 1 : 0) }
     var isUseful: Bool { job != nil || notice != nil }
+
+    /// Not about something that is done.
+    func say(_ text: String) { show(Notice(text: text, symbol: "info.circle")) }
 
     func show(_ notice: Notice) {
         self.notice = notice
@@ -50,6 +55,8 @@ struct JobActions {
     var answer: (Operations.JobID) -> Void
     var reveal: (Operations.Job) -> Void
     var remove: ([String]) -> Void
+    /// Asks for the password of an archive that a job could not read.
+    var unlock: (Operations.JobID, String) -> Void
 }
 
 struct JobBar: View {
@@ -63,7 +70,8 @@ struct JobBar: View {
             if let job = model.job {
                 line(job)
             } else if let notice = model.notice {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Image(systemName: notice.symbol)
+                    .foregroundStyle(notice.symbol.hasPrefix("checkmark") ? Color.green : .secondary)
                 Text(notice.text).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if let undo = notice.undo {
@@ -134,6 +142,8 @@ private struct JobButtons: View {
             let withoutTrash = job.failures.filter { $0.kind == .noTrash }.map(\.path)
             if !withoutTrash.isEmpty {
                 Button("Delete Permanently…") { actions.remove(withoutTrash) }
+            } else if let locked = job.failures.first(where: { $0.kind == .locked }), job.canRetry {
+                Button("Enter Password…") { actions.unlock(job.id, locked.path) }
             } else if job.canRetry {
                 Button("Retry Failed") { operations.retryFailed(job.id) }
             }

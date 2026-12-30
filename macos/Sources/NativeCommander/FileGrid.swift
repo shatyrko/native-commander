@@ -202,7 +202,7 @@ extension FileGrid: NSCollectionViewDataSource, NSCollectionViewDelegate {
         proposedIndexPath proposedDropIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
         dropOperation proposedDropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>
     ) -> NSDragOperation {
-        guard files.listing != nil else { return [] }
+        guard files.canTake else { return [] }
         if let row = folderRow(draggingInfo) {
             proposedDropIndexPath.pointee = NSIndexPath(forItem: row, inSection: 0)
             proposedDropOperation.pointee = .on

@@ -9,7 +9,7 @@ import Foundation
 final class Listing: @unchecked Sendable {
     struct Failure: Error {
         enum Kind {
-            case notFound, notPermitted, notAFolder, other
+            case notFound, notPermitted, notAFolder, locked, stopped, other
         }
 
         let message: String
@@ -23,6 +23,8 @@ final class Listing: @unchecked Sendable {
 
     /// Nothing after the listing was given to another one.
     private var handle: OpaquePointer?
+    /// The archive that this folder is, or in which it lies; empty for an ordinary folder.
+    let archive: String
 
     /// Reads the folder on this thread, which may take long.
     init(path: String) throws {
@@ -34,18 +36,22 @@ final class Listing: @unchecked Sendable {
                 case NC_ERROR_NOT_FOUND.rawValue: .notFound
                 case NC_ERROR_PERMISSION_DENIED.rawValue: .notPermitted
                 case NC_ERROR_NOT_A_FOLDER.rawValue: .notAFolder
+                case NC_ERROR_LOCKED.rawValue: .locked
+                case NC_ERROR_STOPPED.rawValue: .stopped
                 // "Operation not permitted" is how macOS protects the folders of a person.
                 default: error.os_code == EPERM ? .notPermitted : .other
                 }
             throw Failure(message: error.text, kind: kind)
         }
         self.handle = handle
+        archive = Archives.of(path)
     }
 
     /// What a search has found. The handle belongs to this object from now on.
-    init?(taking handle: OpaquePointer?) {
+    init?(taking handle: OpaquePointer?, archive: String) {
         guard let handle else { return nil }
         self.handle = handle
+        self.archive = archive
     }
 
     deinit {
@@ -100,6 +106,15 @@ final class Listing: @unchecked Sendable {
     func entry(_ id: UInt32) -> FileRow? {
         var raw = NcRow()
         return nc_listing_entry(handle, id, &raw) ? FileRow(raw) : nil
+    }
+
+    /// Whether the entry lies in an archive, where it can be read but not changed. A search finds such
+    /// entries next to ordinary ones.
+    func isPacked(_ id: UInt32) -> Bool { nc_listing_is_packed(handle, id) }
+
+    /// Whether a file can be read without unpacking all that is before it in its archive.
+    func isQuick(_ id: UInt32) -> Bool {
+        Archives.isQuick(archive.isEmpty ? Archives.named(in: "/" + path(of: id)) ?? "" : archive)
     }
 
     func showHidden(_ shown: Bool) {
@@ -190,11 +205,13 @@ final class Listing: @unchecked Sendable {
     struct Marks {
         let count: Int
         let bytes: UInt64
+        /// How many of them lie in an archive.
+        let packed: Int
     }
 
     var marks: Marks {
         let marks = nc_listing_marks(handle)
-        return Marks(count: marks.count, bytes: marks.bytes)
+        return Marks(count: marks.count, bytes: marks.bytes, packed: marks.packed)
     }
 
     /// Exactly these rows, and nothing that the filter hides: a person works with what can be seen.

@@ -37,6 +37,12 @@ struct Settings: Codable, Equatable {
     var showDone = true
     /// The path of a program; empty for the one that macOS uses for a file.
     var editor = ""
+    /// Return on an archive shows what is in it. Otherwise it goes to its program.
+    var archivesOpened = true
+    /// How the last archive was made: the numbers of `PackModel`.
+    var packFormat: UInt32 = 0
+    var packLevel: UInt32 = 1
+    var packToOther = false
     var favorites = Settings.usualFavorites
     var workspaces: [Workspace] = []
     /// The keys of a command that differ from the usual ones.
@@ -62,6 +68,10 @@ struct Settings: Codable, Equatable {
         from.read(.askBeforeTrash, into: &askBeforeTrash)
         from.read(.showDone, into: &showDone)
         from.read(.editor, into: &editor)
+        from.read(.archivesOpened, into: &archivesOpened)
+        from.read(.packFormat, into: &packFormat)
+        from.read(.packLevel, into: &packLevel)
+        from.read(.packToOther, into: &packToOther)
         from.read(.favorites, into: &favorites)
         from.read(.workspaces, into: &workspaces)
         from.read(.keys, into: &keys)

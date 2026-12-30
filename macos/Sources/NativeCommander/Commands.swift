@@ -14,6 +14,8 @@ final class Command {
     fileprivate let action: () -> Void
 
     var isPossible: () -> Bool = { true }
+    /// Whether it would change something in an archive.
+    private(set) var isForbidden: () -> Bool = { false }
     /// For commands that switch something on and off.
     var isOn: (() -> Bool)?
     /// A title that says more than the usual one, such as "Undo Copy of “photo.jpg”".
@@ -36,6 +38,12 @@ final class Command {
     func possible(_ check: @escaping () -> Bool) -> Command {
         isPossible = check
         return self
+    }
+
+    /// One more reason why this cannot be done now.
+    func forbid(_ check: @escaping () -> Bool) {
+        let before = isForbidden
+        isForbidden = { before() || check() }
     }
 
     func on(_ check: @escaping () -> Bool) -> Command {
@@ -104,7 +112,9 @@ final class Commands {
 
     func command(for key: Key) -> Command? { byKey[key] }
 
-    func isPossible(_ command: Command) -> Bool { !isBlocked() && command.isPossible() }
+    func isPossible(_ command: Command) -> Bool {
+        !isBlocked() && command.isPossible() && !command.isForbidden()
+    }
 
     /// False if the command cannot do anything now.
     @discardableResult
