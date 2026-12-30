@@ -9,7 +9,7 @@ on:
       mac:
         description: Only the window for macOS, on this computer
         type: choice
-        options: ["", macos-26, macos-15]
+        options: ["", macos-26, macos-15, macos-26-intel, macos-15-intel]
 
 permissions:
   contents: read
