@@ -70,7 +70,7 @@ impl From<&Problem> for NcError {
 
 /// # Safety
 /// `error` is null or writable.
-unsafe fn tell(error: *mut NcError, what: NcError) {
+pub(crate) unsafe fn tell(error: *mut NcError, what: NcError) {
     if !error.is_null() {
         // SAFETY: promised by the caller; the old value is not read.
         unsafe { error.write(what) };
@@ -79,7 +79,7 @@ unsafe fn tell(error: *mut NcError, what: NcError) {
 
 /// # Safety
 /// `path` is null or points to `length` bytes that stay readable as long as the result is used.
-unsafe fn path_of<'a>(path: *const u8, length: usize) -> &'a Path {
+pub(crate) unsafe fn path_of<'a>(path: *const u8, length: usize) -> &'a Path {
     // SAFETY: the same promise.
     Path::new(OsStr::from_bytes(unsafe { bytes(path, length) }))
 }

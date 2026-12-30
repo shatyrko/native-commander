@@ -426,6 +426,16 @@ fn locked_files() {
 #[test]
 fn files_that_are_not_quite_right() {
     let shelf = Shelf::new();
+    // As somebody would write it by hand.
+    let simple = b"%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>> endobj
+4 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>> endobj
+trailer <</Root 1 0 R>>
+";
+    let simple = shelf.put("simple.pdf", simple);
+    assert_eq!(Pdf::open(&simple, "").unwrap().page_count(), 2);
     let mut bytes = Vec::new();
     book("a").save_to(&mut bytes).unwrap();
     let opens = |bytes: &[u8]| {
@@ -447,6 +457,21 @@ fn files_that_are_not_quite_right() {
     // The list of all objects is somewhere else, or not there at all.
     opens(&[&bytes[..list], b"startxref\n12\n%%EOF"].concat());
     opens(&bytes[..last(b"endobj") + 6]);
+    // But not if a page is missing, or what is on it.
+    let refuses = |bytes: &[u8]| {
+        let path = shelf.put("odd.pdf", bytes);
+        assert!(matches!(Pdf::open(&path, ""), Err(Problem::Broken)));
+    };
+    for word in [b"(a4)".as_slice(), b"/Contents"] {
+        let mut without = bytes[..last(b"endobj") + 6].to_vec();
+        let place = last(word);
+        let start = without[..place]
+            .windows(4)
+            .rposition(|part| part == b" obj")
+            .unwrap();
+        without[start + 1] = b'x';
+        refuses(&without);
+    }
     // The length of the contents of a page is not true.
     let mut wrong = bytes.clone();
     let place = wrong.windows(4).position(|part| part == b"(a2)").unwrap();

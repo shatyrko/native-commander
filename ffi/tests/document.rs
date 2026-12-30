@@ -106,3 +106,71 @@ fn printed_pages_become_a_document() {
         assert!(nc_pages_end(null_mut()).is_null());
     }
 }
+
+/// A PDF file with two empty pages, the second one wider than the first.
+const TWO_PAGES: &[u8] = b"%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]>> endobj
+4 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>> endobj
+trailer <</Root 1 0 R>>
+";
+
+#[test]
+fn pages_of_pdf_files() {
+    unsafe extern "C" fn no(_: *mut std::ffi::c_void) -> bool {
+        false
+    }
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("a.pdf");
+    fs::write(&path, TWO_PAGES).unwrap();
+    let name = path.as_os_str().as_encoded_bytes();
+    // SAFETY: all texts are readable, all places are writable, and everything is freed once.
+    unsafe {
+        let mut error = std::mem::zeroed::<NcError>();
+        let open = |name: &[u8], error: &mut NcError| {
+            nc_pdf_open(name.as_ptr(), name.len(), null(), 0, error)
+        };
+        let pdf = open(name, &mut error);
+        assert!(!pdf.is_null() && error.code == 0);
+        assert_eq!((nc_pdf_page_count(pdf), nc_pdf_is_locked(pdf)), (2, false));
+        let sources = [pdf.cast_const()];
+        let make = |takes: &[NcTake], go_on, error: &mut NcError| {
+            nc_pdf_assemble(
+                sources.as_ptr(),
+                1,
+                takes.as_ptr(),
+                takes.len(),
+                go_on,
+                null_mut(),
+                error,
+            )
+        };
+        let second = NcTake {
+            source: 0,
+            page: 1,
+            turns: 5,
+        };
+        let made = make(&[second], None, &mut error);
+        assert_eq!(error.code, 0);
+        assert!(slice::from_raw_parts(made.data, made.length).starts_with(b"%PDF-"));
+        let new = temp.path().join("b.pdf");
+        fs::write(&new, slice::from_raw_parts(made.data, made.length)).unwrap();
+        nc_bytes_free(made);
+        let again = open(new.as_os_str().as_encoded_bytes(), &mut error);
+        assert_eq!(nc_pdf_page_count(again), 1);
+        nc_pdf_free(again);
+
+        let made = make(&[second], Some(no), &mut error);
+        assert_eq!((made.length, error.code), (0, 10));
+        nc_bytes_free(made);
+        let made = make(&[NcTake { page: 2, ..second }], None, &mut error);
+        assert_eq!((made.length, error.code), (0, 4));
+        nc_bytes_free(made);
+        nc_pdf_free(pdf);
+
+        assert!(open(b"/nowhere.pdf", &mut error).is_null());
+        assert_eq!(nc_pdf_page_count(null()), 0);
+        nc_pdf_free(null_mut());
+    }
+}

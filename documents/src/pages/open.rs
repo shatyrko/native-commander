@@ -1,6 +1,6 @@
 //! Opening a PDF file, also one with a password.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -55,16 +55,19 @@ impl Pdf {
         let start = places_of(&bytes[..bytes.len().min(4096)], b"%PDF-").next();
         bytes.drain(..start.unwrap_or(0));
         let mut is_locked = hide_locks(&mut bytes);
-        let mut document = load(&mut bytes)?;
+        let (mut document, mut is_repaired) = load(&mut bytes)?;
         if is_locked && !document.trailer.has(&HIDDEN_LOCK[1..]) {
             // Only a text that speaks about locked files.
             show_locks(&mut bytes);
             is_locked = false;
-            document = load(&mut bytes)?;
+            (document, is_repaired) = load(&mut bytes)?;
         }
         unlock(&mut document, &bytes, is_locked, password)?;
         let pages: Vec<ObjectId> = document.page_iter().collect();
-        if pages.is_empty() {
+        if pages.is_empty()
+            || !is_complete(&document, &pages)
+            || is_repaired && !has_everything(&document, &pages)
+        {
             return Err(Problem::Broken);
         }
         Ok(Self {
@@ -104,6 +107,65 @@ impl Pdf {
     ) -> Option<&'a Object> {
         self.get(of.get(name).ok()?)
     }
+}
+
+/// Whether all pages are there. A file that was cut off would lose them without a word.
+fn is_complete(document: &Document, pages: &[ObjectId]) -> bool {
+    let count = document
+        .catalog()
+        .and_then(|catalog| document.get_dict_in_dict(catalog, b"Pages"))
+        .and_then(|root| root.get(b"Count"))
+        .and_then(|count| document.dereference(count)?.1.as_i64());
+    let contents = pages.iter().all(|&page| {
+        document
+            .get_dictionary(page)
+            .and_then(|page| page.get(b"Contents"))
+            .map_or(true, |contents| is_there(document, contents))
+    });
+    contents && count.map_or(true, |count| count <= pages.len() as i64)
+}
+
+fn is_there(document: &Document, object: &Object) -> bool {
+    match document.dereference(object) {
+        Ok((_, Object::Array(parts))) => {
+            parts.iter().all(|part| document.dereference(part).is_ok())
+        }
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// Whether everything is there that the pages speak about, such as fonts and pictures. Some fine files speak about
+/// things that never were there, so this is only asked if a file had to be repaired.
+fn has_everything(document: &Document, pages: &[ObjectId]) -> bool {
+    let mut open: Vec<&Object> = Vec::new();
+    let mut known: HashSet<ObjectId> = pages.iter().copied().collect();
+    for &page in pages {
+        if let Ok(dict) = document.get_dictionary(page) {
+            open.extend(entries(dict));
+        }
+    }
+    while let Some(object) = open.pop() {
+        match object {
+            Object::Reference(id) if known.insert(*id) => match document.objects.get(id) {
+                Some(object) => open.push(object),
+                None => return false,
+            },
+            Object::Array(all) => open.extend(all),
+            Object::Dictionary(dict) => open.extend(entries(dict)),
+            Object::Stream(stream) => open.extend(entries(&stream.dict)),
+            _ => {}
+        }
+    }
+    true
+}
+
+/// What stands in a dictionary, but not the way back up to all other pages.
+fn entries(dict: &Dictionary) -> Vec<&Object> {
+    dict.iter()
+        .filter(|(key, _)| key.as_slice() != b"Parent")
+        .map(|(_, value)| value)
+        .collect()
 }
 
 /// Every place where a word is.
@@ -162,7 +224,9 @@ fn show_locks(bytes: &mut [u8]) {
 }
 
 /// Reads all objects. Repairs what is often wrong: the list of the objects, and the lengths of streams.
-fn load(bytes: &mut Vec<u8>) -> Result<Document, Problem> {
+/// Says, too, whether the list was a new one.
+fn load(bytes: &mut Vec<u8>) -> Result<(Document, bool), Problem> {
+    let mut is_repaired = false;
     let first = Document::load_mem(bytes).ok();
     let mut document = match first.filter(|document| document.page_iter().next().is_some()) {
         Some(document) => document,
@@ -171,6 +235,7 @@ fn load(bytes: &mut Vec<u8>) -> Result<Document, Problem> {
             Document::load_mem(bytes).map_err(|_| Problem::Broken)?
         }
         None => {
+            is_repaired = true;
             add_list(bytes)?;
             Document::load_mem(bytes).map_err(|_| Problem::Broken)?
         }
@@ -204,7 +269,7 @@ fn load(bytes: &mut Vec<u8>) -> Result<Document, Problem> {
     if is_changed {
         document = Document::load_mem(bytes).map_err(|_| Problem::Broken)?;
     }
-    Ok(document)
+    Ok((document, is_repaired))
 }
 
 /// Looks for all objects and writes a new list of them behind the file.
@@ -257,6 +322,9 @@ fn add_list(bytes: &mut Vec<u8>) -> Result<(), Problem> {
     let end = about.len();
     rename(&mut about, 0, end, b"/Prev", b"/Prex");
     rename(&mut about, 0, end, b"/XRefStm", b"/XRefStx");
+    rename(&mut about, 0, end, b"/Size", b"/Sizx");
+    let size = found.keys().next_back().map_or(1, |last| last + 1);
+    about.splice(..2, format!("<</Size {size}").into_bytes());
     let start = bytes.len() + 1;
     let mut list = format!("\nxref\n0 1\n{:010} 65535 f \n", 0).into_bytes();
     for (number, at) in found {

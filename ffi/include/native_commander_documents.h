@@ -106,6 +106,39 @@ void nc_pages_add(NcPages *pages, float height, const NcPiece *pieces, size_t co
 /* Puts headings, paragraphs, columns, lists and tables together again. Frees the pages. */
 NcDocument *nc_pages_end(NcPages *pages);
 
+/* ---- Pages of PDF files ---- */
+
+/* A PDF file whose pages can be taken. It does not change, so many threads may use it at once. */
+typedef struct NcPdf NcPdf;
+
+/*
+ * Reads a whole file. The password may be nothing. NULL with an error: NC_ERROR_LOCKED if it needs a password,
+ * NC_ERROR_WRONG_PASSWORD, NC_ERROR_DAMAGED, NC_ERROR_TOO_LARGE for more than 1 GB, or one of the system.
+ */
+NcPdf *nc_pdf_open(const uint8_t *path, size_t path_length, const uint8_t *password, size_t password_length,
+                   NcError *error);
+size_t nc_pdf_page_count(const NcPdf *pdf);
+/* It has a password, or does not want to be printed or changed. A new file has neither. */
+bool nc_pdf_is_locked(const NcPdf *pdf);
+void nc_pdf_free(NcPdf *pdf);
+
+/* One page of a new file. */
+typedef struct NcTake {
+    /* Which of the files, and which of its pages. The first ones are 0. */
+    uint32_t source;
+    uint32_t page;
+    /* How often it is turned to the right by 90 degrees. */
+    uint32_t turns;
+} NcTake;
+
+/*
+ * The contents of a new PDF file with these pages. Links between them, chapters, forms and layers come along, and
+ * nothing of a page that was left out. go_on may be NULL; it is asked often, on the same thread. Nothing with an
+ * error: NC_ERROR_STOPPED, NC_ERROR_DAMAGED, or NC_ERROR_INVALID_ARGUMENT if there is no such page.
+ */
+NcBytes nc_pdf_assemble(const NcPdf *const *sources, size_t source_count, const NcTake *takes, size_t take_count,
+                        bool (*go_on)(void *context), void *context, NcError *error);
+
 /*
  * The folders of notes in the list that Obsidian keeps, each ended by a zero. list is the path of that file,
  * obsidian.json. The one that is open
@@ -122,6 +155,7 @@ NcBytes nc_obsidian_vaults(const uint8_t *list, size_t list_length);
 NC_CHECK(sizeof(NcWish) == 40);
 NC_CHECK(sizeof(NcPiece) == 56);
 NC_CHECK(offsetof(NcPiece, look) == 52);
+NC_CHECK(sizeof(NcTake) == 12);
 #endif
 #undef NC_CHECK
 
