@@ -13,7 +13,6 @@ final class EditorTests: WindowTestCase {
         try make("left/notes.txt", "one\r\ntwo\r\n")
         try make("left/page.md", "# Title\n\nSome **bold** words.\n\n- first\n- second\n")
         try make("left/code.py", "def one():\n  return 1\n")
-        controller.active.refresh()
         try await until("the files are there") { list.listing?.find("page.md") != nil }
     }
 
@@ -25,7 +24,7 @@ final class EditorTests: WindowTestCase {
         XCTAssertTrue(host.firstResponder === editor.textView)
     }
 
-    private func type(_ text: String) {
+    private func write(_ text: String) {
         editor.textView.insertText(text, replacementRange: editor.textView.selectedRange())
     }
 
@@ -48,7 +47,7 @@ final class EditorTests: WindowTestCase {
         try await prepare()
         try await edit("notes.txt")
         XCTAssertFalse(editor.isUnsaved)
-        type("zero ")
+        write("zero ")
         XCTAssertTrue(editor.isUnsaved)
         XCTAssertTrue(host.isDocumentEdited)
         XCTAssertEqual(text("left/notes.txt"), "one\r\ntwo\r\n")
@@ -74,7 +73,7 @@ final class EditorTests: WindowTestCase {
     func testNothingIsLostWithoutAQuestion() async throws {
         try await prepare()
         try await edit("notes.txt")
-        type("A")
+        write("A")
         key("cmd+w")
         try await answer(.alertSecondButtonReturn)
         XCTAssertEqual(controller.editorWindows.count, 1)
@@ -85,7 +84,7 @@ final class EditorTests: WindowTestCase {
         XCTAssertEqual(text("left/notes.txt"), "Aone\r\ntwo\r\n")
 
         try await edit("notes.txt")
-        type("B")
+        write("B")
         key("cmd+w")
         try await answer(.alertThirdButtonReturn)
         try await until("the window has gone") { controller.editorWindows.isEmpty }
@@ -95,7 +94,7 @@ final class EditorTests: WindowTestCase {
     func testTheProgramAsksBeforeItEnds() async throws {
         try await prepare()
         try await edit("notes.txt")
-        type("A")
+        write("A")
         var hasEnded = false
         controller.endProgram = { hasEnded = true }
         XCTAssertFalse(controller.mayQuit())
@@ -118,7 +117,7 @@ final class EditorTests: WindowTestCase {
         XCTAssertTrue(controller.editorWindows.isEmpty)
         window.layoutIfNeeded()
         try await until("it has the keys") { window.firstResponder === editor.textView }
-        type("A")
+        write("A")
         list.setCursor("two.txt")
         controller.lookBeside()
         XCTAssertEqual(controller.preview.editor?.path, joined(left, "notes.txt"))
@@ -132,7 +131,7 @@ final class EditorTests: WindowTestCase {
         list.setCursor("notes.txt")
         controller.commands.run("file.editHere")
         try await until("the text is there again") { controller.preview.editor?.isOpen == true }
-        type("B")
+        write("B")
         // The preview goes away, and what is not saved gets a window.
         controller.showPreview(false)
         XCTAssertNil(controller.preview.editor)
@@ -160,7 +159,7 @@ final class EditorTests: WindowTestCase {
         editor.lookAgain()
         try await until("the new text is there") { editor.text == "other\n" }
         XCTAssertFalse(editor.isUnsaved)
-        type("my ")
+        write("my ")
         try make("left/notes.txt", "theirs, and longer\n")
         key("cmd+s")
         try await answer(.alertSecondButtonReturn)
@@ -171,14 +170,14 @@ final class EditorTests: WindowTestCase {
         try await until("mine is saved") { !editor.isUnsaved }
         XCTAssertEqual(text("left/notes.txt")?.hasPrefix("my"), true)
 
-        type("X")
+        write("X")
         try make("left/notes.txt", "the third text\n")
         key("cmd+s")
         try await answer(.alertThirdButtonReturn)
         try await until("the other one is there") { editor.text == "the third text\n" }
         XCTAssertFalse(editor.isUnsaved)
 
-        type("X")
+        write("X")
         try FileManager.default.removeItem(atPath: joined(left, "notes.txt"))
         key("cmd+s")
         try await answer(.alertFirstButtonReturn)
@@ -188,7 +187,7 @@ final class EditorTests: WindowTestCase {
     func testAProblemKeepsTheText() async throws {
         try await prepare()
         try await edit("notes.txt")
-        type("A")
+        write("A")
         let files = FileManager.default
         try files.setAttributes([.posixPermissions: 0o400], ofItemAtPath: joined(left, "notes.txt"))
         try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: left)
@@ -252,7 +251,7 @@ final class EditorTests: WindowTestCase {
         XCTAssertGreaterThan(size(2, 5), 10)
         XCTAssertFalse(editor.isUnsaved)
         // As it is written, nothing is hidden, and the steps are still known.
-        type("X")
+        write("X")
         editor.isSource = true
         XCTAssertGreaterThan(size(0, 0), 10)
         key("cmd+z")
@@ -267,17 +266,17 @@ final class EditorTests: WindowTestCase {
         try await edit("page.md")
         go(5, 8)
         key("return")
-        type("third")
+        write("third")
         XCTAssertEqual(line(6), "- third")
         // Twice Return ends the list.
         key("return")
         XCTAssertEqual(line(7), "- ")
         key("return")
         XCTAssertEqual(line(7), "")
-        type("9. nine")
+        write("9. nine")
         key("return")
         XCTAssertEqual(line(8), "10. ")
-        type("ten")
+        write("ten")
         go(8, 5)
         key("cmd+b")
         XCTAssertEqual(line(8), "10. **ten**")
@@ -295,7 +294,7 @@ final class EditorTests: WindowTestCase {
         XCTAssertFalse(editor.isMarkdown)
         go(1, 10)
         key("return")
-        type("x")
+        write("x")
         XCTAssertEqual(line(2), "  x")
         go(2, 0)
         key("tab")
@@ -311,7 +310,7 @@ final class EditorTests: WindowTestCase {
         let color = editor.textView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
         XCTAssertNotEqual(color as? NSColor, Look.now.text)
         go(0, 0)
-        type("'''")
+        write("'''")
         go(0, 3)
         XCTAssertEqual(line(0), "'''def one():")
     }
