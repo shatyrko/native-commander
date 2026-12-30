@@ -99,7 +99,8 @@ extension MainWindowController {
     /// `ask`: show the plan first. Without it a window opens only if something has to be decided.
     func transfer(_ kind: Operations.Transfer, _ sources: [String], to folder: String, ask: Bool) {
         guard !sources.isEmpty else { return }
-        let isSameFolder = sources.allSatisfy { parentOf($0) == folder }
+        // An archive is mostly unpacked beside itself, and that is no copy under the same name.
+        let isSameFolder = kind != .unpack && sources.allSatisfy { parentOf($0) == folder }
         // Nobody sees where files go in these cases, so the plan is always shown.
         let isUnseen = folder != active.folder && (isOnePane || other === active)
         let isShown = ask || isSameFolder || isUnseen

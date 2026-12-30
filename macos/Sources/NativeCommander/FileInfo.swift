@@ -356,13 +356,23 @@ private struct QuickLookView: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         var shown: (path: String, version: Int)?
+        var style = QLPreviewViewStyle.normal
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    /// Views that nobody shows just now. macOS ends the whole program if one is closed that was taken out of
+    /// its window before, and one that is never closed keeps its memory. So they are used again instead.
+    @MainActor private static var spare: [(style: QLPreviewViewStyle, view: QLPreviewView)] = []
+
     func makeNSView(context: Context) -> QLPreviewView {
+        context.coordinator.style = style
+        if let index = Self.spare.firstIndex(where: { $0.style == style }) {
+            return Self.spare.remove(at: index).view
+        }
         let view = QLPreviewView(frame: .zero, style: style) ?? QLPreviewView()
         view.autostarts = false
+        view.shouldCloseWithWindow = false
         return view
     }
 
@@ -375,5 +385,8 @@ private struct QuickLookView: NSViewRepresentable {
         context.coordinator.shown = (path, version)
     }
 
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) { view.close() }
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) {
+        view.previewItem = nil
+        spare.append((coordinator.style, view))
+    }
 }

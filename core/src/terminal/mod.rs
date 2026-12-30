@@ -24,7 +24,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError};
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
@@ -422,6 +422,23 @@ impl EventedPty for Child {
     }
 }
 
+/// Writing to something that nobody reads any more is an error, but the system ends the whole program for
+/// it unless the program says otherwise. The library of the terminal does that: when a shell could not be
+/// started, it tells a closed pipe about the end of every process that comes after it.
+fn survive_broken_pipes() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: `signal` only changes what a signal does, and ignoring one runs no code. A handler that the
+        // program has is put back at once. New processes get the usual behavior again from `Command`.
+        unsafe {
+            let before = libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+            if before != libc::SIG_DFL && before != libc::SIG_ERR {
+                libc::signal(libc::SIGPIPE, before);
+            }
+        }
+    });
+}
+
 // ---- The terminal ------------------------------------------------------------------------------
 
 struct Search {
@@ -465,6 +482,7 @@ impl Terminal {
             ..Config::default()
         };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, ear.clone())));
+        survive_broken_pipes();
         let child = tty::new(&how_to_start(&start), size.into(), 0)?;
         let line = child.file().try_clone()?;
         let first = child.child().id();

@@ -151,6 +151,10 @@ final class FolderTests: WindowTestCase {
 
     func testSizesAreCalculated() async throws {
         try fill("left/beta/file", 3000)
+        // The folder has changed by that, and the list has to know it before.
+        let before = list.listing
+        controller.active.reread()
+        try await until("the list knows it") { list.listing !== before }
         XCTAssertNil(size("beta"))
         XCTAssertTrue(controller.commands.run("file.sizes"))
         try await until("they are known") { size("beta") == 3000 && size("Alpha") == 4 }

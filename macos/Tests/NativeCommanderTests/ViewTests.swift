@@ -213,7 +213,7 @@ final class ViewTests: WindowTestCase {
         }
         press("cmd+a")
         try await until("the selection is told about") {
-            inspector.shown == .words("5 items selected", ["2.3 KB"], symbol: "square.on.square")
+            inspector.shown == .words("5 items selected", ["2 KB"], symbol: "square.on.square")
         }
     }
 

@@ -257,6 +257,7 @@ final class FileTests: WindowTestCase {
     func testNamesCanBeLeftOut() async throws {
         store.settings.askBeforeCopy = true
         try make("left/Alpha/inside/a.tmp")
+        try make(folder: "left/Alpha/node_modules")
         try make("left/Alpha/node_modules/b.txt")
         choose("Alpha")
         press("f5")
@@ -288,6 +289,7 @@ final class FileTests: WindowTestCase {
         // So that the disk cannot just share the blocks, which leaves nothing to check.
         try make("left/large.bin", String(repeating: "0123456789", count: 200_000))
         store.settings.askBeforeCopy = true
+        try await until("it is in the list") { names().contains("large.bin") }
         choose("large.bin")
         press("f5")
         let model = try sheet
@@ -314,7 +316,7 @@ final class FileTests: WindowTestCase {
         try await until("it is there") { exists("left/Pasted text.txt") }
         try await quiet()
         XCTAssertEqual(text("left/Pasted text.txt"), "Hello")
-        try await until("the cursor is on it") { cursor == joined(left, "Pasted text.txt") }
+        try await until("the cursor is on it") { cursor == "Pasted text.txt" }
         XCTAssertEqual(controller.bar.notice?.text.contains("Pasted text.txt"), true)
         // Once more, under another name.
         press("cmd+v")

@@ -78,7 +78,7 @@ final class HistoryTests: WindowTestCase {
         XCTAssertEqual(model.chosen, model.days[0].steps[0].id)
         model.open(model.days[0].steps[0])
         try await until("it is shown") {
-            controller.active.folder == right && cursor == joined(right, "First")
+            controller.active.folder == right && cursor == "First"
         }
         XCTAssertEqual(controller.historyWindow?.isVisible, false)
         model.filter = "nothing like this"

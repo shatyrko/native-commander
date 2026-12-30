@@ -23,11 +23,17 @@ final class SearchTests: WindowTestCase {
         try await opened()
     }
 
-    private func found(_ paths: String..., file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await until("\(paths) are found", file: file, line: line) {
-            pane.showsFound && !pane.isReading && Set(names()) == Set(paths)
+    /// What is in the list, with the way from the folder in which the search began.
+    private var paths: [String] {
+        guard let listing = list.listing else { return [] }
+        return (0..<listing.count).compactMap { listing[$0].map { listing.path(of: $0.id) } }
+    }
+
+    private func found(_ wanted: String..., file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await until("\(wanted) are found", file: file, line: line) {
+            pane.showsFound && !pane.isReading && Set(paths) == Set(wanted)
         }
-        XCTAssertEqual(names().count, paths.count, file: file, line: line)
+        XCTAssertEqual(paths.count, wanted.count, file: file, line: line)
     }
 
     /// What a person types into the field that has the keys.
@@ -73,7 +79,7 @@ final class SearchTests: WindowTestCase {
         XCTAssertTrue(pane.isFlat)
         XCTAssertEqual(pane.view.strip.titles, ["All in place"])
         list.sort(by: .size, ascending: false)
-        XCTAssertEqual(names().first, "src/main.rs")
+        XCTAssertEqual(paths.first, "src/main.rs")
         controller.commands.run("go.search")
         write("boat")
         try await found("src/ui/boat.png", "docs/boat.txt")
@@ -100,7 +106,7 @@ final class SearchTests: WindowTestCase {
         controller.commands.run("go.searchText")
         write("BOAT", in: bar.contents)
         try await found("src/main.rs", "readme.md")
-        let row = try XCTUnwrap(names().firstIndex(of: "src/main.rs"))
+        let row = try XCTUnwrap(paths.firstIndex(of: "src/main.rs"))
         XCTAssertEqual(list.contents(ofRow: row).texts[.line], "2: let boat = 1;  (2 lines)")
         XCTAssertEqual(list.rows, .foundLines)
     }

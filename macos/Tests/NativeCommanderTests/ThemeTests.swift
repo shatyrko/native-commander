@@ -69,6 +69,13 @@ final class ThemeTests: WindowTestCase {
         XCTAssertEqual(Look.now.theme?.name, "Nord")
         XCTAssertEqual(seen(window.backgroundColor, .darkAqua), nord.dark.window)
         window.layoutIfNeeded()
+        for (name, view) in [
+            ("pane", controller.active.view as NSView), ("scroll", list.tableView.enclosingScrollView!),
+            ("clip", list.tableView.enclosingScrollView!.contentView), ("table", list.tableView),
+        ] {
+            let color = try drawn(view, 40, view.bounds.height - 40)
+            print("GROUND", name, view.bounds, view.wantsUpdateLayer, view.isOpaque, String(color, radix: 16))
+        }
         // The ground of the pane, below the files. The stripes are only a breath lighter.
         XCTAssertLessThan(distance(try drawn(controller.active.view, 40, 300), nord.dark.pane), 12)
         XCTAssertNotIdentical(list.tableView.headerView, header)
