@@ -259,21 +259,37 @@ fn reading_a_large_archive_can_be_watched_and_stopped() {
         "x.tar.gz",
         PackFormat::TarGz,
     );
-    assert_eq!(archive::progress(&archive), None);
+    let others: Vec<_> = (0..12)
+        .map(|number| world.path(format!("a/{number}.tar")))
+        .collect();
+    for other in &others {
+        Tar::new().file("one", "1").save(other.clone());
+    }
+    // A busy computer may have read it to its end before anybody can stop it. Then another one is tried.
+    let stopped = (0..10).any(|attempt| {
+        let copy = world.path(format!("a/copy {attempt}.tar.gz"));
+        fs::copy(&archive, &copy).unwrap();
+        is_stopped(&copy, &others)
+    });
+    assert!(stopped);
+}
+
+/// Reads an archive, and many others meanwhile, and stops the first one. False if that came too late.
+fn is_stopped(archive: &Path, others: &[PathBuf]) -> bool {
+    assert_eq!(archive::progress(archive), None);
     let inside = archive.join("somewhere/in/it");
     let reading = std::thread::spawn({
-        let archive = archive.clone();
+        let archive = archive.to_owned();
         move || Listing::open(&archive, ReadOptions::default()).map(|listing| listing.len())
     });
-    let all = fs::metadata(&archive).unwrap().len();
+    let all = fs::metadata(archive).unwrap().len();
     let started = std::time::Instant::now();
-    // Somebody looks into many others meanwhile.
-    for number in 0..12 {
-        let other = world.path(format!("a/{number}.tar"));
-        Tar::new().file("one", "1").save(other.clone());
-        assert_eq!(list(&other).len(), 1);
+    for other in others {
+        assert_eq!(list(other).len(), 1);
     }
-    assert!(!reading.is_finished());
+    if reading.is_finished() {
+        return false;
+    }
     while !reading.is_finished() {
         if let Some((done, of)) = archive::progress(&inside) {
             assert!(done <= of && of == all);
@@ -282,11 +298,17 @@ fn reading_a_large_archive_can_be_watched_and_stopped() {
         assert!(started.elapsed().as_secs() < 30);
         std::thread::yield_now();
     }
-    let error = reading.join().unwrap().unwrap_err();
-    assert!(error.to_string().contains("stopped"), "{error}");
-    assert_eq!(archive::progress(&archive), None);
-    // Another time, somebody wants to see it.
-    assert_eq!(list(&archive).len(), 2);
+    assert_eq!(archive::progress(archive), None);
+    match reading.join().unwrap() {
+        Ok(count) => assert_eq!(count, 2),
+        Err(error) => {
+            assert!(error.to_string().contains("stopped"), "{error}");
+            // Another time, somebody wants to see it.
+            assert_eq!(list(archive).len(), 2);
+            return true;
+        }
+    }
+    false
 }
 
 #[test]

@@ -310,9 +310,28 @@ fn closing_ends_what_runs_and_does_not_wait() {
     let start = Instant::now();
     drop(shell.terminal);
     assert!(start.elapsed() < Duration::from_millis(200));
+    until_ended(process);
+}
+
+fn until_ended(process: rustix::process::Pid) {
+    let start = Instant::now();
     while rustix::process::test_kill_process(process).is_ok() {
         assert!(start.elapsed() < Duration::from_secs(20), "it still runs");
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// On macOS a program that has written something waits until somebody reads it, also at its end.
+#[test]
+fn closing_ends_a_program_that_writes_without_an_end() {
+    for command in ["exec yes", "yes"] {
+        let mut shell = Shell::open();
+        shell.run(&format!("echo $$ > pid; echo ready; {command}"));
+        shell.until_says("\ny\ny");
+        let file = shell.folder.path().join("work/pid");
+        let process: i32 = fs::read_to_string(file).unwrap().trim().parse().unwrap();
+        drop(shell.terminal);
+        until_ended(rustix::process::Pid::from_raw(process).unwrap());
     }
 }
 

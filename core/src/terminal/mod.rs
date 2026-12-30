@@ -357,6 +357,17 @@ impl EventListener for Ear {
 /// changed, for example because the shell has just ended.
 struct Child(Pty);
 
+impl Drop for Child {
+    /// The library waits for the shell, and closes the line only then. On macOS a program does not end
+    /// before somebody has read what it wrote, or the line is closed, so each would wait for the other. A
+    /// closed line also tells every program in the terminal that it is over, and not only the first one.
+    fn drop(&mut self) {
+        if let Ok(nothing) = File::open("/dev/null") {
+            drop(std::mem::replace(self.0.reader(), nothing));
+        }
+    }
+}
+
 impl OnResize for Child {
     fn on_resize(&mut self, size: WindowSize) {
         let size = rustix::termios::Winsize {
