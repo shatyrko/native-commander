@@ -27,10 +27,11 @@ bool isSilent = false;
 #ifdef NC_MEDIA
 QString clock(qint64 milliseconds) {
     const qint64 seconds = milliseconds / 1000;
-    const QString rest = u"%1"_s.arg(seconds % 60, 2, 10, u'0');
-    return seconds < 3600
-               ? u"%1:%2"_s.arg(seconds / 60).arg(rest)
-               : u"%1:%2:%3"_s.arg(seconds / 3600).arg(seconds / 60 % 60, 2, 10, u'0').arg(rest);
+    const QString rest = u"%1"_s.arg(seconds % 60, 2, 10, QChar(u'0'));
+    return seconds < 3600 ? u"%1:%2"_s.arg(seconds / 60).arg(rest)
+                          : u"%1:%2:%3"_s.arg(seconds / 3600)
+                                .arg(seconds / 60 % 60, 2, 10, QChar(u'0'))
+                                .arg(rest);
 }
 #endif
 
