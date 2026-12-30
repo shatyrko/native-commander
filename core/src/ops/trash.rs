@@ -129,6 +129,9 @@ impl Trashes {
         if device_near(&self.home) == Some(volume.device) {
             return true;
         }
+        if !volume.may_have_trash() {
+            return false;
+        }
         let Ok(top) = sys::open_folder(&volume.root) else {
             return false;
         };
@@ -182,7 +185,10 @@ impl Trash {
                 let can = if device_near(home) == Some(device) {
                     open_home(home)
                 } else {
-                    open_top(&volume().root, device)
+                    match volume() {
+                        volume if volume.may_have_trash() => open_top(&volume.root, device),
+                        _ => Err(Errno::OPNOTSUPP),
+                    }
                 };
                 can.map(|can| Rc::new(AnyCan::Ours(can)))
             })

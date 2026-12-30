@@ -123,22 +123,27 @@ fn open(folder: &Path) -> Option<OwnedFd> {
     rustix::fs::open(folder, flags, Mode::empty()).ok()
 }
 
+/// The real path of an open folder.
 #[cfg(target_os = "linux")]
-fn path_of(folder: BorrowedFd<'_>) -> Option<PathBuf> {
+pub(crate) fn path_of(folder: BorrowedFd<'_>) -> Option<PathBuf> {
     use std::os::fd::AsRawFd;
     std::fs::read_link(format!("/proc/self/fd/{}", folder.as_raw_fd())).ok()
 }
 
+/// The real path of an open folder.
 #[cfg(target_os = "macos")]
-fn path_of(folder: BorrowedFd<'_>) -> Option<PathBuf> {
+pub(crate) fn path_of(folder: BorrowedFd<'_>) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let path = rustix::fs::getpath(folder).ok()?;
     Some(PathBuf::from(OsString::from_vec(path.into_bytes())))
 }
 
+/// The kind of file system by which programs that know nothing of GVfs see its servers.
+pub(crate) const GVFS: &str = "fuse.gvfsd-fuse";
+
 /// Whether the file system of this folder is known for hiding its links.
 #[cfg(target_os = "linux")]
-fn hides_links(folder: BorrowedFd<'_>) -> bool {
+pub(crate) fn hides_links(folder: BorrowedFd<'_>) -> bool {
     use rustix::fs::{fstat, fstatfs, major, minor};
 
     /// All file systems that are programs have this number, so most folders need no more than this look.
@@ -160,11 +165,11 @@ fn hides_links(folder: BorrowedFd<'_>) -> bool {
 fn is_gvfs(line: &[u8]) -> bool {
     let mut words = line.split(|&byte| byte == b' ');
     // The name of the file system comes after a lonely dash.
-    words.any(|word| word == b"-") && words.next() == Some(b"fuse.gvfsd-fuse")
+    words.any(|word| word == b"-") && words.next() == Some(GVFS.as_bytes())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn hides_links(_: BorrowedFd<'_>) -> bool {
+pub(crate) fn hides_links(_: BorrowedFd<'_>) -> bool {
     false
 }
 

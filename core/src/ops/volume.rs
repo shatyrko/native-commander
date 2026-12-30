@@ -8,6 +8,7 @@ use rustix::fs;
 
 pub use super::names::NameRules;
 use super::sys;
+use crate::disguised::GVFS;
 
 /// One physical disk, or something that behaves like one: a network server, the memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +55,12 @@ pub struct Volume {
 }
 
 impl Volume {
+    /// Whether it can have a trash folder of its own. Nobody expects one on a server that GVfs connects,
+    /// and other programs do not make one there either.
+    pub fn may_have_trash(&self) -> bool {
+        self.file_system != GVFS
+    }
+
     /// What has to be known to find it again.
     pub fn attached(&self) -> Attached {
         Attached {
@@ -113,13 +120,17 @@ impl Volumes for SystemVolumes {
             found.f_bavail.saturating_mul(found.f_frsize)
         });
         let mount = system::mount_of(folder, path, device);
-        let traits = Traits::of(&mount.file_system);
+        let traits = match mount.file_system.as_str() {
+            GVFS => Traits::of_server(&mount.root),
+            other => Traits::of(other),
+        };
         let ignores_case = match traits.case {
             Case::Matters => system::ignores_case(folder),
             Case::Ignored => true,
             Case::Unknown => system::ignores_case(folder) || seems_to_ignore_case(folder),
         };
         let name = match mount.root.file_name() {
+            Some(name) if mount.file_system == GVFS => server_name(&name.to_string_lossy()),
             Some(name) => name.to_string_lossy().into_owned(),
             None => mount
                 .disks
@@ -144,6 +155,40 @@ impl Volumes for SystemVolumes {
             file_system: mount.file_system,
         }
     }
+}
+
+/// The name for people of a server, from the name of the folder in which GVfs shows it, for example
+/// `smb-share:server=attic,share=films,user=me`.
+fn server_name(folder: &str) -> String {
+    let Some((_, facts)) = folder.split_once(':') else {
+        return folder.to_owned();
+    };
+    let fact = |wanted: &str| {
+        let mut facts = facts.split(',').filter_map(|fact| fact.split_once('='));
+        let (_, value) = facts.find(|(name, _)| *name == wanted)?;
+        Some(percent_decoded(value))
+    };
+    match (fact("host").or_else(|| fact("server")), fact("share")) {
+        (Some(server), Some(share)) => format!("{share} on {server}"),
+        (Some(server), None) => server,
+        (None, _) => folder.to_owned(),
+    }
+}
+
+/// Turns `%20` into a space.
+fn percent_decoded(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let code = after
+            .get(..2)
+            .filter(|_| byte == b'%')
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        out.push(code.unwrap_or(byte));
+        rest = if code.is_some() { &after[2..] } else { after };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// What the system says about the place where a volume is attached.
@@ -173,6 +218,20 @@ struct Traits {
 }
 
 impl Traits {
+    /// A server that GVfs has connected, by the folder in which it shows it.
+    fn of_server(root: &Path) -> Self {
+        let is_windows = root
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"smb-share:"));
+        Self {
+            names: match is_windows {
+                true => NameRules::Windows,
+                false => NameRules::Any,
+            },
+            ..Self::of(GVFS)
+        }
+    }
+
     fn of(file_system: &str) -> Self {
         let solid = Self {
             case: Case::Matters,
@@ -266,6 +325,7 @@ fn seems_to_ignore_case(folder: BorrowedFd<'_>) -> bool {
 mod system {
     use std::ffi::OsString;
     use std::fs;
+    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::os::fd::{AsRawFd, BorrowedFd};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -274,6 +334,7 @@ mod system {
     use rustix::fs::{ioctl_getflags, major, minor};
 
     use super::{Attached, Disk, Mount};
+    use crate::disguised::{GVFS, path_of};
 
     /// `FS_CASEFOLD_FL`: this folder of an ext4 or f2fs ignores case.
     const CASE_FOLD: u32 = 0x4000_0000;
@@ -295,6 +356,9 @@ mod system {
                 disks: vec![unknown_disk(device, "")],
             };
         };
+        if let Some(server) = server_of(&line, folder) {
+            return server;
+        }
         let (disks, pool) = disks_of(&line, device);
         Mount {
             id: line.id,
@@ -305,12 +369,36 @@ mod system {
         }
     }
 
+    /// GVfs shows all servers in one folder, as if they were one disk. Renaming from one to another would
+    /// be a copy of which nobody hears anything. So each of them counts as a disk of its own.
+    fn server_of(line: &Line, folder: BorrowedFd<'_>) -> Option<Mount> {
+        if line.file_system != GVFS {
+            return None;
+        }
+        let path = path_of(folder)?;
+        let name = path.strip_prefix(&line.root).ok()?.iter().next()?;
+        let id = format!("gvfs:{}", name.to_string_lossy());
+        let mut number = DefaultHasher::new();
+        name.hash(&mut number);
+        Some(Mount {
+            id: number.finish(),
+            file_system: line.file_system.clone(),
+            root: line.root.join(name),
+            disks: vec![Disk {
+                id: id.clone(),
+                name: super::server_name(&name.to_string_lossy()),
+            }],
+            pool: id,
+        })
+    }
+
     /// The table of the system says what is attached, and `/sys` whether the disk is still plugged in. A
     /// folder on a server also has to answer.
     pub fn is_there(volume: &Attached) -> bool {
         let answers =
             || fs::metadata(&volume.root).is_ok() && rustix::fs::statvfs(&volume.root).is_ok();
-        if volume.file_system.is_empty() {
+        // GVfs takes the folder of a server away when the connection ends.
+        if volume.file_system.is_empty() || volume.file_system == GVFS {
             return answers();
         }
         let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
@@ -741,6 +829,31 @@ mod tests {
                 .unwrap()
                 .starts_with(&volume.root)
         );
+    }
+
+    #[test]
+    fn a_server_has_a_name_for_people() {
+        for (folder, name) in [
+            ("sftp:host=attic", "attic"),
+            ("sftp:host=attic,port=2222,user=me", "attic"),
+            (
+                "smb-share:server=attic,share=my%20films",
+                "my films on attic",
+            ),
+            (
+                "dav:host=cloud.example,ssl=true,prefix=%2Fdav",
+                "cloud.example",
+            ),
+            ("something new", "something new"),
+            ("mtp:odd%", "mtp:odd%"),
+        ] {
+            assert_eq!(server_name(folder), name);
+        }
+        let share = Traits::of_server(Path::new("/run/user/1/gvfs/smb-share:server=a,share=b"));
+        assert_eq!(share.names, NameRules::Windows);
+        let sftp = Traits::of_server(Path::new("/run/user/1/gvfs/sftp:host=a"));
+        assert_eq!(sftp.names, NameRules::Any);
+        assert!(!sftp.stable_ids && matches!(sftp.case, Case::Unknown));
     }
 
     #[test]

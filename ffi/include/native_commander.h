@@ -464,6 +464,25 @@ typedef struct NcHolders {
 NcHolders *nc_who_holds(const uint8_t *mounted, size_t mounted_length);
 void nc_holders_free(NcHolders *found);
 
+/* ---- Links on servers ---- */
+
+/*
+ * GVfs, which connects servers on Linux, shows a link to a folder as that folder. The core cannot see the
+ * difference, and without the truth it never goes into a folder there: nothing in it could be deleted or
+ * copied. So the front end tells it.
+ */
+typedef struct NcLinks NcLinks;
+
+/* Adds every link of the folder. Returns false if they cannot be known. Called on any thread. */
+typedef bool (*NcTellLinks)(const uint8_t *folder, size_t folder_length, NcLinks *links);
+
+/* text is what the link says about where it leads. */
+void nc_links_add(NcLinks *links, const uint8_t *name, size_t name_length, const uint8_t *text,
+                  size_t text_length);
+
+/* Only the first call counts; the others return false. */
+bool nc_links_tell_with(NcTellLinks tell);
+
 /* ---- The folders a person goes to ---- */
 
 /* Remembers visited folders, so that a few letters are enough to find one again. One thread only. */

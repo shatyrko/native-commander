@@ -26,7 +26,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{readlinkat, symlinkat};
+use rustix::fs::readlinkat;
 use rustix::io::Errno;
 
 use super::compare::{
@@ -1549,7 +1549,7 @@ impl<'w> Transfer<'w> {
             }
         };
         let unfinished = self.unfinished_name(node);
-        symlinkat(text.as_c_str(), &*folder, &unfinished)
+        sys::create_link(&text, &*folder, &unfinished)
             .map_err(|error| self.target_failed(node, error))?;
         if !self.is_packed(node) && !copy_link_details(&*folder, &unfinished, &info) {
             self.details_lost(node);

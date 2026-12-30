@@ -3,13 +3,14 @@
 //! Everything here works with an open folder and a name in it, never with a long path. A path can lead
 //! somewhere else a moment later; an open folder stays the same folder.
 
-use std::ffi::OsStr;
+use std::ffi::{CStr, OsStr};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{self, Access, AtFlags, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 
+use crate::disguised::hides_links;
 use crate::entry::{Kind, Timestamp};
 
 pub type Result<T> = std::result::Result<T, Errno>;
@@ -246,6 +247,15 @@ pub fn change_mode(folder: impl AsFd, name: &OsStr, _info: &Info, mode: u32) -> 
 /// Whether the contents may be read by the person who runs the program.
 pub fn may_read(folder: impl AsFd, name: &OsStr) -> bool {
     fs::accessat(folder, name, Access::READ_OK, AtFlags::EACCESS) != Err(Errno::ACCESS)
+}
+
+/// Makes a link. Some file systems have none, and say so in different ways.
+pub fn create_link(text: &CStr, folder: impl AsFd, name: &OsStr) -> Result<()> {
+    match fs::symlinkat(text, &folder, name) {
+        Err(Errno::PERM) => Err(Errno::OPNOTSUPP),
+        Err(Errno::IO) if hides_links(folder.as_fd()) => Err(Errno::OPNOTSUPP),
+        other => other,
+    }
 }
 
 /// Removes a file or a link. Never what a link leads to, and never a folder.
