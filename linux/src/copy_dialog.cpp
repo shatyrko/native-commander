@@ -146,7 +146,7 @@ CopyDialog::CopyDialog(QWidget *window, Operations &operations, Operations::Tran
                        Settings &settings)
     : Dialog(window, {}, 560), m_operations(operations), m_alive(&operations), m_settings(settings),
       m_kind(kind), m_sources(std::move(sources)), m_from(parentOf(m_sources.constFirst())),
-      m_to(new TextField(readable(destination))), m_amount(new Label({}, 14, Weight::Medium)),
+      m_to(new TextField(editablePath(destination))), m_amount(new Label({}, 14, Weight::Medium)),
       m_problem(new Label({}, 13, Weight::Normal, Ink::Warning)),
       m_taken(new Label({}, 13, Weight::Normal, Ink::Second)), m_decide(new Button(tr("Review…"))),
       m_newer(new Button(tr("Replace Older"))), m_options(new Button(tr("Options"))),

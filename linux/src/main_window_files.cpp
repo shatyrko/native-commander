@@ -338,7 +338,7 @@ void MainWindow::askForNewFolder(Pane *pane) {
         else
             pane->expectCursor(joined(folder, name.left(name.indexOf('/'))));
     };
-    askForText(this, tr("New Folder"), readableShort(folder), {}, tr("Create"), check, make,
+    askForText(this, tr("New Folder"), shownPath(folder), {}, tr("Create"), check, make,
                tr("Type a/b/c to create nested folders."));
 }
 
@@ -361,7 +361,7 @@ void MainWindow::askForNewFile() {
         else
             pane->expectCursor(joined(folder, text.toUtf8()));
     };
-    askForText(this, tr("New File"), readableShort(folder), {}, tr("Create"), check, make);
+    askForText(this, tr("New File"), shownPath(folder), {}, tr("Create"), check, make);
 }
 
 // ---- Throwing away ----
@@ -369,6 +369,10 @@ void MainWindow::askForNewFile() {
 void MainWindow::trash(const QList<QByteArray> &paths) {
     if (paths.isEmpty())
         return;
+    if (!serverRootOf(paths.constFirst()).isEmpty()) {
+        askToRemove(paths);
+        return;
+    }
     const auto go = [this, paths] {
         if (m_operations.trash(paths) != 0)
             transferStarted(paths);
@@ -390,8 +394,11 @@ void MainWindow::askToRemove(const QList<QByteArray> &paths) {
     const QString title = paths.size() == 1
                               ? tr("Delete this item permanently?")
                               : tr("Delete %1 items permanently?").arg(formatCount(paths.size()));
-    askToConfirm(this, title, tr("This cannot be undone."), readableNames(paths),
-                 tr("Delete Permanently"), Button::Kind::Danger, [this, paths] {
+    const QString text = serverRootOf(paths.constFirst()).isEmpty()
+                             ? tr("This cannot be undone.")
+                             : tr("A server has no trash. This cannot be undone.");
+    askToConfirm(this, title, text, readableNames(paths), tr("Delete Permanently"),
+                 Button::Kind::Danger, [this, paths] {
                      if (m_operations.remove(paths) != 0)
                          transferStarted(paths);
                  });

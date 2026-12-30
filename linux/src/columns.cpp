@@ -157,7 +157,7 @@ void Columns::arrange() {
     const int fit = qMax(1, m_area.width() / px(columnLeast));
     const bool beside = fit > 1;
     QList<QByteArray> chain;
-    for (QByteArray folder = m_list->folder(); folder.size() > 1 && chain.size() < fit - 2;) {
+    for (QByteArray folder = m_list->folder(); !isTop(folder) && chain.size() < fit - 2;) {
         folder = parentOf(folder);
         chain.prepend(folder);
     }

@@ -515,7 +515,7 @@ void JobList::paintEvent(QPaintEvent *event) {
         };
         for (const Operations::Failure &failure :
              job.failures.first(qMin(job.failures.size(), failuresShown)))
-            line(readableShort(failure.path), failure.reason, colors.danger);
+            line(shownPath(failure.path), failure.reason, colors.danger);
         for (const QString &note : job.notes)
             line(note.section(u'\n', 0, 0), note.section(u'\n', 1), colors.second);
     }

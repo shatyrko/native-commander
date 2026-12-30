@@ -237,7 +237,7 @@ void MainWindow::addNavigationCommands() {
     m_commands
         .add(u"go.up"_s, go, tr("Parent Folder"), Icon::ArrowUp, u"Backspace Ctrl+PgUp Alt+Up"_s,
              [this] { active()->goUp(); })
-        .possible = [this] { return active()->folder().size() > 1; };
+        .possible = [this] { return !isTop(active()->folder()); };
     m_commands.add(u"go.inside"_s, go, tr("Open as Folder"), Icon::FolderOpen, u"Ctrl+PgDown"_s,
                    [this] {
                        // Never starts a file. Many of them are archives, also documents and
@@ -818,9 +818,7 @@ void MainWindow::applySettings() {
 
 void MainWindow::updateFolder() {
     const QByteArray &folder = active()->folder();
-    const QString title = folder == homeFolder() ? tr("Home")
-                          : folder.size() <= 1   ? tr("File System")
-                                                 : readable(nameOf(folder));
+    const QString title = folderTitle(folder);
     m_toolbar->setTitle(title);
     setWindowTitle(title + u" – Native Commander"_s);
     m_places->setCurrent(folder);
@@ -1234,7 +1232,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
     FileList *files = list();
     const NcMarks marks = files->listing() ? files->listing()->marks() : NcMarks{};
-    QString header = readable(nameOf(active()->folder()));
+    QString header = folderTitle(active()->folder());
     QString note;
     if (onEntry && marks.count > 1) {
         header = tr("%1 items").arg(formatCount(static_cast<qint64>(marks.count)));
@@ -1337,7 +1335,7 @@ void MainWindow::showColumnMenu(const QPoint &at) {
 }
 
 void MainWindow::showPathMenu(const QByteArray &path, const QPoint &at) {
-    auto *menu = new Menu(this, readable(path.size() <= 1 ? path : nameOf(path)));
+    auto *menu = new Menu(this, path.size() <= 1 ? u"/"_s : folderTitle(path));
     menu->addEntry(tr("Copy Path"), Icon::Link, [this, path] { copyText(readable(path)); });
     if (path.startsWith(homeFolder()))
         menu->addEntry(tr("Copy Path from Home"), Icon::Home,
@@ -1355,7 +1353,7 @@ void MainWindow::showPathMenu(const QByteArray &path, const QPoint &at) {
 void MainWindow::showTabMenu(int index, const QPoint &at) {
     Pane *pane = active();
     const QByteArray folder = pane->tabFolder(index);
-    auto *menu = new Menu(this, readable(folder.size() <= 1 ? folder : nameOf(folder)));
+    auto *menu = new Menu(this, folder.size() <= 1 ? u"/"_s : folderTitle(folder));
     menu->addEntry(tr("Copy Path"), Icon::Link, [this, folder] { copyText(readable(folder)); });
     menu->addEntry(tr("Duplicate Tab"), Icon::Copy, [pane, folder] { pane->newTab(folder); });
     menu->addEntry(tr("Open in Other Pane"), Icon::TwoPanes,
@@ -1380,7 +1378,7 @@ void MainWindow::showMarksMenu(const QPoint &at) {
 }
 
 void MainWindow::showPlaceMenu(const QByteArray &folder, int favorite, const QPoint &at) {
-    auto *menu = new Menu(this, folder.size() <= 1 ? tr("File System") : readable(nameOf(folder)));
+    auto *menu = new Menu(this, folderTitle(folder));
     menu->addEntry(tr("Open"), Icon::FolderOpen, [this, folder] { active()->open(folder); });
     menu->addEntry(tr("Open in a New Tab"), Icon::Plus,
                    [this, folder] { active()->newTab(folder); });
@@ -1433,13 +1431,10 @@ void MainWindow::showPlaceMenu(const QByteArray &folder, int favorite, const QPo
 void MainWindow::showTitleMenu(const QPoint &at) {
     auto *menu = new Menu(this);
     QByteArray folder = active()->folder();
-    while (folder.size() > 1) {
+    while (!isTop(folder)) {
         const QByteArray from = folder;
         folder = parentOf(folder);
-        menu->addEntry(folder == homeFolder() ? tr("Home")
-                       : folder.size() <= 1   ? tr("File System")
-                                              : readable(nameOf(folder)),
-                       Icon::FolderOpen,
+        menu->addEntry(folderTitle(folder), Icon::FolderOpen,
                        [this, folder, from] { active()->open(folder, nameOf(from)); });
     }
     menu->addSeparator();
@@ -1531,10 +1526,8 @@ void MainWindow::showGoTo() {
                 if (known.contains(folder))
                     return;
                 known.insert(folder);
-                found.append({folder == homeFolder() ? tr("Home")
-                              : folder.size() <= 1   ? tr("File System")
-                                                     : readable(nameOf(folder)),
-                              readableShort(folder.size() <= 1 ? folder : parentOf(folder)),
+                found.append({folderTitle(folder),
+                              shownPath(isTop(folder) ? folder : parentOf(folder)),
                               {},
                               icon,
                               [this, folder] { active()->open(folder); }});

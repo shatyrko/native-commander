@@ -130,7 +130,13 @@ void Places::present(const QList<Disk> &disks, const QList<ServerState> &servers
         return;
     m_disks = disks;
     m_servers = servers;
+    QMap<QByteArray, QString> names;
+    for (const ServerState &state : servers)
+        if (!state.root.isEmpty() && !names.contains(state.root))
+            names.insert(state.root, nameOfRoot(state.server));
+    setServerNames(names);
     rebuild();
+    emit serversChanged();
 }
 
 // ---- Servers ----

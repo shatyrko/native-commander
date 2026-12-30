@@ -22,6 +22,11 @@ void MainWindow::addServerCommands() {
     m_commands.add(u"go.server"_s, tr("Go"), tr("Connect to Server…"), Icon::Server, u"Ctrl+K"_s,
                    [this] { askForServer({}, {}); });
     connect(m_places, &Places::serverWanted, this, &MainWindow::goToServer);
+    connect(m_places, &Places::serversChanged, this, [this] {
+        for (Pane *pane : std::as_const(m_panes))
+            pane->showNames();
+        updateFolder();
+    });
     connect(m_places, &Places::stopWanted, this, &MainWindow::stopConnecting);
     connect(m_places, &Places::disconnectWanted, this, [this](const QByteArray &root) {
         if (const auto state = m_places->serverWith(root))
@@ -109,8 +114,9 @@ void MainWindow::connectServer(const Server &server) {
                         });
             });
     connect(connection, &ServerConnection::connected, this,
-            [this, address = server.address](const QByteArray &folder) {
-                stopConnecting(address);
+            [this, server](const QByteArray &folder, const QByteArray &root) {
+                stopConnecting(server.address);
+                addServerName(root, nameOfRoot(server));
                 m_places->askForDisks();
                 setTerminalLarge(false);
                 active()->open(folder);

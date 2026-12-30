@@ -12,7 +12,9 @@
 #include <QDir>
 #include <QMutex>
 #include <QThread>
+
 #include <QUrl>
+#include <filesystem>
 
 using namespace Qt::StringLiterals;
 
@@ -221,7 +223,9 @@ void connectNow(const std::shared_ptr<Attempt> &attempt) {
                             : reason);
                 });
         else
-            attempt->tell([folder](ServerConnection *to) { emit to->connected(folder); });
+            attempt->tell([folder, root = rootOf(mount.get())](ServerConnection *to) {
+                emit to->connected(folder, root);
+            });
     } else {
         // The person said no to a question, or has turned away.
         const bool isKnown = attempt->wasRefused || trouble.is(G_IO_ERROR_FAILED_HANDLED) ||
@@ -279,10 +283,14 @@ private:
     std::shared_ptr<Attempt> m_attempt = std::make_shared<Attempt>();
 };
 
+QByteArray shownIn() {
+    return QByteArray(g_get_user_runtime_dir()) + "/gvfs";
+}
+
 class Gvfs : public ServerSystem {
 public:
     QList<ServerState> look(const QList<Server> &kept) override {
-        const QString shown = QFile::decodeName(g_get_user_runtime_dir()) + u"/gvfs"_s;
+        const QString shown = QFile::decodeName(shownIn());
         const QStringList names = QDir(shown).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         QList<ServerState> states;
         for (const Server &server : kept) {
@@ -422,6 +430,20 @@ ServerSystem &ServerSystem::the() {
 
 void ServerSystem::set(std::unique_ptr<ServerSystem> other) {
     system() = std::move(other);
+}
+
+bool isOnLostServer(const QByteArray &folder) {
+    const QByteArray above = shownIn() + '/';
+    if (!folder.startsWith(above))
+        return false;
+    const QByteArray name = folder.sliced(above.size()).split('/').constFirst();
+    // Only the names: asking for more would ask the server, and it may not answer.
+    std::error_code problem;
+    for (std::filesystem::directory_iterator it(above.toStdString(), problem), end;
+         !problem && it != end; it.increment(problem))
+        if (it->path().filename().native() == name.toStdString())
+            return false;
+    return true;
 }
 
 void tellCoreAboutLinks() {

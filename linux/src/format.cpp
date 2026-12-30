@@ -98,6 +98,64 @@ QString readableShort(const QByteArray &path) {
     return readable(path.startsWith(home + '/') ? '~' + path.sliced(home.size()) : path);
 }
 
+namespace {
+QMap<QByteArray, QString> &serverNames() {
+    static QMap<QByteArray, QString> names;
+    return names;
+}
+} // namespace
+
+void setServerNames(const QMap<QByteArray, QString> &names) {
+    serverNames().clear();
+    for (auto it = names.cbegin(); it != names.cend(); ++it)
+        addServerName(it.key(), it.value());
+}
+
+void addServerName(const QByteArray &root, const QString &name) {
+    auto &names = serverNames();
+    names.remove(root);
+    const QStringList taken = names.values();
+    // A name that is typed into a field has to lead to one server only.
+    QString free = name;
+    free.replace(u'/', u'-');
+    for (int number = 2; taken.contains(free); ++number)
+        free = u"%1 (%2)"_s.arg(name).arg(number);
+    names.insert(root, free);
+}
+
+QByteArray serverRootOf(const QByteArray &path) {
+    const auto &names = serverNames();
+    for (auto it = names.cbegin(); it != names.cend(); ++it)
+        if (path.startsWith(it.key()) &&
+            (path.size() == it.key().size() || path.at(it.key().size()) == '/'))
+            return it.key();
+    return {};
+}
+
+bool isTop(const QByteArray &folder) {
+    return folder.size() <= 1 || serverNames().contains(folder);
+}
+
+QString folderTitle(const QByteArray &folder) {
+    if (folder == homeFolder())
+        return QCoreApplication::translate("format", "Home");
+    if (folder.size() <= 1)
+        return QCoreApplication::translate("format", "File System");
+    return serverNames().value(folder, readable(nameOf(folder)));
+}
+
+QString shownPath(const QByteArray &path) {
+    const QByteArray root = serverRootOf(path);
+    if (root.isEmpty())
+        return readableShort(path);
+    const QByteArray below = path.sliced(root.size());
+    return serverNames().value(root) + u':' + (below.isEmpty() ? u"/"_s : readable(below));
+}
+
+QString editablePath(const QByteArray &path) {
+    return serverRootOf(path).isEmpty() ? readable(path) : shownPath(path);
+}
+
 QByteArray homeFolder() {
     static const QByteArray home = QFile::encodeName(QDir::homePath());
     return home;
@@ -107,6 +165,10 @@ QByteArray typedPath(const QString &text, const QByteArray &from) {
     QString path = text.trimmed();
     if (path.startsWith("file://"_L1))
         path = QUrl(path).toLocalFile();
+    const auto &servers = serverNames();
+    for (auto it = servers.cbegin(); it != servers.cend(); ++it)
+        if (path.startsWith(it.value() + ":/"_L1))
+            path = readable(it.key()) + path.sliced(it.value().size() + 1);
     QByteArray bytes = path.toUtf8();
     if (bytes.isEmpty())
         return {};

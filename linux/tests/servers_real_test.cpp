@@ -53,7 +53,8 @@ class ServersRealTest : public QObject {
             return found.has_value();
         };
         [&] { QTRY_VERIFY_WITH_TIMEOUT(look(), 20'000); }();
-        for (const Operations::Failure &failure : found ? found->failures : QList<Operations::Failure>())
+        for (const Operations::Failure &failure :
+             found ? found->failures : QList<Operations::Failure>())
             qInfo() << failure.path << failure.reason;
         return found.value_or(Operations::Job{});
     }

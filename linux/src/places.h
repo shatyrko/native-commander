@@ -76,6 +76,8 @@ signals:
     void ejectWanted(const QByteArray &disk);
     /// A server that is not connected yet, or no longer.
     void serverWanted(const QString &address);
+    /// Other servers are connected, or they have other names.
+    void serversChanged();
     void stopWanted(const QString &address);
     void disconnectWanted(const QByteArray &root);
     void serverMenuWanted(const QString &address, const QPoint &globalPosition);

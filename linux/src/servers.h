@@ -29,6 +29,10 @@ QString nameOfServer(const QString &address);
 QString nameOfServer(const Server &server);
 
 /// A server that is kept, or that some program has connected.
+/// What the folder that stands for the whole server is called. An own name is for the folder to
+/// which the address leads, so it counts only if both are the same.
+QString nameOfRoot(const Server &server);
+
 struct ServerState {
     Server server;
     bool kept = false;
@@ -73,7 +77,8 @@ signals:
     void passwordWanted(const PasswordQuestion &question);
     /// For example, whether an unknown server is to be trusted.
     void choiceWanted(const QString &text, const QStringList &choices);
-    void connected(const QByteArray &folder);
+    /// Where the person begins, and the folder that stands for the whole server.
+    void connected(const QByteArray &folder, const QByteArray &root);
     /// The reason is empty if the person knows it already.
     void failed(const QString &reason);
 };
@@ -93,6 +98,9 @@ public:
     /// For another thread, too. `force` also takes it from programs that have files of it open.
     virtual Ejection disconnect(const QByteArray &root, bool force) = 0;
 };
+
+/// On a server that is not connected (any more). Asks the system, but not the servers.
+bool isOnLostServer(const QByteArray &folder);
 
 /// GVfs shows links on servers as the folders to which they lead. This tells the core the truth,
 /// without which it would not go into any folder there.

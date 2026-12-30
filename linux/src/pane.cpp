@@ -7,6 +7,7 @@
 #include "path_bar.h"
 #include "preview.h"
 #include "search_bar.h"
+#include "servers.h"
 #include "tab_strip.h"
 #include "theme.h"
 
@@ -48,9 +49,7 @@ void readFolder(QObject *context, const QByteArray &path, Answer &&answer) {
 }
 
 QString tabTitle(const QByteArray &folder) {
-    if (folder == homeFolder())
-        return Pane::tr("Home");
-    return folder.size() <= 1 ? u"/"_s : readable(nameOf(folder));
+    return folder.size() <= 1 ? u"/"_s : folderTitle(folder);
 }
 
 } // namespace
@@ -213,6 +212,7 @@ void Pane::reveal(const QByteArray &path) {
 void Pane::load(const QByteArray &folder, const QByteArray &cursor, int scroll) {
     tab().folder = folder;
     tab().search.reset();
+    m_wasTop = isTop(folder);
     m_wantedCursor = cursor;
     m_wantedScroll = scroll;
     giveUpReading();
@@ -539,7 +539,7 @@ void Pane::goUp() {
         return;
     }
     const QByteArray from = folder();
-    if (from.size() > 1)
+    if (!isTop(from))
         open(parentOf(from), nameOf(from));
 }
 
@@ -850,6 +850,14 @@ void Pane::closeTab(int index) {
     emit stateChanged();
 }
 
+void Pane::showNames() {
+    m_path->setPath(folder());
+    updateTabs();
+    // Nothing is above a server, so the line to the folder above has to go or come.
+    if (!isSearching() && m_wasTop != isTop(folder()))
+        load(folder(), m_list->cursorPath());
+}
+
 void Pane::leaveDisk(const QByteArray &mounted) {
     const auto isThere = [&](const QByteArray &folder) {
         return folder == mounted || folder.startsWith(mounted + '/');
@@ -953,8 +961,11 @@ void Pane::restore(const QJsonObject &state, const QByteArray &otherwise) {
         tab.sort = static_cast<Column>(qBound(0, from.value("sort"_L1).toInt(), columnCount - 1));
         tab.order = from.value("descending"_L1).toBool() ? Qt::DescendingOrder : Qt::AscendingOrder;
         tab.view = static_cast<FileList::View>(qBound(0, from.value("view"_L1).toInt(), 2));
-        if (tab.folder.startsWith('/'))
-            m_tabs.append(tab);
+        if (!tab.folder.startsWith('/'))
+            continue;
+        if (isOnLostServer(tab.folder))
+            tab.folder = otherwise;
+        m_tabs.append(tab);
     }
     if (m_tabs.isEmpty()) {
         Tab tab;

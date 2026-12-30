@@ -174,8 +174,8 @@ void FileInfo::present() {
     m_kind->setText(kind.join(u"  ·  "_s));
 
     if (!m_facts.leadsTo.isEmpty())
-        addFact(tr("Link to"), breakable(readableShort(m_facts.leadsTo)));
-    addFact(tr("Where"), breakable(readableShort(parentOf(m_path))));
+        addFact(tr("Link to"), breakable(shownPath(m_facts.leadsTo)));
+    addFact(tr("Where"), breakable(shownPath(parentOf(m_path))));
     if (m_digest)
         m_inside = addFact(tr("Inside"), {});
     if (!m_facts.isFolder && m_facts.size >= 1024)

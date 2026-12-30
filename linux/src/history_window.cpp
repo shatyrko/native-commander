@@ -54,10 +54,10 @@ QString titleOf(const Step &step) {
 }
 
 QString placeOf(const Step &step) {
-    const QString from = step.from.isEmpty() ? QString() : readableShort(step.from);
+    const QString from = step.from.isEmpty() ? QString() : shownPath(step.from);
     if (step.to.isEmpty() || step.to == step.from)
-        return from.isEmpty() && !step.to.isEmpty() ? readableShort(step.to) : from;
-    return from + u"  →  "_s + readableShort(step.to);
+        return from.isEmpty() && !step.to.isEmpty() ? shownPath(step.to) : from;
+    return from + u"  →  "_s + shownPath(step.to);
 }
 
 QString dayOf(qint64 seconds) {

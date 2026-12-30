@@ -117,3 +117,15 @@ QString nameOfServer(const QString &address) {
 QString nameOfServer(const Server &server) {
     return server.name.isEmpty() ? nameOfServer(server.address) : server.name;
 }
+
+QString nameOfRoot(const Server &server) {
+    QUrl url(server.address);
+    const QStringList parts = url.path(QUrl::FullyEncoded).split(u'/', Qt::SkipEmptyParts);
+    const bool isWindows = url.scheme() == "smb"_L1;
+    const bool isWeb = url.scheme().startsWith("dav"_L1);
+    const qsizetype depth = isWeb ? parts.size() : isWindows ? 1 : 0;
+    if (parts.size() <= depth)
+        return nameOfServer(server);
+    url.setPath(u'/' + parts.first(depth).join(u'/'), QUrl::StrictMode);
+    return nameOfServer(url.toString(QUrl::FullyEncoded));
+}

@@ -1,4 +1,5 @@
 #include "notice.h"
+#include "pane.h"
 #include "places.h"
 #include "server_dialogs.h"
 #include "servers.h"
@@ -73,6 +74,7 @@ class ServersTest : public WindowFixture {
     FakeSystem *m_system = nullptr;
     const QString m_attic = u"sftp://me@attic"_s;
 
+    Pane *pane() const { return m_window->active(); }
     Places *places() const { return m_window->findChild<Places *>(); }
     QByteArray root() const { return QFile::encodeName(at(u"attic"_s)); }
     QStringList titles() const {
@@ -118,8 +120,8 @@ private slots:
         QTest::addColumn<int>("kind");
         QTest::addColumn<QString>("address");
         const auto row = [](const char *typed, ServerKind kind, const char *address) {
-            QTest::addRow("%s, %d", typed, static_cast<int>(kind)) << QString::fromUtf8(typed) << static_cast<int>(kind)
-                                 << QString::fromUtf8(address);
+            QTest::addRow("%s, %d", typed, static_cast<int>(kind))
+                << QString::fromUtf8(typed) << static_cast<int>(kind) << QString::fromUtf8(address);
         };
         const auto ssh = ServerKind::Sftp;
         row("attic", ssh, "sftp://attic");
@@ -182,12 +184,98 @@ private slots:
         QCOMPARE(m_system->asked.size(), 1);
 
         m_system->connect(m_attic, root());
-        emit m_system->last->connected(root() + "/home");
+        emit m_system->last->connected(root() + "/home", root());
         ready();
         QCOMPARE(names(), QStringList{u"note.txt"_s});
         m_store->saveNow();
         const Store again;
         QCOMPARE(again.settings.servers, (QList<Server>{{m_attic, {}}}));
+    }
+
+    void aServerIsCalledByItsNameEverywhere() {
+        openWith({{m_attic, {}}});
+        m_system->connect(m_attic, root());
+        places()->askForDisks();
+        QTRY_VERIFY(places()->serverWith(root()));
+        emit places() -> serverWanted(m_attic);
+        ready();
+        QCOMPARE(folderTitle(root()), u"attic"_s);
+        QCOMPARE(shownPath(root() + "/home"), u"attic:/home"_s);
+        QCOMPARE(m_window->windowTitle(), u"home – Native Commander"_s);
+
+        // At the top there is no way further up.
+        run("go.up");
+        ready();
+        QCOMPARE(pane()->folder(), root());
+        QCOMPARE(m_window->windowTitle(), u"attic – Native Commander"_s);
+        key(Qt::Key_Home);
+        QVERIFY(list()->cursor());
+        run("go.up");
+        QCOMPARE(pane()->folder(), root());
+
+        // The field shows the short path, and understands it.
+        run("go.path");
+        auto *field = pane()->findChild<QLineEdit *>();
+        QVERIFY(field);
+        QCOMPARE(field->text(), u"attic:/"_s);
+        field->setText(u"attic:/films"_s);
+        QTest::keyClick(field, Qt::Key_Return);
+        ready();
+        QCOMPARE(pane()->folder(), root() + "/films");
+
+        // Its own name is for the folder of the address, which is the whole server here.
+        m_store->settings.servers[0].name = u"Under the roof"_s;
+        places()->askForDisks();
+        QTRY_COMPARE(shownPath(root() + "/films"), u"Under the roof:/films"_s);
+    }
+
+    void twoServersNeverHaveTheSameName() {
+        setServerNames({{"/a", u"attic"_s}, {"/b", u"attic"_s}, {"/c", u"a/b"_s}});
+        QCOMPARE(typedPath(shownPath("/a/x"), "/"), QByteArray("/a/x"));
+        QCOMPARE(typedPath(shownPath("/b/x"), "/"), QByteArray("/b/x"));
+        QCOMPARE(typedPath(shownPath("/b"), "/"), QByteArray("/b"));
+        QCOMPARE(typedPath(shownPath("/c/x"), "/"), QByteArray("/c/x"));
+        QVERIFY(shownPath("/a/x") != shownPath("/b/x"));
+        QCOMPARE(shownPath("/ab/x"), u"/ab/x"_s);
+        // The name of another one is never a part of it.
+        addServerName("/d", u"attic (2)"_s);
+        QCOMPARE(typedPath(shownPath("/d/x"), "/"), QByteArray("/d/x"));
+        setServerNames({});
+        QCOMPARE(shownPath("/a/x"), u"/a/x"_s);
+    }
+
+    void theWholeServerHasTheNameOfTheComputer() {
+        const auto name = [](const char *address, const char *own = "") {
+            return nameOfRoot({QString::fromUtf8(address), QString::fromUtf8(own)});
+        };
+        QCOMPARE(name("sftp://me@attic/films"), u"attic"_s);
+        QCOMPARE(name("sftp://me@attic/films", "Films"), u"attic"_s);
+        QCOMPARE(name("sftp://me@attic", "Mine"), u"Mine"_s);
+        QCOMPARE(name("smb://nas/music/old", "Old"), u"music on nas"_s);
+        QCOMPARE(name("smb://nas/music", "Music"), u"Music"_s);
+        QCOMPARE(name("davs://cloud.example/files/me", "Cloud"), u"Cloud"_s);
+    }
+
+    void aTabOfALostServerGoesHome() {
+        const QByteArray lost = qgetenv("XDG_RUNTIME_DIR") + "/gvfs/sftp:host=gone.invalid/films";
+        QVERIFY(isOnLostServer(lost) || !lost.startsWith('/'));
+        QVERIFY(!isOnLostServer(root()));
+    }
+
+    void nothingOnAServerGoesToATrash() {
+        openWith({{m_attic, {}}});
+        m_system->connect(m_attic, root());
+        places()->askForDisks();
+        QTRY_VERIFY(places()->serverWith(root()));
+        emit places() -> serverWanted(m_attic);
+        ready();
+        key(Qt::Key_End);
+        run("file.trash");
+        // There is a question at once, and the first answer is a no.
+        QVERIFY(m_window->findChild<Dialog *>());
+        QVERIFY(QFile::exists(at(u"attic/home/note.txt"_s)));
+        key(Qt::Key_Escape);
+        QVERIFY(QFile::exists(at(u"attic/home/note.txt"_s)));
     }
 
     void aWrongAddressStaysInTheDialog() {

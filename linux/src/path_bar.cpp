@@ -42,7 +42,7 @@ void PathBar::setGround(const QColor &ground) {
 void PathBar::measure() {
     m_parts.clear();
     QList<QByteArray> folders{m_path};
-    while (folders.constFirst().size() > 1)
+    while (!isTop(folders.constFirst()))
         folders.prepend(parentOf(folders.constFirst()));
 
     const QFontMetrics metrics(uiFont(14, Weight::Medium));
@@ -56,9 +56,7 @@ void PathBar::measure() {
             m_parts.clear();
             left = 0;
         }
-        part.text = folder == home       ? u"~"_s
-                    : folder.size() == 1 ? u"/"_s
-                                         : readable(nameOf(folder));
+        part.text = folder == home ? u"~"_s : folder.size() == 1 ? u"/"_s : folderTitle(folder);
         if (folder.isEmpty())
             continue;
         part.left = left;
@@ -187,7 +185,7 @@ void PathBar::startEditing() {
         return;
     }
     const Colors &colors = Theme::the().colors();
-    m_editor = new QLineEdit(readable(m_path), this);
+    m_editor = new QLineEdit(editablePath(m_path), this);
     m_editor->setFrame(false);
     m_editor->setFont(uiFont(14));
     m_editor->setStyleSheet(

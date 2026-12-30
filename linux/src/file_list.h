@@ -1,5 +1,6 @@
 #pragma once
 
+#include "format.h"
 #include "icons.h"
 #include "listing.h"
 #include "pale_readme.h"
@@ -236,7 +237,7 @@ private:
     };
 
     bool hasParentLine() const {
-        return m_rows == Rows::Folder && m_folder.size() > 1 && !isColumns();
+        return m_rows == Rows::Folder && !isTop(m_folder) && !isColumns();
     }
     void addHit(Texts &texts, const NcRow &row, int width) const;
     int rowHeight() const;

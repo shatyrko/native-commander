@@ -75,6 +75,8 @@ public:
     void closeTab(int index = -1);
     /// A disk is not there any more: every tab that shows something of it goes home.
     void leaveDisk(const QByteArray &mounted);
+    /// Servers have come or gone, or have other names.
+    void showNames();
     void closeOtherTabs(int index);
     void reopenTab();
     bool canReopenTab() const { return !m_closed.isEmpty(); }
@@ -223,6 +225,8 @@ private:
     double m_readMilliseconds = 0;
     /// Counts the folders that were asked for, so that a slow answer to an older one is ignored.
     int m_request = 0;
+    /// Nothing was above the folder when it was read.
+    bool m_wasTop = false;
     QByteArray m_wantedCursor;
     int m_wantedScroll = -1;
     QByteArray m_expectedCursor;

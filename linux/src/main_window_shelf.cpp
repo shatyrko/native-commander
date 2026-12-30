@@ -198,14 +198,11 @@ void MainWindow::showWhereTo(bool move, const QWidget *button) {
     auto *menu = new Menu(this, (move ? tr("Move %1 to") : tr("Copy %1 to")).arg(what));
     for (const QByteArray &folder : openFolders())
         menu->addEntry(
-            folder == homeFolder() ? tr("Home")
-            : folder.size() == 1   ? u"/"_s
-                                   : readable(nameOf(folder)),
-            Icon::Folder,
+            folderTitle(folder), Icon::Folder,
             [this, move, paths, folder] {
                 startQuietly(move ? Transfer::Move : Transfer::Copy, paths, folder);
             },
-            readableShort(parentOf(folder)));
+            shownPath(isTop(folder) ? folder : parentOf(folder)));
     menu->openBelow(button);
 }
 
@@ -219,7 +216,7 @@ void MainWindow::showShelfItemMenu(ShelfView *view, const QPoint &at) {
     const bool one = paths.size() == 1;
     auto *menu =
         new Menu(this, one ? readable(nameOf(path)) : tr("%1 items").arg(formatCount(paths.size())),
-                 one ? readableShort(parentOf(path)) : QString());
+                 one ? shownPath(parentOf(path)) : QString());
     if (one) {
         menu->addEntry(tr("Open"), Icon::Go, [this, path] { openFromShelf(path); }, u"Return"_s);
         menu->addEntry(

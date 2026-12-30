@@ -100,7 +100,7 @@ void TerminalPanel::openTab(const QByteArray &folder) {
         showTab((m_current + step + tabCount()) % tabCount());
         takeKeys();
     });
-    Tab tab{view, readable(nameOf(folder)), {}, {}};
+    Tab tab{view, folderTitle(folder), {}, {}};
     tab.age.start();
     if (!view->problem().isEmpty())
         tab.message = tr("The terminal could not be started: %1").arg(view->problem());
@@ -163,11 +163,10 @@ void TerminalPanel::look() {
         Tab &tab = m_tabs[index];
         const TerminalView::State state = tab.view->state();
         if (!state.ended) {
-            tab.title = state.busy                     ? state.program
-                        : state.folder == homeFolder() ? tr("Home")
-                        : state.folder.size() == 1     ? u"/"_s
-                        : state.folder.isEmpty()       ? tr("Terminal")
-                                                       : readable(nameOf(state.folder));
+            tab.title = state.busy                 ? state.program
+                        : state.folder.size() == 1 ? u"/"_s
+                        : state.folder.isEmpty()   ? tr("Terminal")
+                                                   : folderTitle(state.folder);
         } else if (state.exitCode != 0 && !tab.age.hasExpired(soon)) {
             tab.message =
                 tr("The shell ended right after its start, with the number %1. Another one can be "
