@@ -139,6 +139,28 @@ typedef struct NcTake {
 NcBytes nc_pdf_assemble(const NcPdf *const *sources, size_t source_count, const NcTake *takes, size_t take_count,
                         bool (*go_on)(void *context), void *context, NcError *error);
 
+/* What became of a file that was made smaller. */
+typedef struct NcShrunk {
+    /* So many pictures have changed. If there are none, the rest is 0. */
+    uint64_t pictures;
+    /* The page with the largest of them; the first one is 0. */
+    uint32_t page;
+    /* Where it is there, as parts of the visible page from its left and its top edge. */
+    float left;
+    float top;
+    float width;
+    float height;
+    uint32_t reserved;
+} NcShrunk;
+
+/*
+ * The contents of a smaller file with the same pages. Pictures get as many dots for each inch of paper as said, and
+ * photographs the quality of a JPEG file from 1 to 100. Letters, lines, links and forms stay as they are. The result
+ * can also be longer than the old file, if there was nothing to gain. facts may be NULL, and go_on is as above.
+ */
+NcBytes nc_pdf_shrink(const NcPdf *pdf, uint32_t dots, uint32_t quality, NcShrunk *facts,
+                      bool (*go_on)(void *context), void *context, NcError *error);
+
 /*
  * The folders of notes in the list that Obsidian keeps, each ended by a zero. list is the path of that file,
  * obsidian.json. The one that is open

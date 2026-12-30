@@ -167,6 +167,19 @@ fn pages_of_pdf_files() {
         let made = make(&[NcTake { page: 2, ..second }], None, &mut error);
         assert_eq!((made.length, error.code), (0, 4));
         nc_bytes_free(made);
+
+        let mut facts = std::mem::zeroed::<NcShrunk>();
+        facts.pictures = 9;
+        let made = nc_pdf_shrink(pdf, 150, 70, &mut facts, None, null_mut(), &mut error);
+        assert_eq!((error.code, facts.pictures), (0, 0));
+        assert!(slice::from_raw_parts(made.data, made.length).starts_with(b"%PDF-"));
+        nc_bytes_free(made);
+        let made = nc_pdf_shrink(pdf, 0, 900, null_mut(), Some(no), null_mut(), &mut error);
+        assert_eq!((made.length, error.code), (0, 10));
+        nc_bytes_free(made);
+        let made = nc_pdf_shrink(null(), 1, 1, null_mut(), None, null_mut(), &mut error);
+        assert_eq!((made.length, error.code), (0, 4));
+        nc_bytes_free(made);
         nc_pdf_free(pdf);
 
         assert!(open(b"/nowhere.pdf", &mut error).is_null());

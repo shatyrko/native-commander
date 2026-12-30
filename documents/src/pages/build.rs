@@ -63,6 +63,20 @@ pub fn assemble(
     }
 }
 
+/// Everything of one file, with new numbers and without a password.
+pub(super) fn everything(pdf: &Pdf, go_on: &mut dyn FnMut() -> bool) -> Result<Document, Problem> {
+    let takes: Vec<Take> = (0..pdf.pages.len())
+        .map(|page| Take {
+            source: 0,
+            page,
+            turns: 0,
+        })
+        .collect();
+    let mut builder = Builder::new(&[pdf], &takes, go_on);
+    builder.everything(&takes)?;
+    Ok(builder.made)
+}
+
 /// What is known about one of the old files.
 struct Source<'a> {
     pdf: &'a Pdf,
@@ -289,7 +303,7 @@ impl<'a> Builder<'a> {
         }
         for key in INHERITED {
             if !page.has(key) {
-                if let Some(value) = inherited(pdf, old, key) {
+                if let Some(value) = inherited(&pdf.document, old, key) {
                     let value = if key == b"Resources" {
                         self.resources(take.source, old, value)
                     } else {
@@ -685,21 +699,26 @@ fn is_visible(
 }
 
 /// What a page has itself or takes from one of the groups above it.
-fn inherited<'a>(pdf: &'a Pdf, page: ObjectId, key: &[u8]) -> Option<&'a Object> {
-    let mut at = pdf.document.get_dictionary(page).ok()?;
+pub(super) fn inherited<'a>(
+    document: &'a Document,
+    page: ObjectId,
+    key: &[u8],
+) -> Option<&'a Object> {
+    let get = |object: &'a Object| Some(document.dereference(object).ok()?.1);
+    let mut at = document.get_dictionary(page).ok()?;
     for _ in 0..DEEPEST {
         if let Ok(value) = at.get(key) {
-            if pdf.get(value).is_some_and(|value| !value.is_null()) {
+            if get(value).is_some_and(|value| !value.is_null()) {
                 return Some(value);
             }
         }
-        at = pdf.entry(at, b"Parent")?.as_dict().ok()?;
+        at = get(at.get(b"Parent").ok()?)?.as_dict().ok()?;
     }
     None
 }
 
 fn turned(pdf: &Pdf, page: ObjectId, turns: u8) -> i64 {
-    let before = inherited(pdf, page, b"Rotate")
+    let before = inherited(&pdf.document, page, b"Rotate")
         .and_then(|value| pdf.get(value))
         .and_then(|value| value.as_i64().ok())
         .unwrap_or(0);

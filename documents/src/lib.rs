@@ -29,7 +29,7 @@ use std::path::Path;
 
 pub use layout::{Piece, Sheet as PrintedPage, markdown_of_pages};
 use package::Package;
-pub use pages::{Pdf, Take, assemble};
+pub use pages::{Fineness, Pdf, Shrunk, Spot, Take, assemble, shrink};
 pub use save::{Saved, Vault, save, vaults};
 pub use scan::languages;
 

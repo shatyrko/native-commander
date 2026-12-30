@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr;
 
-use nc_documents::{Pdf, Take, assemble};
+use nc_documents::{Fineness, Pdf, Take, assemble, shrink};
 
 use crate::document::{path_of, tell};
 use crate::error::NcError;
@@ -150,5 +150,84 @@ pub unsafe extern "C" fn nc_pdf_assemble(
     let (made, report) = guarded((NcBytes::empty(), NcError::internal()), make);
     // SAFETY: the same promise.
     unsafe { tell(error, report) };
+    made
+}
+
+/// What became of a file that was made smaller.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NcShrunk {
+    /// So many pictures have changed.
+    pub pictures: u64,
+    /// The page with the largest of them. The first one is 0.
+    pub page: u32,
+    /// Where it is there, as parts of the visible page from its left and its top edge.
+    pub left: f32,
+    /// See `left`.
+    pub top: f32,
+    /// See `left`.
+    pub width: f32,
+    /// See `left`.
+    pub height: f32,
+    reserved: u32,
+}
+
+const _: () = assert!(size_of::<NcShrunk>() == 32);
+
+/// The contents of a smaller file with the same pages.
+///
+/// # Safety
+/// `pdf` is null or living. `facts` is null or writable. `go_on` is null or may be called with `context` until this
+/// returns. `error` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_pdf_shrink(
+    pdf: *const NcPdf,
+    dots: u32,
+    quality: u32,
+    facts: *mut NcShrunk,
+    go_on: Option<unsafe extern "C" fn(context: *mut c_void) -> bool>,
+    context: *mut c_void,
+    error: *mut NcError,
+) -> NcBytes {
+    // SAFETY: the same promise.
+    let pdf = unsafe { pdf.as_ref() };
+    // SAFETY: the same promise.
+    let mut go_on = || go_on.is_none_or(|ask| unsafe { ask(context) });
+    let nothing = NcShrunk::default();
+    let make = || {
+        let Some(NcPdf(pdf)) = pdf else {
+            let report = NcError::refused("the file is missing");
+            return (NcBytes::empty(), nothing, report);
+        };
+        let fineness = Fineness {
+            dots: dots.clamp(1, 2400) as u16,
+            quality: quality.clamp(1, 100) as u8,
+        };
+        match shrink(pdf, fineness, &mut go_on) {
+            Ok(made) => {
+                let mut facts = NcShrunk {
+                    pictures: made.pictures as u64,
+                    ..nothing
+                };
+                if let Some(spot) = made.example {
+                    facts.page = spot.page as u32;
+                    facts.left = spot.left;
+                    facts.top = spot.top;
+                    facts.width = spot.width;
+                    facts.height = spot.height;
+                }
+                (NcBytes::new(made.bytes), facts, NcError::none())
+            }
+            Err(problem) => (NcBytes::empty(), nothing, NcError::from(&problem)),
+        }
+    };
+    let (made, found, report) = guarded((NcBytes::empty(), nothing, NcError::internal()), make);
+    // SAFETY: the same promises.
+    unsafe {
+        if !facts.is_null() {
+            facts.write(found);
+        }
+        tell(error, report);
+    }
     made
 }
