@@ -206,7 +206,7 @@ fn folders_and_files_are_made_and_taken_back() {
 
 #[test]
 fn a_file_is_written_from_the_memory() {
-    let world = World::new();
+    let world = World::with_some_trash();
     let a = world.path("a");
     let write = |name: &str, contents: &str| {
         let made = world.engine().write_file(&a, name.into(), contents.into());
