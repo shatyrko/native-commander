@@ -60,6 +60,30 @@ everybody may read the file, as in other programs; the window says that the new 
 On Linux the pictures of the pages come from the PDF module of Qt, on a thread of their own (`pdf_files.cpp`). Without
 it the window works, but shows empty sheets with numbers.
 
+## Smaller PDF files
+
+`shrink.rs` makes a file smaller without drawing its pages again. So texts, lines, links, forms and the structure for
+people who cannot see the pages stay exactly as they are. What changes:
+
+1. **Pictures get only the dots that their place needs.** `placed.rs` reads the commands of all pages, also in forms,
+   patterns, masks and notes, and finds how large each picture stands on the paper. `dots.rs` takes the mean of the dots
+   that fall together. A picture that nobody draws, or that is written in a way we do not know, stays as it is.
+2. **Photographs become JPEG.** A picture that was exact, such as one of a screen, stays exact, unless JPEG makes it less
+   than half as large.
+3. **Equal things are kept once**: fonts and pictures that several files brought along when they were merged.
+4. **Loose contents are packed**, and the private notes of the program that made the file are left out.
+
+| Size | Dots per inch | Quality of photographs |
+| --- | --- | --- |
+| Small | 100 | 55 |
+| Medium | 150 | 72 |
+| Large | 250 | 88 |
+
+A page that is longer than A2 counts as if it were that long, because some programs give every dot of a photograph a
+point of paper. Pictures in the four inks of a printer that are JPEG already are not touched, and neither are those with
+one bit for each dot, which are small anyway. The new file is read again before anybody gets it, and if it is not
+smaller than the old one, the window says so and makes nothing.
+
 ## Obsidian
 
 Obsidian keeps a list of its vaults, `obsidian.json`. It is only read. A note is written into the folder of a vault like

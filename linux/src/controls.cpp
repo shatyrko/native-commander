@@ -337,6 +337,12 @@ void Choice::setCurrent(int index) {
     update();
 }
 
+void Choice::setTitles(const QStringList &titles) {
+    m_titles = titles;
+    updateGeometry();
+    update();
+}
+
 int Choice::widthOf(int index) const {
     return QFontMetrics(uiFont(13, Weight::Medium)).horizontalAdvance(m_titles.at(index)) + px(28);
 }

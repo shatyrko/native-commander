@@ -74,6 +74,7 @@ enum class Icon {
     Terminal,
     Text,
     Trash,
+    Shrink,
     TurnLeft,
     TurnRight,
     TwoPanes,

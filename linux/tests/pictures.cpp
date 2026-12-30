@@ -21,6 +21,7 @@
 #include "sheet_view.h"
 #include "shelf_edge.h"
 #include "shelf_panel.h"
+#include "shrink_dialog.h"
 #include "terminal_panel.h"
 #include "theme.h"
 #include "toolbar_editor.h"
@@ -962,6 +963,15 @@ int main(int argc, char *argv[]) {
             QTest::qWait(300);
         });
         picture(u"pdf-merge"_s, [&] { openBooks(3); });
+        picture(u"pdf-shrink"_s, [&] {
+            PdfFiles files{PdfFile::open(QFile::encodeName(books.constFirst())).file};
+            auto *dialog =
+                new ShrinkDialog(&window, store.settings, files, {},
+                                 QFile::encodeName(person.path()), QFile::encodeName(folder));
+            dialog->openHere();
+            wait();
+            QTest::qWait(2500);
+        });
     }
     picture(u"obsidian"_s, [&] {
         new ObsidianDialog(&window, store.settings, {"/home/me/Notes", "/home/me/Work"}, 3, 1);

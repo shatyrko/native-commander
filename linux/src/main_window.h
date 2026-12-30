@@ -8,6 +8,7 @@
 #include "listing.h"
 #include "operations.h"
 #include "pane.h"
+#include "pdf_dialog.h"
 #include "places.h"
 #include "settings_window.h"
 #include "share.h"
@@ -198,6 +199,14 @@ private:
     void addConvertCommands();
     void convertPictures(const QList<QByteArray> &files);
     void openPdfPages(const QList<QByteArray> &files);
+    void openPdfShrink(const QList<QByteArray> &files);
+    /// Opens them in the background and says what cannot be read. `then` runs if there are some.
+    void openPdfFiles(const QList<QByteArray> &files, PdfOpening::Keeps keeps,
+                      std::function<void(const PdfFiles &files, const QStringList &problems)> then);
+    /// The contents of a new file, or nothing with a problem. Runs on another thread.
+    using MakesPdf = std::function<QByteArray(const Archives::GoOn &goOn, QString &problem)>;
+    static FileWork::Task pdfTask(const QByteArray &folder, const QString &stem, MakesPdf make);
+    void makePdfFiles(const QString &title, const QList<FileWork::Task> &tasks, int atOnce = 4);
     /// Where new files go: the folder of the old ones and that of the other pane. Empty if nothing
     /// can be written there. If both are, it tells the person.
     std::pair<QByteArray, QByteArray> placesForNew(const QList<QByteArray> &files);

@@ -38,7 +38,10 @@ public:
     int pageCount() const { return m_pages; }
     /// It has a password, or does not want to be printed or changed.
     bool isLocked() const { return m_isLocked; }
+    /// Nothing if it is a light one.
     const NcPdf *raw() const { return m_raw; }
+    /// The same without its contents, which can be large. Whoever needs them opens it again.
+    std::shared_ptr<const PdfFile> light() const;
 
 private:
     PdfFile() = default;
@@ -64,6 +67,26 @@ struct PdfPage {
 /// stopped it. Takes long.
 QByteArray makePdf(const PdfFiles &files, const QList<PdfPage> &pages, const Archives::GoOn &goOn,
                    QString &problem);
+
+/// How fine the pictures of a smaller file are.
+struct PdfFineness {
+    int dots = 150;   ///< For each inch of paper.
+    int quality = 70; ///< Of photographs, from 1 to 100.
+};
+/// A smaller file, and where its largest new picture is.
+struct PdfShrunk {
+    QByteArray bytes; ///< Nothing if there was a problem, or if somebody has stopped it.
+    int pictures = 0; ///< So many have changed.
+    int page = 0;
+    QRectF where; ///< Of that picture, as a part of the page.
+};
+/// The same pages in fewer bytes. Letters, lines and links stay as they are. Takes long.
+PdfShrunk shrinkPdf(const PdfFile &file, PdfFineness fineness, const Archives::GoOn &goOn,
+                    QString &problem);
+/// The same piece of that picture from the old and from the new file, where most is to be seen, in
+/// this size in pixels. Without Qt PDF there are none.
+std::pair<QImage, QImage> beforeAndAfter(const PdfFile &file, const PdfShrunk &made, QSize pixels,
+                                         qreal perInch);
 
 /// The pages that somebody means by "1-3, 7, 10-", counted from 0, each of them once and in this
 /// order. "5-2" goes backwards. Nothing if it cannot be understood or there are no such pages.

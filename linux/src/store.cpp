@@ -128,6 +128,7 @@ void Store::load() {
     settings.pictureLeavesOut = from.value("pictureLeavesOut"_L1).toBool();
     settings.picturesToOther = from.value("picturesToOther"_L1).toBool();
     settings.pdfToOther = from.value("pdfToOther"_L1).toBool();
+    settings.pdfFineness = from.value("pdfFineness"_L1).toInt(settings.pdfFineness);
     for (const QJsonValue one : from.value("shareOrder"_L1).toArray())
         settings.shareOrder << one.toString();
     settings.vault = from.value("vault"_L1).toString();
@@ -247,6 +248,7 @@ void Store::saveNow() {
         {u"pictureLeavesOut"_s, settings.pictureLeavesOut},
         {u"picturesToOther"_s, settings.picturesToOther},
         {u"pdfToOther"_s, settings.pdfToOther},
+        {u"pdfFineness"_s, settings.pdfFineness},
         {u"shareOrder"_s, QJsonArray::fromStringList(settings.shareOrder)},
         {u"vault"_s, settings.vault},
         {u"vaultFolder"_s, settings.vaultFolder},

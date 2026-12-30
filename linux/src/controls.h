@@ -122,6 +122,8 @@ public:
 
     int current() const { return m_current; }
     void setCurrent(int index);
+    /// As many as before.
+    void setTitles(const QStringList &titles);
     QSize sizeHint() const override;
 
 signals:

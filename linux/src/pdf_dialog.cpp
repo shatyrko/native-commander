@@ -24,8 +24,8 @@ constexpr auto ending = ".pdf"_L1;
 
 // ---- Opening ----
 
-PdfOpening::PdfOpening(QWidget *window, QList<QByteArray> files)
-    : QObject(window), m_window(window), m_paths(std::move(files)) {
+PdfOpening::PdfOpening(QWidget *window, QList<QByteArray> files, Keeps keeps)
+    : QObject(window), m_window(window), m_paths(std::move(files)), m_keeps(keeps) {
     m_slow.setSingleShot(true);
     m_slow.setInterval(slowOpening);
     connect(&m_slow, &QTimer::timeout, this, [this] {
@@ -70,13 +70,17 @@ void PdfOpening::next() {
         });
 }
 
+void PdfOpening::add(const std::shared_ptr<const PdfFile> &file) {
+    m_files << (m_keeps == Keeps::All || m_files.isEmpty() ? file : file->light());
+}
+
 void PdfOpening::take(const PdfFile::Opened &opened) {
     if (opened.code == NC_ERROR_LOCKED) {
         ask();
         return;
     }
     if (opened.file)
-        m_files << opened.file;
+        add(opened.file);
     else
         m_problems << readable(nameOf(m_paths.at(m_at))) + u": "_s + opened.problem;
     ++m_at;
@@ -97,7 +101,7 @@ void PdfOpening::ask() {
                 application,
                 [self, context, opened, done] {
                     if (self && opened.file)
-                        self->m_files << opened.file;
+                        self->add(opened.file);
                     if (context)
                         done(opened.problem);
                 },

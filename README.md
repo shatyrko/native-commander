@@ -60,6 +60,8 @@ The first version is nearly done on both systems and has not been released yet.
   the new names and the size of the first one before anything happens. This is only on Linux so far.
 - **Pages of PDF files** are merged, split, moved, turned and left out in one window that shows them all. A file with
   a password asks for it, and the new one has none. The old files are never changed. This is only on Linux so far.
+- **PDF files get smaller** for mail or for reading. Every size is made at once and shown with a piece of the largest
+  picture, now and then. Letters stay sharp, and links and forms stay. This is only on Linux so far.
 - **A folder describes itself** with the same key, on macOS in the preview: how much is in it, what fills it, its
   largest and latest files, and its README. A click goes there. `Ctrl+Alt+S`, or `Shift+Cmd+S` on macOS, fills in
   the sizes of folders.

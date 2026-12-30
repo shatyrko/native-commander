@@ -9,7 +9,9 @@
 #include <QPainter>
 
 #ifdef NC_PDF
+#include <QBuffer>
 #include <QPdfDocument>
+#include <QPdfDocumentRenderOptions>
 #else
 class QPdfDocument {};
 #endif
@@ -74,11 +76,37 @@ PdfFile::Opened PdfFile::open(const QByteArray &path, const QString &password) {
     return {file, NC_OK, {}};
 }
 
+std::shared_ptr<const PdfFile> PdfFile::light() const {
+    const std::shared_ptr<PdfFile> file(new PdfFile);
+    file->m_path = m_path;
+    file->m_password = m_password;
+    file->m_pages = m_pages;
+    file->m_isLocked = m_isLocked;
+    return file;
+}
+
 PdfFile::~PdfFile() {
     nc_pdf_free(m_raw);
     if (!m_copy.isEmpty())
         QFile::remove(readable(m_copy));
 }
+
+namespace {
+/// Asks the flag of a job whether to go on. Without one it always goes on.
+bool goesOn(void *context) {
+    const auto *wanted = static_cast<const Archives::GoOn *>(context);
+    return !*wanted || (*wanted)->load();
+}
+
+QByteArray taken(const NcBytes &made, const NcError &error, QString &problem) {
+    const QByteArray bytes(reinterpret_cast<const char *>(made.data),
+                           static_cast<qsizetype>(made.length));
+    nc_bytes_free(made);
+    if (error.code != NC_OK && error.code != NC_ERROR_STOPPED)
+        problem = problemText(error);
+    return bytes;
+}
+} // namespace
 
 QByteArray makePdf(const PdfFiles &files, const QList<PdfPage> &pages, const Archives::GoOn &goOn,
                    QString &problem) {
@@ -91,20 +119,111 @@ QByteArray makePdf(const PdfFiles &files, const QList<PdfPage> &pages, const Arc
         takes.append({static_cast<uint32_t>(page.file), static_cast<uint32_t>(page.page),
                       static_cast<uint32_t>(page.turns & 3)});
     NcError error{};
-    const NcBytes made = nc_pdf_assemble(
-        sources.constData(), static_cast<size_t>(sources.size()), takes.constData(),
-        static_cast<size_t>(takes.size()),
-        [](void *context) {
-            const auto *wanted = static_cast<const Archives::GoOn *>(context);
-            return !*wanted || (*wanted)->load();
-        },
-        const_cast<Archives::GoOn *>(&goOn), &error);
-    const QByteArray bytes(reinterpret_cast<const char *>(made.data),
-                           static_cast<qsizetype>(made.length));
-    nc_bytes_free(made);
-    if (error.code != NC_OK && error.code != NC_ERROR_STOPPED)
-        problem = problemText(error);
-    return bytes;
+    const NcBytes made = nc_pdf_assemble(sources.constData(), static_cast<size_t>(sources.size()),
+                                         takes.constData(), static_cast<size_t>(takes.size()),
+                                         goesOn, const_cast<Archives::GoOn *>(&goOn), &error);
+    return taken(made, error, problem);
+}
+
+PdfShrunk shrinkPdf(const PdfFile &file, PdfFineness fineness, const Archives::GoOn &goOn,
+                    QString &problem) {
+    NcError error{};
+    NcShrunk facts{};
+    const NcBytes made = nc_pdf_shrink(file.raw(), static_cast<uint32_t>(fineness.dots),
+                                       static_cast<uint32_t>(fineness.quality), &facts, goesOn,
+                                       const_cast<Archives::GoOn *>(&goOn), &error);
+    return {taken(made, error, problem), static_cast<int>(facts.pictures),
+            static_cast<int>(facts.page), QRectF(facts.left, facts.top, facts.width, facts.height)};
+}
+
+#ifdef NC_PDF
+namespace {
+/// Pages are transparent where nothing is printed.
+QImage onPaper(const QImage &page) {
+    QImage paper(page.size(), QImage::Format_RGB32);
+    paper.fill(Qt::white);
+    QPainter(&paper).drawImage(0, 0, page);
+    return paper;
+}
+
+/// The place of this size in a gray picture in which neighbours differ most.
+QPoint liveliest(const QImage &picture, const QRect &inside, QSize size) {
+    const int width = picture.width();
+    // The sum of all differences above and to the left of each dot.
+    QList<qint64> sums(static_cast<qsizetype>(width + 1) * (picture.height() + 1), 0);
+    const auto at = [&](int x, int y) -> qint64 & {
+        return sums[static_cast<qsizetype>(y) * (width + 1) + x];
+    };
+    for (int y = 0; y < picture.height(); ++y) {
+        const uchar *line = picture.constScanLine(y);
+        const uchar *next = picture.constScanLine(qMin(y + 1, picture.height() - 1));
+        for (int x = 0; x < width; ++x) {
+            const int right = line[qMin(x + 1, width - 1)];
+            const int here = qAbs(line[x] - right) + qAbs(line[x] - next[x]);
+            at(x + 1, y + 1) = at(x, y + 1) + at(x + 1, y) - at(x, y) + here;
+        }
+    }
+    QPoint best = inside.topLeft();
+    qint64 most = -1;
+    const int step = qMax(1, qMin(size.width(), size.height()) / 6);
+    for (int y = inside.top(); y <= qMax(inside.top(), inside.bottom() - size.height()); y += step)
+        for (int x = inside.left(); x <= qMax(inside.left(), inside.right() - size.width());
+             x += step) {
+            const int right = qMin(x + size.width(), width);
+            const int bottom = qMin(y + size.height(), picture.height());
+            const qint64 sum = at(right, bottom) - at(x, bottom) - at(right, y) + at(x, y);
+            if (sum > most) {
+                most = sum;
+                best = {x, y};
+            }
+        }
+    return best;
+}
+} // namespace
+#endif
+
+std::pair<QImage, QImage> beforeAndAfter(const PdfFile &file, const PdfShrunk &made, QSize pixels,
+                                         qreal perInch) {
+#ifdef NC_PDF
+    QPdfDocument before;
+    before.setPassword(file.password());
+    before.load(readable(file.place()));
+    const QSizeF paper = before.pagePointSize(made.page);
+    const QSize whole = (paper * (perInch / 72)).toSize();
+    if (before.status() != QPdfDocument::Status::Ready || whole.isEmpty())
+        return {};
+    // Looking for the place in a small picture is quick.
+    constexpr int side = 600;
+    const QSize small = whole.boundedTo(whole.scaled(side, side, Qt::KeepAspectRatio));
+    const qreal scale = static_cast<qreal>(whole.width()) / small.width();
+    const QRectF part(made.where.left() * small.width(), made.where.top() * small.height(),
+                      made.where.width() * small.width(), made.where.height() * small.height());
+    const QImage gray =
+        onPaper(before.render(made.page, small)).convertToFormat(QImage::Format_Grayscale8);
+    const QPointF place =
+        QPointF(liveliest(gray, part.toAlignedRect() & gray.rect(), pixels / scale)) * scale;
+    const QPoint corner(qBound(0, qRound(place.x()), qMax(0, whole.width() - pixels.width())),
+                        qBound(0, qRound(place.y()), qMax(0, whole.height() - pixels.height())));
+    QPdfDocumentRenderOptions options;
+    options.setScaledSize(whole);
+    options.setScaledClipRect({corner, pixels});
+
+    QBuffer buffer;
+    buffer.setData(made.bytes);
+    buffer.open(QIODevice::ReadOnly);
+    QPdfDocument after;
+    after.load(&buffer);
+    if (after.status() != QPdfDocument::Status::Ready)
+        return {};
+    return {onPaper(before.render(made.page, pixels, options)),
+            onPaper(after.render(made.page, pixels, options))};
+#else
+    Q_UNUSED(file)
+    Q_UNUSED(made)
+    Q_UNUSED(pixels)
+    Q_UNUSED(perInch)
+    return {};
+#endif
 }
 
 // ---- Pages as a text ----
@@ -223,11 +342,7 @@ void PagePainter::paintNext() {
             const QSize pixels = size.scaled(QSizeF(wish.side, wish.side), Qt::KeepAspectRatio)
                                      .toSize()
                                      .expandedTo(QSize(1, 1));
-            const QImage page = document->render(wish.page, pixels);
-            // Pages are transparent where nothing is printed.
-            paper = QImage(pixels, QImage::Format_RGB32);
-            paper.fill(Qt::white);
-            QPainter(&paper).drawImage(0, 0, page);
+            paper = onPaper(document->render(wish.page, pixels));
         }
         emit painted(wish, paper);
     }

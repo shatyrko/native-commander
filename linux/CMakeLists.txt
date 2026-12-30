@@ -125,6 +125,7 @@ add_library(window STATIC
     src/shelf_edge.cpp
     src/shelf_panel.cpp
     src/shelf_view.cpp
+    src/shrink_dialog.cpp
     src/side_card.cpp
     src/store.cpp
     src/tab_strip.cpp
@@ -180,7 +181,7 @@ endforeach()
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     foreach(name window operations away folder search panes grid columns beside archive terminal shelf disks keys
-        toolbar servers comparison editor documents share convert pdf)
+        toolbar servers comparison editor documents share convert pdf shrink)
         add_executable(${name}-test tests/${name}_test.cpp tests/window_fixture.h)
         target_link_libraries(${name}-test PRIVATE window Qt6::Test)
         add_test(NAME ${name} COMMAND ${name}-test)

@@ -5,10 +5,11 @@
 #include "file_work.h"
 #include "format.h"
 #include "notice.h"
-#include "pdf_dialog.h"
 #include "picture_files.h"
 #include "pictures_dialog.h"
+#include "shrink_dialog.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QThread>
 
@@ -34,6 +35,10 @@ void MainWindow::addConvertCommands() {
         .possible = [areAll] {
         return areAll([](const QByteArray &path) { return path.toLower().endsWith(".pdf"); });
     };
+    m_commands
+        .add(u"file.pdfShrink"_s, file, tr("Shrink PDF…"), Icon::Shrink, {},
+             [this] { openPdfShrink(chosenFiles()); })
+        .possible = m_commands.find(u"file.pdfPages"_s)->possible;
 }
 
 /// Says which files are new, offers to take that back, and goes to the first one if it is in the
@@ -112,51 +117,113 @@ void MainWindow::convertPictures(const QList<QByteArray> &files) {
     dialog->openHere();
 }
 
+void MainWindow::openPdfFiles(
+    const QList<QByteArray> &files, PdfOpening::Keeps keeps,
+    std::function<void(const PdfFiles &files, const QStringList &problems)> then) {
+    auto *opening = new PdfOpening(this, files, keeps);
+    connect(opening, &PdfOpening::finished, this,
+            [this, then = std::move(then)](const PdfFiles &opened, const QStringList &problems) {
+                if (!opened.isEmpty())
+                    then(opened, problems);
+                else if (!problems.isEmpty())
+                    showProblem(this, tr("These pages cannot be read"), problems.join(u'\n'));
+            });
+}
+
 void MainWindow::openPdfPages(const QList<QByteArray> &files) {
     if (files.isEmpty())
         return;
     const auto places = placesForNew(files);
     if (places.first.isEmpty() && places.second.isEmpty())
         return;
-    auto *opening = new PdfOpening(this, files);
-    connect(opening, &PdfOpening::finished, this,
-            [this, places](const PdfFiles &opened, const QStringList &problems) {
-                if (opened.isEmpty()) {
-                    if (!problems.isEmpty())
-                        showProblem(this, tr("These pages cannot be read"), problems.join(u'\n'));
-                    return;
-                }
-                auto *dialog = new PdfDialog(this, m_store.settings, opened, problems, places.first,
-                                             places.second);
-                connect(dialog, &PdfDialog::chosen, this,
-                        [this](const PdfFiles &sources, const PdfDialog::Order &order) {
-                            m_store.save();
-                            QList<FileWork::Task> tasks;
-                            for (qsizetype i = 0; i < order.files.size(); ++i) {
-                                const QString stem = order.stems.at(i);
-                                tasks.append({joined(order.folder, (stem + u".pdf"_s).toUtf8()),
-                                              [sources, pages = order.files.at(i), stem,
-                                               folder = order.folder](const Archives::GoOn &goOn) {
-                                                  Made made;
-                                                  const QByteArray bytes =
-                                                      makePdf(sources, pages, goOn, made.problem);
-                                                  if (bytes.isEmpty())
-                                                      return made;
-                                                  const QByteArray path =
-                                                      writeNewFile(folder, stem, u".pdf"_s, bytes,
-                                                                   {}, made.problem);
-                                                  if (!path.isEmpty())
-                                                      made.files << path;
-                                                  return made;
-                                              }});
-                            }
-                            auto *work =
-                                new FileWork(this, tr("Making PDF Files"), tasks,
-                                             qBound(1, QThread::idealThreadCount() / 2, 4));
-                            connect(work, &FileWork::finished, this,
-                                    [this, before = active()->list()->cursorPath()](
-                                        const QList<Made> &made) { tellAboutMade(made, before); });
-                        });
-                dialog->openHere();
+    const auto keeps = PdfOpening::Keeps::All;
+    openPdfFiles(files, keeps, [this, places](const PdfFiles &opened, const QStringList &problems) {
+        auto *dialog =
+            new PdfDialog(this, m_store.settings, opened, problems, places.first, places.second);
+        connect(dialog, &PdfDialog::chosen, this,
+                [this](const PdfFiles &sources, const PdfDialog::Order &order) {
+                    QList<FileWork::Task> tasks;
+                    for (qsizetype i = 0; i < order.files.size(); ++i)
+                        tasks.append(pdfTask(order.folder, order.stems.at(i),
+                                             [sources, pages = order.files.at(i)](
+                                                 const Archives::GoOn &goOn, QString &problem) {
+                                                 return makePdf(sources, pages, goOn, problem);
+                                             }));
+                    makePdfFiles(tr("Making PDF Files"), tasks);
+                });
+        dialog->openHere();
+    });
+}
+
+namespace {
+/// Nothing with a problem if it would not be smaller.
+QByteArray smallerPdf(const std::shared_ptr<const PdfFile> &light, PdfFineness fineness,
+                      const Archives::GoOn &goOn, QString &problem) {
+    const PdfFile::Opened whole = light->raw() ? PdfFile::Opened{light, NC_OK, {}}
+                                               : PdfFile::open(light->path(), light->password());
+    problem = whole.problem;
+    if (!whole.file)
+        return {};
+    const QByteArray bytes = shrinkPdf(*whole.file, fineness, goOn, problem).bytes;
+    if (bytes.size() < QFileInfo(readable(whole.file->place())).size())
+        return bytes;
+    problem = QCoreApplication::translate("ShrinkDialog", "It cannot get smaller this way.");
+    return {};
+}
+} // namespace
+
+void MainWindow::openPdfShrink(const QList<QByteArray> &files) {
+    if (files.isEmpty())
+        return;
+    const auto places = placesForNew(files);
+    if (places.first.isEmpty() && places.second.isEmpty())
+        return;
+    const auto keeps = PdfOpening::Keeps::First;
+    openPdfFiles(files, keeps, [this, places](const PdfFiles &opened, const QStringList &problems) {
+        auto *dialog =
+            new ShrinkDialog(this, m_store.settings, opened, problems, places.first, places.second);
+        connect(dialog, &ShrinkDialog::chosen, this,
+                [this](const PdfFiles &sources, const ShrinkDialog::Order &order) {
+                    QList<FileWork::Task> tasks;
+                    for (qsizetype i = 0; i < sources.size(); ++i) {
+                        const auto make = [file = sources.at(i), fineness = order.fineness,
+                                           ready = i == 0 ? order.ready : QByteArray()](
+                                              const Archives::GoOn &goOn, QString &problem) {
+                            return ready.isEmpty() ? smallerPdf(file, fineness, goOn, problem)
+                                                   : ready;
+                        };
+                        FileWork::Task task = pdfTask(order.folder, order.stems.at(i), make);
+                        task.source = sources.at(i)->path();
+                        tasks.append(task);
+                    }
+                    // Each of them uses several threads.
+                    makePdfFiles(tr("Shrinking PDF Files"), tasks, 1);
+                });
+        dialog->openHere();
+    });
+}
+
+FileWork::Task MainWindow::pdfTask(const QByteArray &folder, const QString &stem, MakesPdf make) {
+    return {joined(folder, (stem + u".pdf"_s).toUtf8()),
+            [folder, stem, make = std::move(make)](const Archives::GoOn &goOn) {
+                Made made;
+                const QByteArray bytes = make(goOn, made.problem);
+                if (bytes.isEmpty())
+                    return made;
+                const QByteArray path =
+                    writeNewFile(folder, stem, u".pdf"_s, bytes, {}, made.problem);
+                if (!path.isEmpty())
+                    made.files << path;
+                return made;
+            }};
+}
+
+void MainWindow::makePdfFiles(const QString &title, const QList<FileWork::Task> &tasks,
+                              int atOnce) {
+    m_store.save();
+    auto *work = new FileWork(this, title, tasks, atOnce);
+    connect(work, &FileWork::finished, this,
+            [this, before = active()->list()->cursorPath()](const QList<Made> &made) {
+                tellAboutMade(made, before);
             });
 }

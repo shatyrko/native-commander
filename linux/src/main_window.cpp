@@ -1291,7 +1291,8 @@ void MainWindow::showEntryMenu(const QPoint &at, bool onEntry) {
         add({"archive.extractHere", "archive.extract"});
         addAll({"file.share", "archive.create"});
         addGroup(tr("Convert"), Icon::Sheet,
-                 {"file.toMarkdown", "file.convertPictures", "file.pdfPages"});
+                 {"file.toMarkdown", "file.convertPictures", "file.pdfPages",
+                  "file.pdfShrink"});
         menu->addSeparator();
         if (marks.count <= 1)
             addAll({"file.rename"});

@@ -11,7 +11,9 @@ class PdfOpening : public QObject {
     Q_OBJECT
 
 public:
-    PdfOpening(QWidget *window, QList<QByteArray> files);
+    /// Which contents stay in the memory. The others come without them, see PdfFile::light().
+    enum class Keeps { All, First };
+    PdfOpening(QWidget *window, QList<QByteArray> files, Keeps keeps = Keeps::All);
     ~PdfOpening() override;
 
 signals:
@@ -21,10 +23,12 @@ signals:
 private:
     void next();
     void take(const PdfFile::Opened &opened);
+    void add(const std::shared_ptr<const PdfFile> &file);
     void ask();
 
     QWidget *m_window;
     QList<QByteArray> m_paths;
+    Keeps m_keeps;
     qsizetype m_at = 0;
     PdfFiles m_files;
     QStringList m_problems;
