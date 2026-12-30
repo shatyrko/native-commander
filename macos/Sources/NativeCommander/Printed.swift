@@ -199,7 +199,8 @@ enum Printed {
                 text: best.string,
                 box: CGRect(
                     x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width,
-                    height: box.height * size.height))
+                    height: box.height * size.height),
+                look: UInt32(NC_PIECE_SEEN))
         }
     }
 }

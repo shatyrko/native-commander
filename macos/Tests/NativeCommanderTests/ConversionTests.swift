@@ -127,11 +127,13 @@ final class ConversionTests: WindowTestCase {
     }
 
     /// A picture of one color. Without a color it is clear.
-    private func picture(_ width: Int, _ height: Int, _ color: NSColor?) throws -> CGImage {
+    private func picture(
+        _ width: Int, _ height: Int, _ color: NSColor?, in colors: CFString = CGColorSpace.sRGB
+    ) throws -> CGImage {
         let context = try XCTUnwrap(
             CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                space: XCTUnwrap(CGColorSpace(name: colors)),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         if let color {
             context.setFillColor(color.cgColor)
@@ -149,14 +151,23 @@ final class ConversionTests: WindowTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(file))
     }
 
-    private func opened(_ data: Data) throws -> NSBitmapImageRep {
+    private func opened(_ data: Data) throws -> CGImage {
         let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
-        return NSBitmapImageRep(cgImage: try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)))
+        return try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
     }
 
-    private func color(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> [CGFloat] {
-        let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
-        return color.map { [$0.redComponent, $0.greenComponent, $0.blueComponent, $0.alphaComponent] } ?? []
+    /// The dot in the middle: red, green, blue, and how solid it is. It is drawn like any picture, so what the
+    /// file says about its colors counts.
+    private func color(_ image: CGImage, in colors: CFString = CGColorSpace.sRGB) throws -> [Double] {
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: XCTUnwrap(CGColorSpace(name: colors)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let (width, height) = (CGFloat(image.width), CGFloat(image.height))
+        context.draw(image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return (0..<4).map { Double(bytes[$0]) / 255 }
     }
 
     func testEveryFormatThatIsOfferedCanBeWritten() throws {
@@ -166,9 +177,23 @@ final class ConversionTests: WindowTestCase {
         for format in [PictureFiles.Format.png, .jpeg, .tiff, .bmp] { XCTAssertTrue(all.contains(format)) }
         for format in all {
             let back = try opened(PictureFiles.write(read, .init(format: format)))
-            XCTAssertEqual(back.pixelsWide, format == .ico ? 256 : 300, format.title)
-            let found = color(back, 100, 100)
+            XCTAssertEqual(back.width, format == .ico ? 256 : 300, format.title)
+            let found = try color(back)
             XCTAssertTrue(found[0] > 0.9 && found[1] < 0.1 && found[2] < 0.1, "\(format.title): \(found)")
+        }
+    }
+
+    /// A telephone takes photographs with more colors than most screens have.
+    func testRichColorsStayRich() throws {
+        let rich = CGColorSpace.displayP3
+        try paint("a.png", picture(40, 40, .init(displayP3Red: 1, green: 0, blue: 0, alpha: 1), in: rich))
+        let read = try PictureFiles.read(joined(root, "a.png"), Archives.GoOn())
+        for format in [PictureFiles.Format.png, .jpeg, .tiff, .heic] where PictureFiles.formats.contains(format) {
+            for longest in [0, 20] {
+                let order = PictureFiles.Order(format: format, longest: longest)
+                let found = try color(opened(PictureFiles.write(read, order)), in: rich)
+                XCTAssertTrue(found[0] > 0.96 && found[1] < 0.1 && found[2] < 0.1, "\(format.title): \(found)")
+            }
         }
     }
 
@@ -176,17 +201,16 @@ final class ConversionTests: WindowTestCase {
         try paint("a.png", picture(2000, 1000, .blue))
         let read = try PictureFiles.read(joined(root, "a.png"), Archives.GoOn())
         let small = try opened(PictureFiles.write(read, .init(format: .png, longest: 500)))
-        XCTAssertEqual([small.pixelsWide, small.pixelsHigh], [500, 250])
+        XCTAssertEqual([small.width, small.height], [500, 250])
         let same = try opened(PictureFiles.write(read, .init(format: .png, longest: 3840)))
-        XCTAssertEqual([same.pixelsWide, same.pixelsHigh], [2000, 1000])
+        XCTAssertEqual([same.width, same.height], [2000, 1000])
     }
 
     func testClearPartsBecomeWhiteWhereThereAreNone() throws {
         try paint("a.png", picture(20, 20, nil))
         let read = try PictureFiles.read(joined(root, "a.png"), Archives.GoOn())
-        XCTAssertGreaterThan(
-            color(try opened(PictureFiles.write(read, .init(format: .jpeg))), 10, 10)[1], 0.97)
-        XCTAssertEqual(color(try opened(PictureFiles.write(read, .init(format: .png))), 10, 10)[3], 0)
+        XCTAssertGreaterThan(try color(opened(PictureFiles.write(read, .init(format: .jpeg))))[1], 0.97)
+        XCTAssertEqual(try color(opened(PictureFiles.write(read, .init(format: .png))))[3], 0)
     }
 
     func testAPhotographIsUpright() throws {

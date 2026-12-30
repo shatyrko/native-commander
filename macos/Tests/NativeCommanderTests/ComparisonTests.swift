@@ -7,7 +7,6 @@ import XCTest
 @MainActor
 final class ComparisonTests: WindowTestCase {
     private func fill(_ path: String, _ text: String, minutesAgo: Double) throws {
-        try make(folder: parentOf(path))
         try make(path, text)
         // Whole seconds are the same on every disk.
         let date = Date(timeIntervalSince1970: 1_700_000_000 - minutesAgo * 60)
@@ -177,10 +176,15 @@ final class ComparisonTests: WindowTestCase {
         XCTAssertEqual(again.message, "Both folders are the same, by names, sizes and dates")
         XCTAssertEqual(again.comparison.state.count(.same), 4)
         again.close()
-        // Nothing of the test stays in the trash.
-        controller.operations.undo()
-        try await until("it is back") { exists("to/only.txt") }
-        try await quiet()
+        // One step for what was copied and one for what was deleted. Nothing of the test stays in the trash.
+        for _ in 0..<2 {
+            controller.operations.undo()
+            try await quiet()
+        }
+        XCTAssertEqual(text("to/only.txt"), "only here")
+        XCTAssertEqual(text("to/older.txt"), "bb")
+        XCTAssertEqual(text("to/letter.txt"), "old")
+        XCTAssertFalse(exists("to/trip"))
     }
 
     func testContentsAndNamesToLeaveOut() async throws {

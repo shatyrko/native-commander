@@ -65,7 +65,9 @@ class WindowTestCase: XCTestCase {
             atPath: joined(root, folder), withIntermediateDirectories: true)
     }
 
+    /// Its folder is made too.
     func make(_ path: String, _ text: String = "text") throws {
+        try make(folder: parentOf(path))
         try text.write(toFile: joined(root, path), atomically: false, encoding: .utf8)
     }
 

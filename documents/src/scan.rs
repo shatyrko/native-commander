@@ -111,6 +111,7 @@ fn sheet(table: &str) -> Sheet {
                 top: line.0,
                 width: number(width),
                 height: line.1,
+                seen: true,
                 ..Piece::default()
             }),
             _ => {}

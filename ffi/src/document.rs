@@ -50,6 +50,7 @@ const _: () = assert!(size_of::<NcPiece>() == 56 && std::mem::offset_of!(NcPiece
 const BOLD: u32 = 1;
 const ITALIC: u32 = 2;
 const CODE: u32 = 4;
+const SEEN: u32 = 8;
 
 impl From<&Problem> for NcError {
     fn from(problem: &Problem) -> Self {
@@ -380,6 +381,7 @@ pub unsafe extern "C" fn nc_pages_add(
             bold: piece.look & BOLD != 0,
             italic: piece.look & ITALIC != 0,
             code: piece.look & CODE != 0,
+            seen: piece.look & SEEN != 0,
             // SAFETY: the same promises.
             link: String::from_utf8_lossy(unsafe { bytes(piece.link, piece.link_length) })
                 .into_owned(),

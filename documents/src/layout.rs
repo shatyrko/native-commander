@@ -1,6 +1,8 @@
 //! Printed pages, from a PDF or a scan, back to a text with headings, lists and tables. All that is known of such a
 //! page is which letters stand where.
 
+use std::borrow::Cow;
+
 use crate::page::{Item, Page, Style, Text};
 
 /// Some letters that stand beside each other and look the same. Lengths can be of any kind, such as points or
@@ -25,6 +27,8 @@ pub struct Piece {
     pub italic: bool,
     /// Whether all letters are equally wide, as in code.
     pub code: bool,
+    /// Whether it was recognized in a picture. Then its height depends on its letters: "one" is lower than "day".
+    pub seen: bool,
     /// Where a click on it leads. Empty for most.
     pub link: String,
 }
@@ -661,10 +665,60 @@ fn without_edges(pages: &[Sheet]) -> Vec<Vec<&Piece>> {
         .collect()
 }
 
+/// Two lines in the same print can differ so much in their heights, by the letters that are in them.
+const SEEN_ALIKE: f32 = 1.35;
+/// A line such as "as ever" is only half as high as one with all kinds of letters.
+const SEEN_LOW: f32 = 0.5;
+
+/// Gives a size to what was recognized in pictures. What is about as high as most of the text has the same size as
+/// that, and the lines of a heading have the same size as each other. The middle of a line depends the least on its
+/// letters, so it stays where it is.
+fn with_sizes(pages: &[Sheet]) -> Cow<'_, [Sheet]> {
+    let needs_size = |piece: &&Piece| piece.seen && piece.size <= 0.0 && piece.height > 0.0;
+    let mut heights: Vec<(f32, usize)> = pages
+        .iter()
+        .flat_map(|page| &page.pieces)
+        .filter(needs_size)
+        .map(|piece| (piece.height, piece.text.chars().count()))
+        .collect();
+    if heights.is_empty() {
+        return Cow::Borrowed(pages);
+    }
+    heights.sort_by(|one, other| other.0.total_cmp(&one.0));
+    let half = heights.iter().map(|(_, letters)| letters).sum::<usize>() / 2;
+    let mut letters = 0;
+    let usual = heights.iter().find(|(_, own)| {
+        letters += own;
+        letters > half
+    });
+    let usual = usual.map_or(heights[0].0, |(height, _)| *height);
+    // From the largest to the smallest: the height, and the size that it stands for.
+    let mut sizes: Vec<(f32, f32)> = Vec::new();
+    for (height, _) in heights {
+        let size = match sizes.last() {
+            _ if height < usual * SEEN_ALIKE && height > usual * SEEN_LOW => usual,
+            Some((_, size)) if *size != usual && height > size / SEEN_ALIKE => *size,
+            _ => height,
+        };
+        sizes.push((height, size));
+    }
+    let mut pages = pages.to_vec();
+    for piece in pages.iter_mut().flat_map(|page| &mut page.pieces) {
+        if needs_size(&&*piece) {
+            let place = sizes.partition_point(|(height, _)| *height > piece.height);
+            let size = sizes.get(place).map_or(piece.height, |(_, size)| *size);
+            piece.top = piece.middle() - size / 2.0;
+            (piece.size, piece.height) = (size, size);
+        }
+    }
+    Cow::Owned(pages)
+}
+
 /// Writes printed pages as Markdown: paragraphs that go over several lines, columns and pages come together again.
 #[must_use]
 pub fn markdown_of_pages(pages: &[Sheet]) -> String {
-    let pages: Vec<Vec<Block>> = without_edges(pages)
+    let pages = with_sizes(pages);
+    let pages: Vec<Vec<Block>> = without_edges(&pages)
         .iter()
         .map(|pieces| blocks_of(pieces, 0))
         .collect();
@@ -708,6 +762,52 @@ mod tests {
             height: 800.0,
             pieces,
         }
+    }
+
+    #[test]
+    fn recognized_lines_are_as_high_as_their_letters() {
+        // Where a line stands, the size of its font, and its letters. Its box goes only around these.
+        let seen = |(bottom, size, text): (f32, f32, &str)| {
+            let is_high = text.contains(|letter| "bdfhkltAEHNOT".contains(letter));
+            let above = if is_high { 0.73 } else { 0.52 };
+            let is_low = text.contains(['g', 'p', 'y', 'j', ',']);
+            let below = if is_low { 0.21 } else { 0.0 };
+            Piece {
+                seen: true,
+                top: bottom - above * size,
+                height: (above + below) * size,
+                ..piece(60.0, 0.0, size, text)
+            }
+        };
+        let lines = [
+            (60.0, 26.0, "The Harbour"),
+            (90.0, 26.0, "of our town by the sea"),
+            (130.0, 13.0, "Every ship that comes by here"),
+            (148.0, 13.0, "has to tell its name and the"),
+            (166.0, 13.0, "name of its harbour. No one"),
+            (184.0, 13.0, "may stay longer than a day."),
+            (222.0, 13.0, "Only gulls do as they like,"),
+            (240.0, 13.0, "as ever."),
+        ];
+        let expected = "# The Harbour of our town by the sea\n\nEvery ship that comes by here has to tell its name and the \
+            name of its harbour. No one may stay longer than a day.\n\nOnly gulls do as they like, as ever.\n";
+        let pages = [page(lines.map(seen).to_vec())];
+        assert_eq!(markdown_of_pages(&pages), expected);
+        // Two lines are not much to learn from.
+        let two = [
+            (200.0, 60.0, "The harbour is open today"),
+            (300.0, 60.0, "and closed tomorrow"),
+        ];
+        let pages = [page(two.map(seen).to_vec())];
+        let expected = "The harbour is open today and closed tomorrow\n";
+        assert_eq!(markdown_of_pages(&pages), expected);
+        // Sizes that are no numbers, and nothing at all.
+        let odd = [
+            (0.0, f32::NAN, "a"),
+            (0.0, 0.0, "b"),
+            (9.0, f32::INFINITY, "c"),
+        ];
+        let _ = markdown_of_pages(&[page(odd.map(seen).to_vec())]);
     }
 
     #[test]

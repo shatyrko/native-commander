@@ -182,6 +182,18 @@ private slots:
         QVERIFY(shown);
         QCOMPARE(lines(shown), QStringList());
         QCOMPARE(shown->comparison()->state().differences.at(0), 4U);
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!dialog<ComparisonDialog>());
+
+        // One step for what was copied and one for what was deleted.
+        for (int step = 0; step < 2; ++step) {
+            run("edit.undo");
+            QTRY_VERIFY(quiet());
+        }
+        QCOMPARE(read(u"to/only.txt"_s), "only here");
+        QCOMPARE(read(u"to/older.txt"_s), "bb");
+        QCOMPARE(read(u"to/letter.txt"_s), "old");
+        QVERIFY(!exists(u"to/trip"_s));
     }
 
     void contentsAndNamesToLeaveOut() {

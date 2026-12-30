@@ -80,6 +80,8 @@ enum {
     NC_PIECE_ITALIC = 2,
     /* All letters are equally wide. */
     NC_PIECE_CODE = 4,
+    /* It was recognized in a picture, so its height depends on its letters. */
+    NC_PIECE_SEEN = 8,
 };
 
 /* Letters that stand beside each other and look the same. Lengths are of any kind, from the top left corner. */
