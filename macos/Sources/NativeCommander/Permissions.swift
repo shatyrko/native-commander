@@ -222,7 +222,7 @@ struct PermissionsSheet: View {
             Text(meaning.isEmpty ? " " : meaning).font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Text("As a number").foregroundStyle(.secondary)
-                TextField("mixed", text: Binding(get: { model.number }, set: model.type))
+                TextField("mixed", text: Binding(get: { model.number }, set: { model.type($0) }))
                     .frame(width: 70).focused($isNumberFocused)
                 Text(model.letters).monospaced().foregroundStyle(.secondary)
             }
