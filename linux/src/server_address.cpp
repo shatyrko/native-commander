@@ -118,6 +118,16 @@ QString nameOfServer(const Server &server) {
     return server.name.isEmpty() ? nameOfServer(server.address) : server.name;
 }
 
+QString neededPackage(const QString &scheme, const QString &installer) {
+    const bool isWindows = scheme == "smb"_L1;
+    const bool isWeb = scheme.startsWith("dav"_L1);
+    if (installer == "apt-get"_L1)
+        return u"gvfs-backends"_s;
+    if (installer == "pacman"_L1 && isWeb)
+        return u"gvfs-dnssd"_s;
+    return isWindows ? u"gvfs-smb"_s : u"gvfs"_s;
+}
+
 QString nameOfRoot(const Server &server) {
     QUrl url(server.address);
     const QStringList parts = url.path(QUrl::FullyEncoded).split(u'/', Qt::SkipEmptyParts);

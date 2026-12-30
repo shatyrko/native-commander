@@ -256,6 +256,14 @@ private slots:
         QCOMPARE(name("davs://cloud.example/files/me", "Cloud"), u"Cloud"_s);
     }
 
+    void eachSystemHasItsOwnPackages() {
+        QCOMPARE(neededPackage(u"sftp"_s, u"pacman"_s), u"gvfs"_s);
+        QCOMPARE(neededPackage(u"davs"_s, u"pacman"_s), u"gvfs-dnssd"_s);
+        QCOMPARE(neededPackage(u"smb"_s, u"pacman"_s), u"gvfs-smb"_s);
+        QCOMPARE(neededPackage(u"smb"_s, u"apt-get"_s), u"gvfs-backends"_s);
+        QCOMPARE(neededPackage(u"dav"_s, {}), u"gvfs"_s);
+    }
+
     void aTabOfALostServerGoesHome() {
         const QByteArray lost = qgetenv("XDG_RUNTIME_DIR") + "/gvfs/sftp:host=gone.invalid/films";
         QVERIFY(isOnLostServer(lost) || !lost.startsWith('/'));

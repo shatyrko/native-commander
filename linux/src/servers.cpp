@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QMutex>
+#include <QStandardPaths>
 #include <QThread>
 
 #include <QUrl>
@@ -73,7 +74,15 @@ bool isTextOfGvfs(const GError *error, const char *text) {
     return error && g_strcmp0(error->message, g_dgettext("gvfs", text)) == 0;
 }
 
-QString reasonOf(const Trouble &trouble) {
+/// The program with which this system installs packages.
+QString installer() {
+    for (const QString &name : {u"apt-get"_s, u"pacman"_s})
+        if (!QStandardPaths::findExecutable(name).isEmpty())
+            return name;
+    return {};
+}
+
+QString reasonOf(const Trouble &trouble, const QString &address) {
     if (trouble.error && trouble.error->domain == G_RESOLVER_ERROR)
         return say("There is no computer with this name, or it cannot be reached from here.");
     if (isTextOfGvfs(trouble.error, "Host key verification failed"))
@@ -90,8 +99,8 @@ QString reasonOf(const Trouble &trouble) {
     if (trouble.is(G_IO_ERROR_HOST_UNREACHABLE) || trouble.is(G_IO_ERROR_NETWORK_UNREACHABLE))
         return say("There is no way to this server. Is the network connected?");
     if (trouble.is(G_IO_ERROR_NOT_SUPPORTED) || trouble.is(G_IO_ERROR_NOT_MOUNTED))
-        return say("The system cannot connect servers of this kind. It needs the package gvfs, and "
-                   "for Windows shares also gvfs-smb.");
+        return say("The system cannot connect servers of this kind yet. It needs the package %1.")
+            .arg(neededPackage(QUrl(address).scheme(), installer()));
     return trouble.error ? QString::fromUtf8(trouble.error->message) : QString();
 }
 
@@ -214,14 +223,15 @@ void connectNow(const std::shared_ptr<Attempt> &attempt) {
         const QByteArray folder =
             mount ? startOf(mount.get(), file.get(), attempt->address) : QByteArray();
         if (folder.isEmpty())
-            attempt->tell(
-                [reason = other.error ? reasonOf(other) : QString()](ServerConnection *to) {
-                    emit to->failed(
-                        reason.isEmpty()
-                            ? say("The server is connected, but the system does not show it as "
-                                  "a folder. It needs the package gvfs-fuse.")
-                            : reason);
-                });
+            attempt->tell([reason = other.error ? reasonOf(other, attempt->address)
+                                                : QString()](ServerConnection *to) {
+                emit to->failed(
+                    reason.isEmpty()
+                        ? say("The server is connected, but the system does not show it as "
+                              "a folder. It needs the package %1.")
+                              .arg(installer() == "pacman"_L1 ? u"gvfs"_s : u"gvfs-fuse"_s)
+                        : reason);
+            });
         else
             attempt->tell([folder, root = rootOf(mount.get())](ServerConnection *to) {
                 emit to->connected(folder, root);
@@ -230,9 +240,8 @@ void connectNow(const std::shared_ptr<Attempt> &attempt) {
         // The person said no to a question, or has turned away.
         const bool isKnown = attempt->wasRefused || trouble.is(G_IO_ERROR_FAILED_HANDLED) ||
                              trouble.is(G_IO_ERROR_CANCELLED);
-        attempt->tell([reason = isKnown ? QString() : reasonOf(trouble)](ServerConnection *to) {
-            emit to->failed(reason);
-        });
+        attempt->tell([reason = isKnown ? QString() : reasonOf(trouble, attempt->address)](
+                          ServerConnection *to) { emit to->failed(reason); });
     }
     g_main_context_pop_thread_default(attempt->context);
 }
@@ -381,7 +390,7 @@ private:
             return {Ejection::Outcome::Done, {}, {}};
         if (waiting.busy || trouble.is(G_IO_ERROR_BUSY))
             return {Ejection::Outcome::InUse, {}, root};
-        return {Ejection::Outcome::Failed, reasonOf(trouble), {}};
+        return {Ejection::Outcome::Failed, reasonOf(trouble, {}), {}};
     }
 };
 

@@ -33,6 +33,9 @@ The first version is nearly done on both systems and has not been released yet.
   Large files continue where they stopped.
 - **Disks are ejected with `Ctrl+E`**, on macOS `Cmd+E`, or their button in Places. If one is still in use, the
   window says by which program, and ejects it as soon as nobody uses it any more.
+- **Servers** are connected with `Ctrl+K` by an address such as `me@attic:/films`: SFTP, Windows shares, WebDAV and
+  FTP. After that they are folders like all others, and Places keeps them. The passwords stay in the keyring of
+  the system. This is only on Linux so far.
 - **Permissions** of one file or of many at once, also of everything in a folder: with a click, or as a number
   such as `640`.
 - **Undo** for copying, moving, renaming, permissions and the trash. The history undoes any step, also after days.
@@ -88,8 +91,9 @@ access to folders like Documents after every build.
 
 ## Linux
 
-Needs Qt 6.8, libarchive, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all of them.
-With the PDF module of Qt, Quick View also shows PDF files.
+Needs Qt 6.8, GLib, libarchive, CMake, Ninja, a C++20 compiler and Rust 1.85 or newer. Debian 13 has all
+of them. With the PDF module of Qt, Quick View also shows PDF files. Servers are connected by the GVfs of the
+system, which most desktops bring along; the window names the package if something is missing.
 
 ```
 linux/test.sh                                      # build, test, measure, print the results, clean up

@@ -25,7 +25,7 @@ apt-get update -qq
 packages=(
     # to build
     g++ cmake ninja-build cargo-1.85 rustc-1.85 python3-venv ca-certificates curl file patchelf
-    libgl-dev libegl-dev libarchive-dev
+    libgl-dev libegl-dev libarchive-dev libglib2.0-dev
     # Qt loads these, and they are copied into the AppImage unless every desktop has them
     libfontconfig1 libfreetype6 libglib2.0-0 libdbus-1-3 libegl1 libgl1 libopengl0
     libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0
@@ -97,6 +97,12 @@ unset LD_LIBRARY_PATH
 # Every desktop has a D-Bus library that fits its own services. The one of Ubuntu would also need parts
 # of systemd that other systems do not have. Only these two libraries use the others in this list.
 for name in libdbus-1 libsystemd libgcrypt libcap; do
+    rm -f "$work/AppDir/usr/lib/$name".so.*
+done
+# The same is true of GLib, which connects servers with the GVfs of the system. A part of that is loaded into
+# the program, and it needs a GLib that is not older. The rest of the list is there only for GLib.
+for name in libglib-2.0 libgobject-2.0 libgmodule-2.0 libgthread-2.0 libgio-2.0 libffi libpcre libmount \
+    libblkid libselinux; do
     rm -f "$work/AppDir/usr/lib/$name".so.*
 done
 # The bundler takes the library of Kerberos, which Qt's network part needs, but leaves out this small one

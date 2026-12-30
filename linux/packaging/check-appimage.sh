@@ -17,13 +17,13 @@ fi
 if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     libraries=(libegl1 libgl1 libopengl0 libfontconfig1 libfreetype6 libx11-6 libx11-xcb1 libxcb1
-        libwayland-client0 libdbus-1-3)
+        libwayland-client0 libdbus-1-3 libglib2.0-0)
     screens=(xvfb xauth weston)
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends "${libraries[@]}" fonts-dejavu-core >/dev/null
 else
     libraries=(libglvnd-egl libglvnd-glx libglvnd-opengl fontconfig freetype libX11 libX11-xcb libxcb
-        libwayland-client dbus-libs)
+        libwayland-client dbus-libs glib2)
     screens=(xorg-x11-server-Xvfb xorg-x11-xauth weston)
     dnf install -y -q --setopt=install_weak_deps=False "${libraries[@]}" dejavu-sans-fonts >/dev/null
 fi

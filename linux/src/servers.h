@@ -99,6 +99,10 @@ public:
     virtual Ejection disconnect(const QByteArray &root, bool force) = 0;
 };
 
+/// The package that a kind of server needs on a system with this program for packages: `pacman`,
+/// `apt-get` or another one. Each system divides GVfs in its own way.
+QString neededPackage(const QString &scheme, const QString &installer);
+
 /// On a server that is not connected (any more). Asks the system, but not the servers.
 bool isOnLostServer(const QByteArray &folder);
 
