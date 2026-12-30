@@ -102,7 +102,8 @@ extension MainWindowController {
         let model = CopyModel(operations, kind, sources, to: folder)
         let isSameFolder = sources.allSatisfy { parentOf($0) == folder }
         // Nobody sees where files go in these cases, so the plan is always shown.
-        if ask || isSameFolder || isOnePane || other === active {
+        let isUnseen = folder != active.folder && (isOnePane || other === active)
+        if ask || isSameFolder || isUnseen {
             show(model)
         } else {
             startQuietly(model)
@@ -111,9 +112,10 @@ extension MainWindowController {
 
     private func startQuietly(_ model: CopyModel) {
         quiet.append(model)
+        let (kind, sources) = (model.kind, model.sources)
         model.onEnd = { [weak self, weak model] job in
             self?.quiet.removeAll { $0 === model }
-            if job != 0 { self?.transferStarted() }
+            if job != 0 { self?.transferStarted(kind, sources) }
         }
         model.onLocked = { [weak self, weak model] in self?.unlock($0, for: model) }
         model.go()
@@ -150,11 +152,12 @@ extension MainWindowController {
         window.yesKeys = commands[command]?.keys ?? []
         window.onYes = { [weak model] in model?.go() }
         model.onLocked = { [weak self, weak model] in self?.unlock($0, for: model) }
+        let (kind, sources) = (model.kind, model.sources)
         model.onEnd = { [weak self, weak window] job in
             self?.sheet = nil
             if let window { self?.window?.endSheet(window) }
             self?.active.takeKeys()
-            if job != 0 { self?.transferStarted() }
+            if job != 0 { self?.transferStarted(kind, sources) }
         }
     }
 
@@ -182,7 +185,8 @@ extension MainWindowController {
     }
 
     /// The person goes on with other files meanwhile, so the selection goes down to one file.
-    func transferStarted() {
+    func transferStarted(_ kind: Operations.Transfer = .copy, _ sources: [String] = []) {
+        if kind == .move { shelf.leave(sources) }
         guard let cursor = table.cursorPath, table.listing?.marks.count ?? 0 > 1 else { return }
         table.setCursor(cursor)
     }
@@ -427,6 +431,8 @@ extension MainWindowController {
             if let renamed, !isFailed { pane.renamed(renamed.from, renamed.to) }
             pane.lookAgain()
         }
+        if let renamed, !isFailed { shelf.renamed(renamed.from, renamed.to) }
+        shelf.look()
         if job.kind == .pack { archiveMade(job) }
         let first = job.failures.first
         switch job.kind {
@@ -523,8 +529,10 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
         QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
     }
 
-    func toggleQuickLook() {
+    /// `files`: the ones in the Drop Zone instead of the ones in the pane.
+    func toggleQuickLook(of files: ShelfView? = nil) {
         guard let panel = QLPreviewPanel.shared() else { return }
+        if !isQuickLookOpen { previewedShelf = files }
         if isQuickLookOpen {
             panel.orderOut(nil)
         } else {
@@ -536,6 +544,11 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
     func selectionChanged() {
         followCursor()
         if !outside.isEmpty { forgetOutside(but: table.chosenPaths) }
+        if previewedShelf?.hasKeys != true { previewedShelf = nil }
+        reloadQuickLook()
+    }
+
+    func reloadQuickLook() {
         if isQuickLookOpen, QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
     }
 
@@ -550,14 +563,14 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
 
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
 
-    private var previewed: [String] { table.chosenPaths }
+    var previewed: [String] { previewedShelf?.chosen ?? table.chosenPaths }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewed.count }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         guard previewed.indices.contains(index) else { return nil }
         let path = previewed[index]
-        if let listing = table.listing, table.isChoicePacked {
+        if previewedShelf == nil, let listing = table.listing, table.isChoicePacked {
             let chosen = listing.chosen
             if chosen.indices.contains(index), listing.isPacked(chosen[index]) { return outsidePreview(of: path) }
         }
@@ -604,16 +617,16 @@ extension MainWindowController: @preconcurrency QLPreviewPanelDataSource,
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
         guard let event, event.type == .keyDown, let key = Key(event),
             ["up", "down"].contains(key.name)
-                || (table.mode == .icons && ["left", "right"].contains(key.name))
+                || (previewedShelf == nil && table.mode == .icons && ["left", "right"].contains(key.name))
         else { return false }
-        table.keyView.keyDown(with: event)
+        (previewedShelf?.table ?? table.keyView).keyDown(with: event)
         return true
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!)
         -> NSRect
     {
-        table.cursorIconOnScreen ?? .zero
+        (previewedShelf.map(\.cursorIconOnScreen) ?? table.cursorIconOnScreen) ?? .zero
     }
 }
 

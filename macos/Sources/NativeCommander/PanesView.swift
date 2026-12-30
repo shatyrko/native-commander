@@ -111,7 +111,7 @@ final class PanesView: NSView {
     }
 
     /// Where the panes are.
-    private var area: NSRect {
+    var area: NSRect {
         var area = whole
         if isBelowShown, !isBelowLarge { area.size.height = belowPlace.minY - Self.gap - area.minY }
         return area

@@ -39,6 +39,14 @@ final class MainWindowController: NSWindowController {
     var inspectorWatch: NSKeyValueObservation?
     var follow: Task<Void, Never>?
     var cursorMoved = Stopwatch()
+    let shelf: Shelf
+    let shelfPanel: ShelfPanel
+    let shelfPeek: ShelfPeek
+    let shelfEdge: ShelfEdge
+    lazy var shelfItem = makeShelf()
+    var shelfWatch: NSKeyValueObservation?
+    /// Quick Look shows the files that are selected there, and not the ones in the pane.
+    weak var previewedShelf: ShelfView?
     let splitController = NSSplitViewController()
     var settingsWindow: SettingsWindow?
     var palette: Palette?
@@ -74,6 +82,10 @@ final class MainWindowController: NSWindowController {
         let barHolder = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: JobBar.height))
         terminal = TerminalPanel(store: store, commands: commands)
         panesView = PanesView(bar: barHolder, below: terminal)
+        shelf = Shelf(store: store)
+        shelfPanel = ShelfPanel(shelf: shelf, icons: icons)
+        shelfPeek = ShelfPeek(shelf: shelf, icons: icons)
+        shelfEdge = ShelfEdge(shelf: shelf)
 
         let window = MainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
@@ -83,6 +95,7 @@ final class MainWindowController: NSWindowController {
         fill(barHolder)
         connect()
         connectTerminal()
+        connectShelf()
         // The panes and the commands come first: the toolbar asks at once what is selected.
         setPaneCount(2)
         place(Arrangement())
@@ -111,8 +124,9 @@ final class MainWindowController: NSWindowController {
         main.minimumThickness = 420
         splitController.addSplitViewItem(side)
         splitController.addSplitViewItem(main)
+        splitController.addSplitViewItem(shelfItem)
         splitController.addSplitViewItem(inspectorItem)
-        splitController.splitView.autosaveName = store.isKept ? "sidebar" : nil
+        splitController.splitView.autosaveName = store.isKept ? "sides" : nil
         window.contentViewController = splitController
         window.setContentSize(NSSize(width: 1200, height: 760))
         window.contentMinSize = NSSize(width: 620, height: 320)
@@ -194,6 +208,8 @@ final class MainWindowController: NSWindowController {
                 $0.table.refreshRows()
                 $0.columns.refreshRows()
             }
+            self?.shelfPanel.files.refreshRows()
+            self?.shelfPeek.files.refreshRows()
             self?.showFolderInTitle()
         }
         for model in [preview, inspector] { model.onUnlock = { [weak self] in self?.unlock($0) } }
@@ -229,6 +245,7 @@ final class MainWindowController: NSWindowController {
         isInStep = before.inStep
         isPreviewShown = before.preview && panes.count > 1
         inspectorItem.isCollapsed = !store.state.inspector
+        shelfItem.isCollapsed = !store.state.shelf
         activeIndex = folders.isEmpty ? min(max(0, before.active), panes.count - 1) : 0
         destinationIndex = before.destination
         place(arrangement)
@@ -278,6 +295,7 @@ final class MainWindowController: NSWindowController {
         store.state.view = view()
         store.state.onePane = isOnePane
         store.state.inspector = isInspectorShown
+        store.state.shelf = isShelfShown
         store.state.terminal = isTerminalShown
         store.state.terminalHeight = panesView.belowHeight
         store.save()
@@ -292,6 +310,7 @@ final class MainWindowController: NSWindowController {
         if store.isKept { visits.save() }
         panes.forEach { $0.end() }
         terminal.end()
+        shelfPeek.close()
         takingOut?.stop()
         forgetOutside()
         operations.close()
@@ -382,7 +401,7 @@ extension MainWindowController: NSToolbarDelegate {
         "file.info", "edit.undo", "edit.redo", "view.icons", "view.list", "view.columns", "view.preview",
         "view.inspector", "view.onePane", "view.hidden", "pane.swap", "pane.inStep",
         "pane.add", "pane.remove", "view.jobs", "archive.create", "archive.extract", "go.search",
-        "go.searchText", "terminal.toggle",
+        "go.searchText", "terminal.toggle", "view.shelf", "shelf.add",
     ]
 
     private func makeToolbar() -> NSToolbar {
@@ -410,6 +429,7 @@ extension MainWindowController: NSToolbarDelegate {
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
         if identifier == filterItem.itemIdentifier { return filterItem }
+        if identifier.rawValue == "view.shelf" { return makeShelfButton() }
         if identifier.rawValue == "share" {
             let item = NSSharingServicePickerToolbarItem(itemIdentifier: identifier)
             item.delegate = self
@@ -427,6 +447,7 @@ extension MainWindowController: NSToolbarDelegate {
             + [.flexibleSpace] + Self.identifiers(["view.layouts"])
             + [.space] + Self.identifiers(["file.copy", "file.move", "file.newFolder"])
             + [.space] + Self.identifiers(["file.view", "share", "file.trash"])
+            + [.space] + Self.identifiers(["view.shelf"])
             + [.space, filterItem.itemIdentifier]
     }
 
@@ -493,5 +514,6 @@ extension MainWindowController: NSWindowDelegate {
         updateCut()
         // Other programs may have changed what a search had found. Folders are watched, this is not.
         panes.forEach { $0.lookAgain() }
+        shelf.look()
     }
 }

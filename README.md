@@ -24,8 +24,9 @@ The first version is nearly done on both systems and has not been released yet.
 - **Paste makes a file** when a text or a picture is on the clipboard. On Linux; the Mac follows.
 - **A terminal below the panes** that goes to the folder of the pane, and the pane to the one of the terminal.
   `Ctrl+Click` on a name shows the file in the pane, and on an address opens it. On macOS it is `Cmd+Click`.
-- **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, and they are
-  copied or moved from there all at once. While files are dragged, a small area at the edge takes them too.
+- **A Drop Zone** beside the panes takes files along from folder to folder: `Ctrl+D` puts them in, on macOS
+  `Ctrl+Cmd+A`, and they are copied or moved from there all at once. While files are dragged, a small area at the
+  edge takes them too.
 - **Copies can be checked** by reading them back from the disk. When files move to another disk, that
   happens before the originals go. A copy can also leave out names such as `node_modules`.
 - **A disk or network folder that goes away** does not end a job. It waits, and goes on when the disk is back.
@@ -42,8 +43,6 @@ The first version is nearly done on both systems and has not been released yet.
 - **Go to a folder by two or three letters** with `Ctrl+P`, or `Cmd+P` on macOS.
 - Nine themes on Linux, light and dark, and a toolbar that can be put together from all commands. The Mac
   version looks like macOS.
-
-The Drop Zone is on Linux so far. The Mac follows.
 
 Settings, tabs and the journal of the operations are in `~/.native-commander`.
 

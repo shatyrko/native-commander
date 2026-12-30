@@ -153,6 +153,9 @@ class WindowTestCase: XCTestCase {
         if item.target == nil, let terminal = window.firstResponder as? TerminalView {
             return terminal.validateMenuItem(item)
         }
+        if item.target == nil, let files = window.firstResponder as? ShelfTable {
+            return files.validateUserInterfaceItem(item)
+        }
         return (item as? CommandItem)?.validateMenuItem(item) != false
     }
 

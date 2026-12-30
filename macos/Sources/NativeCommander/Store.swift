@@ -53,6 +53,10 @@ struct Settings: Codable, Equatable {
     var packLevel: UInt32 = 1
     var packToOther = false
     var favorites = Settings.usualFavorites
+    /// The Drop Zone. There is always one section.
+    var shelf = [ShelfSection()]
+    /// A way into it at the edge of the panes, while files are dragged.
+    var shelfAtEdge = true
     var workspaces: [Workspace] = []
     /// The keys of a command that differ from the usual ones.
     var keys: [String: [String]] = [:]
@@ -90,6 +94,9 @@ struct Settings: Codable, Equatable {
         from.read(.packLevel, into: &packLevel)
         from.read(.packToOther, into: &packToOther)
         from.read(.favorites, into: &favorites)
+        from.read(.shelf, into: &shelf)
+        if shelf.isEmpty { shelf = [ShelfSection()] }
+        from.read(.shelfAtEdge, into: &shelfAtEdge)
         from.read(.workspaces, into: &workspaces)
         from.read(.keys, into: &keys)
     }
@@ -185,6 +192,7 @@ struct WindowState: Codable {
     var view = ViewState()
     var onePane = false
     var inspector = false
+    var shelf = false
     var terminal = false
     var terminalHeight = 260.0
     var recent: [String] = []
@@ -196,6 +204,7 @@ struct WindowState: Codable {
         from.read(.view, into: &view)
         from.read(.onePane, into: &onePane)
         from.read(.inspector, into: &inspector)
+        from.read(.shelf, into: &shelf)
         from.read(.terminal, into: &terminal)
         from.read(.terminalHeight, into: &terminalHeight)
         from.read(.recent, into: &recent)

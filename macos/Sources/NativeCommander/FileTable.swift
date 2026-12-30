@@ -947,13 +947,39 @@ extension FileTable: NSTableViewDataSource, @preconcurrency NSTableViewDelegate 
 enum Drops {
     static let types: [NSPasteboard.PasteboardType] = [.fileURL, FilesOutside.type]
 
+    /// Beside the paths, for what comes out of the Drop Zone.
+    static let shelfType = NSPasteboard.PasteboardType("network.native-commander.shelf")
+    /// Hears where files are dragged as long as they are, and nothing when they were dropped.
+    static var onHover: ((any NSDraggingInfo)?) -> Void = { _ in }
+
     static func paths(_ info: any NSDraggingInfo) -> [String] {
         FilesOutside.paths(on: info.draggingPasteboard)
     }
 
+    static func isFromShelf(_ info: any NSDraggingInfo) -> Bool {
+        info.draggingPasteboard.availableType(from: [shelfType]) != nil
+    }
+
+    // MARK: Only remembering where they are
+
+    /// What is in an archive has no place of its own, and nobody could find it again.
+    static func canBeKept(_ info: any NSDraggingInfo) -> Bool {
+        !FilesOutside.arePacked(on: info.draggingPasteboard) && !paths(info).isEmpty
+    }
+
+    /// The files stay where they are. So this is never a move, after which the program that they come from
+    /// might delete them.
+    static func operationForKeeping(_ info: any NSDraggingInfo) -> NSDragOperation {
+        let allowed = info.draggingSourceOperationMask
+        return [.link, .copy, .generic].first(where: allowed.contains) ?? []
+    }
+
+    // MARK: Copying and moving
+
     /// On the same disk they move, to another one they are copied. Option always copies, Command always
-    /// moves.
+    /// moves. What comes out of the Drop Zone is from anywhere, so it is copied if nobody holds Command.
     static func operation(for info: any NSDraggingInfo, into folder: String) -> NSDragOperation {
+        onHover(info)
         let allowed = info.draggingSourceOperationMask
         if Archives.isFull(folder) { return [] }
         guard let first = paths(info).first else {
@@ -965,10 +991,11 @@ enum Drops {
         // Out of an archive nothing can be moved.
         let wantsMove =
             !FilesOutside.arePacked(on: info.draggingPasteboard)
-            && (held.contains(.command) || (!held.contains(.option) && isSameDisk(first, folder)))
-        if wantsMove, allowed.contains(.move) || allowed.contains(.generic) {
+            && (held.contains(.command)
+                || (!held.contains(.option) && !isFromShelf(info) && isSameDisk(first, folder)))
+        if wantsMove, let move = [NSDragOperation.move, .generic].first(where: allowed.contains) {
             // Where they are already.
-            return parentOf(first) == folder ? [] : .move
+            return parentOf(first) == folder ? [] : move
         }
         return allowed.contains(.copy) ? .copy : []
     }
@@ -978,11 +1005,12 @@ enum Drops {
         _ done: @escaping @MainActor (_ paths: [String], _ moving: Bool) -> Void
     ) -> Bool {
         let operation = operation(for: info, into: folder)
+        onHover(nil)
         guard operation != [] else { return false }
         let paths = paths(info)
         if !paths.isEmpty {
             // The other program waits until this returns.
-            DispatchQueue.main.async { done(paths, operation == .move) }
+            DispatchQueue.main.async { done(paths, operation != .copy) }
             return true
         }
         let promises =

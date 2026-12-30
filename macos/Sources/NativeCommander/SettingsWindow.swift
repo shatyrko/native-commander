@@ -58,6 +58,7 @@ private struct GeneralPage: View {
                 Toggle("Show hidden files", isOn: $store.settings.hiddenShown)
                 Toggle("Show recent folders in the sidebar", isOn: $store.settings.recentShown)
                 Toggle("Open archives like folders", isOn: $store.settings.archivesOpened)
+                Toggle("Drop Zone at the edge while dragging", isOn: $store.settings.shelfAtEdge)
             }
             Section {
                 Picker("Return key", selection: $store.settings.returnKey) {

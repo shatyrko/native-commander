@@ -30,6 +30,7 @@ extension MainWindowController {
         addPaneCommands()
         addGoCommands()
         addTerminalCommands()
+        addShelfCommands()
         protectArchives()
     }
 
@@ -358,7 +359,7 @@ extension MainWindowController {
         }
     }
 
-    private func item(_ title: String, _ symbol: String = "", _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
+    func item(_ title: String, _ symbol: String = "", _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
         let item = ActionItem(title, run)
         if #available(macOS 26, *), !symbol.isEmpty {
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)

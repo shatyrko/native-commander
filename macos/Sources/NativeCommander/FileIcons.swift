@@ -65,6 +65,12 @@ final class FileIcons {
         return icon(Look(type: type(of: row)))
     }
 
+    /// By its name alone.
+    func icon(named name: String, isFolder: Bool) -> NSImage? {
+        let ending = nameParts(name).ending.lowercased()
+        return icon(Look(type: isFolder ? .folder : ending.isEmpty ? .data : type(ofExtension: ending)))
+    }
+
     /// For the grid, until there is a picture of the file.
     func largeIcon(for row: FileRow) -> NSImage? {
         icon(Look(type: type(of: row), isLarge: true))
@@ -110,7 +116,10 @@ final class FileIcons {
     private func type(of row: FileRow) -> UTType {
         if row.isFolderLike { return .folder }
         if row.kind == .link || row.kind == .brokenLink { return .symbolicLink }
-        guard let text = row.fileExtension else { return .data }
+        return row.fileExtension.map(type(ofExtension:)) ?? .data
+    }
+
+    private func type(ofExtension text: String) -> UTType {
         if let known = typeOfExtension[text] { return known }
         // For an extension that nobody knows the system invents a type; it has no icon of its own.
         let found = UTType(filenameExtension: text)
