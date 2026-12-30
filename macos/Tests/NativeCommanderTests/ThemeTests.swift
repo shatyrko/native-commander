@@ -27,11 +27,19 @@ final class ThemeTests: WindowTestCase {
 
     /// The color of one point of a view, as it is drawn.
     private func drawn(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> RGB {
-        let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: picture)
+        let screen = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: screen)
+        // The numbers themselves: `colorAt` forgets which colors they belong to.
+        let picture = try XCTUnwrap(screen.converting(to: .sRGB, renderingIntent: .default))
         let scale = CGFloat(picture.pixelsWide) / view.bounds.width
-        let color = try XCTUnwrap(picture.colorAt(x: Int(x * scale), y: Int(y * scale)))
-        return TerminalColors.rgb(color)
+        var parts = [Int](repeating: 0, count: 5)
+        picture.getPixel(&parts, atX: Int(x * scale), y: Int(y * scale))
+        return parts[..<3].reduce(0) { $0 << 8 | RGB($1) }
+    }
+
+    /// The ground of the list, below the files.
+    private func ground() throws -> RGB {
+        try drawn(list.tableView, 40, list.tableView.bounds.height - 20)
     }
 
     func testAllThemesCanBeRead() {
@@ -60,7 +68,7 @@ final class ThemeTests: WindowTestCase {
     func testAThemeColorsTheWindow() async throws {
         store.settings.mode = .dark
         window.layoutIfNeeded()
-        let usual = try drawn(controller.active.view, 40, 300)
+        let usual = try ground()
         let nord = try XCTUnwrap(Theme.named("Nord"))
         XCTAssertGreaterThan(distance(usual, nord.dark.pane), 8)
         let header = list.tableView.headerView
@@ -69,21 +77,14 @@ final class ThemeTests: WindowTestCase {
         XCTAssertEqual(Look.now.theme?.name, "Nord")
         XCTAssertEqual(seen(window.backgroundColor, .darkAqua), nord.dark.window)
         window.layoutIfNeeded()
-        for (name, view) in [
-            ("pane", controller.active.view as NSView), ("scroll", list.tableView.enclosingScrollView!),
-            ("clip", list.tableView.enclosingScrollView!.contentView), ("table", list.tableView),
-        ] {
-            let color = try drawn(view, 40, view.bounds.height - 40)
-            print("GROUND", name, view.bounds, view.wantsUpdateLayer, view.isOpaque, String(color, radix: 16))
-        }
         // The ground of the pane, below the files. The stripes are only a breath lighter.
-        XCTAssertLessThan(distance(try drawn(controller.active.view, 40, 300), nord.dark.pane), 12)
+        XCTAssertLessThan(distance(try ground(), nord.dark.pane), 12)
         XCTAssertNotIdentical(list.tableView.headerView, header)
         XCTAssertNotNil(list.tableView.stripes)
         // The same theme has two sides.
         store.settings.mode = .light
         window.layoutIfNeeded()
-        XCTAssertLessThan(distance(try drawn(controller.active.view, 40, 300), nord.light.pane), 12)
+        XCTAssertLessThan(distance(try ground(), nord.light.pane), 12)
 
         store.settings.striped = false
         XCTAssertNil(list.tableView.stripes)
@@ -104,7 +105,7 @@ final class ThemeTests: WindowTestCase {
         XCTAssertNil(list.tableView.stripes)
         XCTAssertTrue(list.tableView.usesAlternatingRowBackgroundColors)
         window.layoutIfNeeded()
-        XCTAssertLessThan(distance(try drawn(controller.active.view, 40, 300), usual), 12)
+        XCTAssertLessThan(distance(try ground(), usual), 12)
     }
 
     func testEveryViewHasTheTheme() async throws {

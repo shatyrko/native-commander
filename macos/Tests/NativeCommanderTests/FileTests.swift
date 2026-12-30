@@ -320,8 +320,8 @@ final class FileTests: WindowTestCase {
         XCTAssertEqual(controller.bar.notice?.text.contains("Pasted text.txt"), true)
         // Once more, under another name.
         press("cmd+v")
+        try await until("there are two") { names().count { $0.hasPrefix("Pasted text") } == 2 }
         try await quiet()
-        XCTAssertEqual(names().count { $0.hasPrefix("Pasted text") }, 2)
         controller.bar.notice?.undo?()
         try await quiet()
         try await until("it is gone") { names().count { $0.hasPrefix("Pasted text") } == 1 }

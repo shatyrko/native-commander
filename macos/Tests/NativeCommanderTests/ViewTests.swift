@@ -212,9 +212,12 @@ final class ViewTests: WindowTestCase {
             file().map { inspector.facts(of: $0).first { $0.name == "Inside" }?.value } == "1 file, 1 folder"
         }
         press("cmd+a")
+        XCTAssertEqual(marked().count, 5)
         try await until("the selection is told about") {
-            inspector.shown == .words("5 items selected", ["2 KB"], symbol: "square.on.square")
+            if case .words = inspector.shown { true } else { false }
         }
+        XCTAssertEqual(
+            inspector.shown, .words("5 items selected", ["2 KB"], symbol: "square.on.square"))
     }
 
     func testPermissionsAreWrittenLikeLsDoes() {

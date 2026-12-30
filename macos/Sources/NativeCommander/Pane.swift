@@ -890,8 +890,10 @@ final class Pane: NSObject {
         }
         var parts: [String] = []
         let marks = listing.marks
+        // The first thing found is selected at once, which says nothing about how much was found.
+        let isFinding = shown != nil && marks.count <= 1
         // One selected file is seen anyway, but its exact size is not.
-        if marks.count > 0 {
+        if marks.count > 0, !isFinding {
             parts.append("\(Texts.count(marks.count)) of \(Texts.count(listing.total)) selected")
             if marks.bytes > 0 { parts.append(Texts.size(marks.bytes)) }
         } else if !table.filterText.isEmpty {
