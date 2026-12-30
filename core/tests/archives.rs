@@ -267,6 +267,13 @@ fn reading_a_large_archive_can_be_watched_and_stopped() {
     });
     let all = fs::metadata(&archive).unwrap().len();
     let started = std::time::Instant::now();
+    // Somebody looks into many others meanwhile.
+    for number in 0..12 {
+        let other = world.path(format!("a/{number}.tar"));
+        Tar::new().file("one", "1").save(other.clone());
+        assert_eq!(list(&other).len(), 1);
+    }
+    assert!(!reading.is_finished());
     while !reading.is_finished() {
         if let Some((done, of)) = archive::progress(&inside) {
             assert!(done <= of && of == all);

@@ -205,6 +205,12 @@ struct Known {
     is_unwanted: AtomicBool,
 }
 
+impl Known {
+    fn is_being_read(&self) -> bool {
+        matches!(self.index.try_lock(), Err(TryLockError::WouldBlock))
+    }
+}
+
 /// The most recently used one is last.
 static KNOWN: Mutex<Vec<Arc<Known>>> = Mutex::new(Vec::new());
 
@@ -233,8 +239,10 @@ fn known(path: &Path) -> io::Result<Arc<Known>> {
         Some(place) => all.remove(place),
         None => {
             all.retain(|known| known.path != path);
-            if all.len() >= MOST_KNOWN {
-                all.remove(0);
+            // One that is being read stays, or nobody could watch or stop that any more.
+            let mut oldest = all.iter().take(all.len().saturating_sub(MOST_KNOWN - 1));
+            if let Some(place) = oldest.position(|known| !known.is_being_read()) {
+                all.remove(place);
             }
             Arc::new(Known {
                 path: path.to_owned(),
@@ -328,8 +336,7 @@ pub fn stop_listing(path: &Path) {
 fn being_read(path: &Path) -> Option<Arc<Known>> {
     let all = lock(&KNOWN);
     let known = all.iter().find(|known| path.starts_with(&known.path))?;
-    let is_read = matches!(known.index.try_lock(), Err(TryLockError::WouldBlock));
-    is_read.then(|| known.clone())
+    known.is_being_read().then(|| known.clone())
 }
 
 // ---- Passwords ---------------------------------------------------------------------------------
