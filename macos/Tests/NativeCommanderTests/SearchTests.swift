@@ -181,7 +181,7 @@ final class SearchTests: WindowTestCase {
         try await until("its folder is open") { !pane.showsFound && !pane.isReading }
         XCTAssertEqual(pane.folder, joined(root, "place/docs"))
         XCTAssertEqual(cursor, "boat.txt")
-        XCTAssertFalse(controller.commands.isPossible("go.reveal"))
+        XCTAssertFalse(controller.commands.run("go.reveal"))
     }
 
     func testRenamesAndUndoes() async throws {

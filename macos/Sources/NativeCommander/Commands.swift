@@ -72,7 +72,7 @@ final class Commands {
     /// One menu of the menu bar. Nothing between two commands is a line.
     struct Group {
         let title: String
-        let commands: [Command?]
+        fileprivate(set) var commands: [Command?]
     }
 
     private(set) var groups: [Group] = []
@@ -81,8 +81,13 @@ final class Commands {
     private var byID: [String: Command] = [:]
     private var byKey: [Key: Command] = [:]
 
+    /// To the end of this menu, which is made if it is not there yet.
     func add(_ title: String, _ commands: [Command?]) {
-        groups.append(Group(title: title, commands: commands))
+        if let index = groups.firstIndex(where: { $0.title == title }) {
+            groups[index].commands += commands
+        } else {
+            groups.append(Group(title: title, commands: commands))
+        }
         for command in commands.compactMap({ $0 }) {
             assert(byID[command.id] == nil, "two commands are called \(command.id)")
             command.group = title
