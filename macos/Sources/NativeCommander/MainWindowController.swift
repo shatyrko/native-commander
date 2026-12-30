@@ -33,6 +33,9 @@ final class MainWindowController: NSWindowController {
     /// Opens the browser or the mail program.
     var openAddress: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var endProgram: () -> Void = { NSApplication.shared.terminate(nil) }
+    var connectServer: (URL, @escaping @MainActor (Servers.Outcome) -> Void) -> Void = Servers.connect
+    /// The addresses of servers that have not answered yet.
+    var connecting: Set<String> = []
     /// The file under the cursor is shown in place of the other pane.
     var isPreviewShown = false
     let preview = FileInfoModel()
@@ -238,6 +241,7 @@ final class MainWindowController: NSWindowController {
             self?.makeTerminalLarge(false)
             self?.active.open($0)
         }
+        sidebar.onConnect = { [weak self] in self?.connect($0) }
         sidebar.onDrop = { [weak self] in self?.dropped($0, on: $1, moving: $2) }
         sidebar.onKeysReturned = { [weak self] in self?.active.takeKeys() }
         sidebar.onMenu = { [weak self] in self?.placeMenu($0) }
@@ -375,7 +379,9 @@ final class MainWindowController: NSWindowController {
             case .light: NSAppearance(named: .aqua)
             case .dark: NSAppearance(named: .darkAqua)
             }
-        if before?.favorites != settings.favorites || before?.recentShown != settings.recentShown {
+        if before?.favorites != settings.favorites || before?.recentShown != settings.recentShown
+            || before?.servers != settings.servers
+        {
             sidebar.rebuild()
         }
         if before?.keys != settings.keys {

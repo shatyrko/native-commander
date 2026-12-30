@@ -11,6 +11,8 @@ final class Sidebar: NSViewController {
         var favorite: Int?
         var isEjectable = false
         var detail = ""
+        /// It has no path as long as it is not connected.
+        var server: Server?
 
         init(title: String, path: String, symbol: String) {
             self.title = title
@@ -33,6 +35,7 @@ final class Sidebar: NSViewController {
     private var folder = ""
 
     var onOpen: (String) -> Void = { _ in }
+    var onConnect: (Server) -> Void = { _ in }
     var onMenu: (Entry) -> NSMenu? = { _ in nil }
     var onDrop: ([String], String, Bool) -> Void = { _, _, _ in }
     var onKeysReturned: () -> Void = {}
@@ -94,12 +97,20 @@ final class Sidebar: NSViewController {
     }
 
     @objc private func volumesChanged(_ notification: Notification?) {
-        Task { [weak self] in
-            let volumes = await Volumes.all()
-            guard let self, volumes != self.volumes else { return }
-            self.volumes = volumes
-            rebuild()
-        }
+        Task { [weak self] in await self?.look() }
+    }
+
+    /// Which disks there are now.
+    func look() async {
+        let volumes = await Volumes.all()
+        guard volumes != self.volumes else { return }
+        self.volumes = volumes
+        rebuild()
+    }
+
+    /// The first one to which the address of a server leads.
+    func disk(of server: Server) -> Volume? {
+        volumes.first { $0.address.map { Servers.isSame(server.address, mounted: $0) } ?? false }
     }
 
     // MARK: What is in it
@@ -118,10 +129,23 @@ final class Sidebar: NSViewController {
         if FileManager.default.fileExists(atPath: cloud) {
             locations.entries.append(Entry(title: "iCloud Drive", path: cloud, symbol: "icloud"))
         }
+        let servers = store.settings.servers
         for volume in volumes {
-            let entry = Entry(title: volume.name, path: volume.path, symbol: volume.symbol)
+            let known = servers.first { $0.name != "" && disk(of: $0) == volume }
+            let entry = Entry(title: known?.name ?? volume.name, path: volume.path, symbol: volume.symbol)
             entry.isEjectable = volume.isEjectable
             entry.detail = volume.free.map { "\(Texts.size($0)) free" } ?? ""
+            if let address = volume.address {
+                let kept = servers.first { Servers.isSame($0.address, mounted: address) }
+                entry.server = kept ?? Server(address: address)
+                entry.detail = kept?.address ?? address
+            }
+            locations.entries.append(entry)
+        }
+        for server in servers where disk(of: server) == nil {
+            let entry = Entry(title: server.title, path: "", symbol: "network")
+            entry.server = server
+            entry.detail = server.address + "\nNot connected"
             locations.entries.append(entry)
         }
         let recent = Section("Recent")
@@ -158,7 +182,7 @@ final class Sidebar: NSViewController {
     func show(_ folder: String) {
         self.folder = folder
         guard isViewLoaded else { return }
-        let entry = entries.first { $0.path == folder }
+        let entry = folder.isEmpty ? nil : entries.first { $0.path == folder }
         let row = entry.map { outline.row(forItem: $0) } ?? -1
         if row >= 0 {
             outline.selectRowIndexes([row], byExtendingSelection: false)
@@ -168,15 +192,16 @@ final class Sidebar: NSViewController {
     }
 
     @objc private func clicked(_ sender: Any?) {
-        guard let entry = outline.item(atRow: outline.clickedRow) as? Entry else { return }
-        onOpen(entry.path)
+        if let entry = outline.item(atRow: outline.clickedRow) as? Entry { open(entry) }
+    }
+
+    func open(_ entry: Entry) {
+        if let server = entry.server, entry.path.isEmpty { onConnect(server) } else { onOpen(entry.path) }
         onKeysReturned()
     }
 
     fileprivate func openSelected() {
-        guard let entry = outline.item(atRow: outline.selectedRow) as? Entry else { return }
-        onOpen(entry.path)
-        onKeysReturned()
+        if let entry = outline.item(atRow: outline.selectedRow) as? Entry { open(entry) }
     }
 
     func takeKeys() {
@@ -252,8 +277,9 @@ extension Sidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
             cell.textField?.stringValue = entry.title
             cell.imageView?.image = NSImage(
                 systemSymbolName: entry.symbol, accessibilityDescription: nil)
-            cell.toolTip = [shortPath(entry.path), entry.detail].filter { !$0.isEmpty }
-                .joined(separator: "\n")
+            let path = entry.path.isEmpty ? "" : shortPath(entry.path)
+            cell.toolTip = [path, entry.detail].filter { !$0.isEmpty }.joined(separator: "\n")
+            cell.imageView?.alphaValue = entry.path.isEmpty ? 0.5 : 1
             cell.eject.isHidden = !entry.isEjectable
             cell.eject.target = self
             cell.eject.action = #selector(ejectClicked(_:))
@@ -280,7 +306,9 @@ extension Sidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
         if info.draggingPasteboard.string(forType: Self.favoriteType) != nil {
             return isFavorites ? .move : []
         }
-        if let entry = item as? Entry, index < 0 { return Drops.operation(for: info, into: entry.path) }
+        if let entry = item as? Entry, index < 0 {
+            return entry.path.isEmpty ? [] : Drops.operation(for: info, into: entry.path)
+        }
         // Between two favorites: a folder becomes one itself.
         var isFolder: ObjCBool = false
         let folders = Drops.paths(info).filter {

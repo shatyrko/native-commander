@@ -82,6 +82,8 @@ struct Settings: Codable, Equatable {
     var vaultFolder = ""
     var openInObsidian = true
     var favorites = Settings.usualFavorites
+    /// Which are kept in the sidebar.
+    var servers: [Server] = []
     /// The Drop Zone. There is always one section.
     var shelf = [ShelfSection()]
     /// A way into it at the edge of the panes, while files are dragged.
@@ -137,6 +139,7 @@ struct Settings: Codable, Equatable {
         from.read(.vaultFolder, into: &vaultFolder)
         from.read(.openInObsidian, into: &openInObsidian)
         from.read(.favorites, into: &favorites)
+        from.read(.servers, into: &servers)
         from.read(.shelf, into: &shelf)
         if shelf.isEmpty { shelf = [ShelfSection()] }
         from.read(.shelfAtEdge, into: &shelfAtEdge)

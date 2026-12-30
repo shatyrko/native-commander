@@ -346,6 +346,7 @@ extension MainWindowController {
                     window.sidebar.takeKeys()
                 },
                 command("go.refresh", "Refresh", "arrow.clockwise", "cmd+r") { $0.active.reread() },
+                command("go.server", "Connect to Server…", "network", "cmd+k") { $0.askForServer() },
                 command("go.eject", "Eject Disk", "eject", "cmd+e") { window in
                     if let disk = window.sidebar.diskToEject(near: window.active.folder) {
                         window.eject(disk.name, disk.path)
@@ -527,6 +528,7 @@ extension MainWindowController {
     }
 
     func placeMenu(_ entry: Sidebar.Entry) -> NSMenu {
+        if let server = entry.server { return serverMenu(entry, server) }
         let menu = NSMenu()
         let path = entry.path
         menu.addItem(item("Open") { [weak self] in self?.active.open(path) })

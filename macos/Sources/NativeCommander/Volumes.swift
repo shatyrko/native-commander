@@ -7,6 +7,8 @@ struct Volume: Equatable, Sendable {
     let isEjectable: Bool
     let isLocal: Bool
     let free: UInt64?
+    /// With which macOS would connect it again. Only network folders have one.
+    var address: String?
 
     var symbol: String {
         if !isLocal { return "externaldrive.connected.to.line.below" }
@@ -21,7 +23,7 @@ func isInside(_ folder: String, disk: String) -> Bool {
 enum Volumes {
     private static let keys: Set<URLResourceKey> = [
         .volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsLocalKey,
-        .volumeIsInternalKey, .volumeAvailableCapacityForImportantUsageKey,
+        .volumeIsInternalKey, .volumeAvailableCapacityForImportantUsageKey, .volumeURLForRemountingKey,
     ]
 
     /// A network folder that does not answer lets this wait, so it is asked for in the background.
@@ -46,7 +48,8 @@ enum Volumes {
                 isEjectable: path != "/"
                     && (values?.volumeIsEjectable == true || values?.volumeIsRemovable == true
                         || values?.volumeIsInternal == false || !isLocal),
-                isLocal: isLocal, free: free.flatMap { $0 > 0 ? UInt64($0) : nil })
+                isLocal: isLocal, free: free.flatMap { $0 > 0 ? UInt64($0) : nil },
+                address: isLocal ? nil : values?.volumeURLForRemounting?.absoluteString)
         }
     }
 
